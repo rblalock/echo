@@ -1,0 +1,373 @@
+import AppKit
+import EchoHost
+import EchoLink
+import EchoUI
+import EchoViewer
+import Observation
+
+/// The app's one `@Observable` model: it shares this Mac and opens others as the menu bar, Setup, Settings, the prompt
+/// and the banner ask, and holds what each of them draws.
+@Observable
+final class EchoController {
+  private static let probesAtOnce = 4
+
+  private(set) var sharing = false
+  // Services still winding down after sharing was switched off, whose sessions may still post until they end.
+  private var stopsUnderway = 0
+
+  /// Whether Echo's own windows must drop posted input: while sharing, and until every session of a service switched
+  /// off has withdrawn its input.
+  var guarding: Bool {
+    sharing || stopsUnderway > 0
+  }
+  private(set) var host = HostState()
+  /// The paired Macs, the Macs found in the last look and what each answered, and which of them are one Mac.
+  private(set) var directory = MacDirectory()
+  private(set) var failure: String?
+  private(set) var prompt = PromptChoice()
+  /// Whether Echo is opening a new copy of itself, so Reopen isn't asked twice.
+  private(set) var reopening = false
+  /// Whether a look is under way.
+  private(set) var isLooking = false
+  /// When the Mac using this one came in.
+  private(set) var personSince: Date?
+  /// When the Mac asking now began to ask.
+  private(set) var requestSince: Date?
+
+  @ObservationIgnored private let thisMac: ThisMac?
+  @ObservationIgnored private let tailnet: Tailnet
+  @ObservationIgnored private let nearby: Nearby
+  @ObservationIgnored private let preferences: Preferences
+  // The viewer windows open here, which the picture this Mac shares leaves out.
+  @ObservationIgnored private let hidden = HiddenWindows()
+  @ObservationIgnored private var looking: Task<Void, Never>?
+  @ObservationIgnored private var service: HostService?
+  @ObservationIgnored private var sharingTask: Task<Void, Never>?
+  @ObservationIgnored private(set) var viewer: ViewerController?
+
+  /// This Mac's name, as other Macs see it.
+  var name: String {
+    thisMac?.name ?? ""
+  }
+
+  /// The paired Macs.
+  var macs: [PairedMac] {
+    directory.paired
+  }
+
+  /// The Macs found that this one neither opens nor lets in as paired, for Settings.
+  var otherMacs: [ListedMac] {
+    directory.unpaired
+  }
+
+  /// What the menu bar panel draws.
+  var panel: PanelState {
+    PanelPresenter.state(
+      sharing: sharing,
+      host: host,
+      since: personSince,
+      macs: directory.listed,
+      connection: viewer?.connection ?? .idle,
+      problem: failure,
+      looking: isLooking,
+      now: .now
+    )
+  }
+
+  /// What the menu bar glyph shows.
+  var glyph: GlyphState {
+    PanelPresenter.glyph(sharing: sharing, host: host, connection: viewer?.connection ?? .idle)
+  }
+
+  init(thisMac: Result<ThisMac, LinkError>, tailnet: Tailnet, nearby: Nearby, preferences: Preferences) {
+    self.nearby = nearby
+    self.tailnet = tailnet
+    self.preferences = preferences
+    switch thisMac {
+    case .success(let thisMac):
+      self.thisMac = thisMac
+      viewer = ViewerController(thisMac: thisMac, preferences: preferences, hidden: hidden) { [weak self] in
+        // Unstructured: reads the paired Macs again after a connection moved on.
+        Task { await self?.refreshMacs() }
+      }
+      // Unstructured: reads the saved list once, at launch.
+      Task {
+        if thisMac.store.startedOver {
+          failure = (thisMac.keyMoved ? LinkError.keyMoved : .pairedMacsUnreadable).description
+        }
+        await refreshMacs()
+      }
+    case .failure(let error):
+      self.thisMac = nil
+      failure = error.description
+    }
+    if preferences.shareThisMac {
+      startSharing()
+    }
+  }
+
+  func send(_ action: EchoAction) {
+    switch action {
+    case .share(let on):
+      // Without this Mac's key nothing can be shared, and saying so stays.
+      if thisMac != nil {
+        failure = nil
+      }
+      preferences.shareThisMac = on
+      on ? startSharing() : stopSharing()
+    case .letControl(let on):
+      prompt.control = on
+    case .remember(let on):
+      prompt.remember = on
+    case .allow(let code):
+      let prompt = prompt
+      tell { await $0.decide(true, code: code, control: prompt.control, remember: prompt.remember) }
+    case .decline(let code):
+      tell { await $0.decide(false, code: code, control: false, remember: false) }
+    case .endSession:
+      tell { await $0.stopSession() }
+    case .forget(let id):
+      failure = nil
+      forget(id)
+    case .forgetOpened(let id):
+      failure = nil
+      forgetOpened(id)
+    }
+  }
+
+  private func startSharing() {
+    guard let thisMac, service == nil else {
+      return
+    }
+    let (states, report) = AsyncStream<HostState>.makeStream()
+    let service = HostService(
+      identity: thisMac.identity,
+      name: thisMac.name,
+      store: thisMac.store,
+      advert: thisMac.advert,
+      hidden: hidden
+    ) {
+      report.yield($0)
+    }
+    let previous = sharingTask
+    self.service = service
+    sharing = true
+    // Unstructured: sharing lasts until the person turns it off, which cancels it. It starts listening only once the
+    // previous listener has let go of the port.
+    sharingTask = Task {
+      await previous?.value
+      await withDiscardingTaskGroup { group in
+        group.addTask {
+          do throws(LinkError) {
+            try await service.run()
+          } catch {
+            report.yield(HostState())
+            report.finish()
+            if error != .closed {
+              await MainActor.run { self.failure = error.description }
+            }
+          }
+        }
+        for await state in states where self.service === service {
+          if state.request != host.request {
+            prompt = PromptChoice(control: preferences.newMacsControl)
+            requestSince = state.request == nil ? nil : .now
+          }
+          if state.viewer != host.viewer {
+            personSince = state.viewer == nil ? nil : .now
+          }
+          host = state
+          if let problem = state.problem {
+            failure = problem.description
+          }
+          await refreshMacs()
+        }
+      }
+      if self.service === service {
+        // Reopening stops this copy listening but not the person's choice: the switch stays as they set it.
+        if reopening {
+          self.service = nil
+          host = HostState()
+        } else {
+          stopSharing()
+        }
+      }
+    }
+  }
+
+  /// Before Echo quits: the Mac using this one is told the session ended and its held keys are let go, and a visit
+  /// open here lets go too, so quitting never leaves a key down on either Mac.
+  func prepareToQuit() async {
+    async let visit: Void? = viewer?.leave()
+    async let sharing: Void? = service?.stop()
+    _ = await (visit, sharing)
+  }
+
+  /// Reopen was clicked: until it opens or fails, it isn't asked again.
+  func beginReopen() {
+    reopening = true
+  }
+
+  /// Reopen couldn't open the new copy: sharing comes back as the person left it, and the panel says what happened.
+  func reopenFailed() {
+    reopening = false
+    resumeSharing()
+    failure = MenuWords.reopenFailed
+  }
+
+  // Sharing as the person left it: started when it's on and nothing still holds the port, else shown off.
+  private func resumeSharing() {
+    if preferences.shareThisMac {
+      startSharing()
+    } else {
+      sharing = false
+    }
+  }
+
+  /// Before a new copy opens: as before quitting, and this copy stops listening too, so the new one can, with
+  /// sharing as the person left it.
+  func letGoForReopen() async {
+    let stopping = service
+    await prepareToQuit()
+    let task = sharingTask
+    task?.cancel()
+    await task?.value
+    // Only the service this stopped: one started meanwhile, after a failed Reopen, stays.
+    if service === stopping {
+      service = nil
+    }
+    // Reopen failed while this was still letting go: sharing comes back now that it can.
+    if !reopening {
+      resumeSharing()
+    }
+  }
+
+  private func stopSharing() {
+    let task = sharingTask
+    let stopping = service
+    stopsUnderway += 1
+    // Unstructured: turning sharing off returns at once; the service winds down behind it, and the guard holds until
+    // it has.
+    Task {
+      await stopping?.stop()
+      task?.cancel()
+      stopsUnderway -= 1
+    }
+    service = nil
+    sharing = false
+    host = HostState()
+  }
+
+  private func tell(_ action: @escaping (HostService) async -> Void) {
+    guard let service else {
+      return
+    }
+    // Unstructured: a click hands the service one short call.
+    Task { await action(service) }
+  }
+
+  private func forget(_ id: String) {
+    guard let thisMac, let mac = macs.first(where: { $0.rowID == id }) else {
+      return
+    }
+    let service = service
+    // Unstructured: a click hands the service, or the store when not sharing, one short change.
+    Task {
+      do throws(LinkError) {
+        if let service {
+          try await service.stopAllowing(mac.key)
+        } else {
+          try await thisMac.store.stopAllowing(mac.key)
+        }
+      } catch {
+        failure = error.description
+      }
+      await refreshMacs()
+    }
+  }
+
+  private func forgetOpened(_ id: String) {
+    guard let thisMac, let mac = macs.first(where: { $0.rowID == id }) else {
+      return
+    }
+    // Unstructured: a click hands the store one short change.
+    Task {
+      do throws(LinkError) {
+        try await thisMac.store.stopOpening(mac.key)
+      } catch {
+        failure = error.description
+      }
+      await refreshMacs()
+    }
+  }
+
+  /// Looks for the other Macs once: the tailnet's list and the local network's, then whether each answers as sharing.
+  /// Called as the panel opens; a look under way is not started again.
+  func lookForMacs() {
+    guard let thisMac, looking == nil else {
+      return
+    }
+    isLooking = true
+    // Unstructured: one look, which the panel's next opening may repeat. The paired Macs are asked at once, where each
+    // was opened, while Tailscale is asked for the tailnet's Macs and the local network is browsed; those are asked as
+    // each list comes.
+    looking = Task {
+      async let networkMacs = nearby.macs()
+      let paired = directory.paired.compactMap(\.address)
+      async let pairedAsked: Void = ask(paired, as: thisMac.identity)
+      directory.onTailnet = await tailnet.macs()
+      // The local network's Macs from the last look are asked with the tailnet's, as they are most likely still there.
+      let first = directory.toAsk(besides: Set(paired))
+      await ask(first, as: thisMac.identity)
+      await pairedAsked
+      directory.onNetwork = await networkMacs
+      let then = directory.toAsk(besides: Set(paired + first))
+      await ask(then, as: thisMac.identity)
+      directory.forgetAnswers(besides: Set(paired + first + then))
+      let asked = paired.count + first.count + then.count
+      Log.finding.info(
+        "Found \(self.directory.onTailnet.count) on the tailnet, \(self.directory.onNetwork.count) nearby; asked \(asked)"
+      )
+      looking = nil
+      isLooking = false
+    }
+  }
+
+  // Asks each Mac whether it is sharing, four at a time, so a large tailnet never opens dozens of handshakes at once;
+  // each answer shows as it comes.
+  private func ask(_ macs: [String], as identity: Identity) async {
+    var waiting = macs[...]
+    await withTaskGroup(of: (String, KeyHash?).self) { group in
+      func next() {
+        guard let asking = waiting.popFirst() else {
+          return
+        }
+        group.addTask {
+          (asking, await LinkDialer.sharingKey(asking, identity: identity))
+        }
+      }
+      for _ in 0..<Self.probesAtOnce {
+        next()
+      }
+      for await (address, answered) in group {
+        directory.answered(address, with: answered)
+        next()
+      }
+    }
+  }
+
+  /// Opens the Mac at `address` in a viewer window.
+  ///
+  /// - Parameter address: Its address, as the Mac list has it.
+  func open(_ address: String) {
+    let dial = directory.opening(address)
+    viewer?.connect(to: address, called: dial.name, expecting: dial.expecting)
+  }
+
+  private func refreshMacs() async {
+    guard let thisMac else {
+      return
+    }
+    directory.paired = await thisMac.store.macs
+  }
+}

@@ -1,0 +1,259 @@
+import EchoLink
+import EchoUI
+import EchoViewer
+import EchoWire
+import Testing
+
+@testable import EchoApp
+
+@MainActor
+struct ViewerPresenterTests {
+  private let display = DisplayInfo(
+    id: 1,
+    name: "Built-in Retina Display",
+    pixelWidth: 3024,
+    pixelHeight: 1964,
+    pointWidth: 1512,
+    pointHeight: 982
+  )
+
+  private func watching(_ notice: Notice? = nil, display: Bool = true, drawn: Bool = true) -> Watching {
+    var watching = Watching(name: "isswork")
+    watching.display = display ? self.display : nil
+    watching.pictureShown = display && drawn
+    if let notice {
+      watching.note(notice)
+    }
+    return watching
+  }
+
+  private func chrome(
+    _ phase: ViewerPhase,
+    mode: ViewerMode = .watching,
+    shown: Bool = true,
+    note: String? = nil
+  ) -> ViewerChromeState {
+    ViewerPresenter.chrome(
+      name: "isswork",
+      phase: phase,
+      mode: mode,
+      scale: .fit,
+      showsStats: false,
+      connectingShown: shown,
+      passingNote: note
+    )
+  }
+
+  @Test("connecting shows nothing for its first moments, then says so, with Cancel")
+  func connecting() {
+    #expect(chrome(.connecting, shown: false).message?.title == "")
+    let shown = chrome(.connecting)
+    #expect(shown.message?.title == ViewerWords.connecting("isswork"))
+    #expect(shown.trailing == ViewerWords.cancel)
+    #expect(!shown.hasPicture)
+  }
+
+  @Test("waiting for approval shows the code, and They Match until the person here says so")
+  func waiting() {
+    let state = chrome(.waiting(SampleCode.code, matched: false))
+    #expect(state.message?.code == "599397")
+    #expect(state.message?.action?.event == .codesMatch)
+    #expect(state.dot == .orange)
+    let matched = chrome(.waiting(SampleCode.code, matched: true))
+    #expect(matched.message?.action == nil)
+    #expect(matched.message?.body == ViewerWords.matchedBody)
+  }
+
+  @Test("a session the other Mac ended says so, with Close")
+  func stopped() {
+    let state = chrome(.ended(.stopped))
+    #expect(state.message?.title == ViewerWords.stopped("isswork"))
+    #expect(state.trailing == ViewerWords.close)
+  }
+
+  @Test("a picture opens watching; controlling turns the dot blue")
+  func picture() {
+    let watched = chrome(.connected(watching()))
+    #expect(watched.hasPicture)
+    #expect(watched.message == nil)
+    #expect(watched.mode == .watching)
+    #expect(watched.dot == .green)
+    let controlling = chrome(.connected(watching()), mode: .controlling)
+    #expect(controlling.mode == .controlling)
+    #expect(controlling.dot == .blue)
+    #expect(controlling.status == ViewerWords.controlling)
+  }
+
+  @Test("without Accessibility there, the picture shows, Control is greyed out and a note says why")
+  func watchOnly() {
+    let state = chrome(.connected(watching(.accessibilityOff)), mode: .controlling)
+    #expect(state.hasPicture)
+    #expect(!state.canControl)
+    #expect(state.mode == .watching)
+    #expect(state.note == ViewerWords.needsAccessibility("isswork"))
+    #expect(chrome(.connected(watching(.controlBack))).canControl)
+  }
+
+  @Test("a lock over a watch-only Mac keeps it watch only once unlocked")
+  func lockedWatchOnly() {
+    var watching = watching(.watchOnly)
+    watching.note(.locked)
+    watching.note(.unlocked)
+    let state = chrome(.connected(watching), mode: .controlling)
+    #expect(!state.canControl)
+    #expect(state.mode == .watching)
+  }
+
+  @Test("a locked Mac, or one without Screen Recording, fills the window with what to do")
+  func noPicture() {
+    #expect(chrome(.connected(watching(.locked))).message?.title == ViewerWords.locked("isswork"))
+    #expect(chrome(.connected(watching(.screenRecordingOff))).message?.title == ViewerWords.noPicture("isswork"))
+    #expect(!chrome(.connected(watching(.locked))).hasPicture)
+    #expect(chrome(.connected(watching(.screenRecordingOff))).message?.action == nil)
+  }
+
+  @Test("a picture that stopped for any other reason says so, not Screen Recording, and offers to try again")
+  func pictureStopped() {
+    let message = chrome(.connected(watching(.pictureFailed))).message
+    #expect(message?.title == ViewerWords.pictureStopped("isswork"))
+    #expect(message?.action?.event == .retryPicture)
+  }
+
+  @Test("a picture this Mac couldn't decode says so, here, and offers to try again; trying shows it coming")
+  func cantDecode() {
+    var failed = watching()
+    failed.couldntDecode()
+    let message = chrome(.connected(failed)).message
+    #expect(message?.title == ViewerWords.cantDecode("isswork"))
+    #expect(message?.action?.event == .retryPicture)
+    failed.retry()
+    #expect(chrome(.connected(failed)).message?.title == ViewerWords.connecting("isswork"))
+    #expect(!chrome(.connected(failed)).hasPicture)
+  }
+
+  @Test("reconnecting keeps the paused picture, watching only, with the chip")
+  func reconnecting() {
+    let state = chrome(.reconnecting(watching()), mode: .controlling)
+    #expect(state.hasPicture)
+    #expect(state.mode == .watching)
+    #expect(!state.canControl)
+    #expect(state.reconnecting == ViewerWords.reconnecting)
+  }
+
+  @Test("an ending reads Close; a no offers to ask again")
+  func endings() {
+    let unreachable = chrome(.ended(.cantReach))
+    #expect(unreachable.trailing == ViewerWords.close)
+    #expect(unreachable.message?.title == ViewerWords.cantReach("isswork"))
+    #expect(chrome(.ended(.notApproved)).message?.action?.title == ViewerWords.askAgain)
+  }
+
+  @Test("the stats card has the delay, frames, picture, data, round trip, each stage, quality and late frames")
+  func stats() {
+    var watched = watching()
+    watched.stream = StreamStarted(generation: 1, display: 1, width: 1512, height: 982)
+    let lines = ViewerPresenter.stats(watched)
+    let labels = lines.map(\.label)
+    let first = [ViewerWords.delay, ViewerWords.frames, ViewerWords.picture, ViewerWords.data, ViewerWords.roundTrip]
+    #expect(Array(labels.prefix(5)) == first)
+    #expect(lines.count == 11)
+    #expect(lines[0].value == ViewerWords.none)
+    #expect(lines[2].value == "1512 × 982")
+  }
+
+  @Test("in full screen the button says it leaves full screen, with the symbol that does")
+  func fullScreen() {
+    let windowed = ViewerPresenter.chrome(
+      name: "isswork",
+      phase: .connecting,
+      mode: .watching,
+      scale: .fit,
+      showsStats: false,
+      connectingShown: false,
+      passingNote: nil
+    )
+    let full = ViewerPresenter.chrome(
+      name: "isswork",
+      phase: .connecting,
+      mode: .watching,
+      scale: .fit,
+      showsStats: false,
+      connectingShown: false,
+      passingNote: nil,
+      fullScreen: true
+    )
+    #expect(windowed.fullScreen == ViewerWords.fullScreen)
+    #expect(full.fullScreen == ViewerWords.exitFullScreen)
+    #expect(full.fullScreenSymbol != windowed.fullScreenSymbol)
+  }
+
+  @Test("until the first frame is drawn the stage stays blank, or says Connecting once connecting has taken a moment")
+  func heldUntilDrawn() {
+    let quick = chrome(.connected(watching(drawn: false)), shown: false)
+    #expect(!quick.hasPicture)
+    #expect(quick.message == .blank)
+    let slow = chrome(.connected(watching(drawn: false)), shown: true)
+    #expect(!slow.hasPicture)
+    #expect(slow.message?.title == ViewerWords.connecting("isswork"))
+    #expect(chrome(.connected(watching())).hasPicture)
+  }
+
+  @Test("until a reconnect draws, the paused picture shows under Reconnecting, unless the new picture can't come")
+  func shownWhileReconnecting() {
+    let paused = watching()
+    let fresh = watching(drawn: false)
+    #expect(ViewerPresenter.shown(.connected(fresh), paused: paused) == .reconnecting(paused))
+    #expect(ViewerPresenter.shown(.connected(fresh), paused: nil) == .connected(fresh))
+    #expect(ViewerPresenter.shown(.connected(watching()), paused: paused) == .connected(watching()))
+    var broken = fresh
+    broken.couldntDecode()
+    #expect(ViewerPresenter.shown(.connected(broken), paused: paused) == .connected(broken))
+    let stopped = watching(.pictureFailed, drawn: false)
+    #expect(ViewerPresenter.shown(.connected(stopped), paused: paused) == .connected(stopped))
+  }
+
+  @Test("a Mac that stops answering pauses the picture with a word, and nothing typed is sent until it answers")
+  func silent() {
+    var watching = Watching(name: "isswork")
+    watching.silent = true
+    let state = chrome(.connected(watching), mode: .controlling)
+    #expect(state.reconnecting == ViewerWords.notAnswering("isswork"))
+    #expect(state.mode == .watching)
+    #expect(!state.canControl)
+  }
+
+  @Test("a declined Mac is not approved; a lost pairing is its own ending, with no Ask again; the rest can't reach it")
+  func ending() {
+    #expect(ViewerEnding(.forgotten("isswork")) == .lostPairing)
+    #expect(chrome(.ended(.lostPairing)).message?.action == nil)
+    #expect(ViewerEnding(.declined("isswork")) == .notApproved)
+    #expect(ViewerEnding(.refused("isswork")) == .notApproved)
+    #expect(ViewerEnding(.otherVersion) == .otherVersion)
+    #expect(ViewerEnding(.unreachable("isswork")) == .cantReach)
+    #expect(ViewerEnding(.closed) == .cantReach)
+  }
+
+  @Test("the display menu shows only for a Mac with more than one display, with the shown one picked")
+  func displayMenu() throws {
+    var one = watching()
+    one.displays = [display]
+    #expect(chrome(.connected(one)).displays.isEmpty)
+    let studio = DisplayInfo(
+      id: 2,
+      name: "Studio",
+      pixelWidth: 5120,
+      pixelHeight: 2880,
+      pointWidth: 2560,
+      pointHeight: 1440
+    )
+    var two = watching()
+    two.displays = [display, studio]
+    two.display = studio
+    let state = chrome(.connected(two))
+    #expect(state.displays == ["Built-in Retina Display", "Studio"])
+    #expect(state.shownDisplayName == "Studio")
+    var unnamed = two
+    unnamed.displays[1].name = ""
+    #expect(chrome(.connected(unnamed)).displays == ["Built-in Retina Display", ViewerWords.display(2)])
+  }
+}

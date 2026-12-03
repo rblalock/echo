@@ -1,0 +1,315 @@
+import AppKit
+import EchoViewer
+import EchoWire
+import Metal
+import QuartzCore
+
+/// The view the shared Mac's picture is drawn in: backed by a `CAMetalLayer` whose drawable follows its pixels, and
+/// the place the person's pointer, clicks, scrolls and keys are taken from while its window is key.
+final class PictureView: NSView {
+  // One on screen, one on its way to it and one being drawn: pictures go a refresh apart without waiting for the last
+  // to land (`PresentPacing`), so a third keeps drawing from blocking on the layer.
+  private static let drawables = 3
+
+  let metalLayer = CAMetalLayer()
+  /// Where the input goes.
+  var input: ViewerInput?
+  /// Whether input is taken: only while controlling with the window key.
+  var isTakingInput = false {
+    didSet {
+      if !isTakingInput {
+        stopGliding()
+      }
+    }
+  }
+  /// Called when the person clicks the picture, or types, while only watching: Control shows where control is.
+  var onWatchingInput: () -> Void = {}
+  /// Whether the picture is at 100%, larger than its scroll view: near an edge while controlling, it moves.
+  var isScrolling = false {
+    didSet {
+      if !isScrolling {
+        stopGliding()
+      }
+    }
+  }
+  /// The other display's shape: in full screen the picture sits inside the view with bars, and input maps to it.
+  var shape = CGSize.zero
+
+  // Where the picture is drawn, as the renderer letterboxes it.
+  private var area: CGRect {
+    InputMapping.picture(of: shape, in: bounds)
+  }
+
+  // At 100% while controlling, the picture glides when the pointer is within this of the visible part's edge, faster
+  // the deeper it is, up to this speed in points a second.
+  private static let edge: CGFloat = 24
+  private static let fastest: CGFloat = 1200
+
+  // How deep into each edge band the pointer is, from -1 to 1 on each axis, and the link that moves the picture.
+  private var depth = CGVector.zero
+  private var gliding: CADisplayLink?
+  // Where the pointer last was, in the window: still while the picture glides under it, so its place on the picture
+  // follows the glide.
+  private var pointerInWindow: CGPoint?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    metalLayer.device = MTLCreateSystemDefaultDevice()
+    metalLayer.pixelFormat = .bgra8Unorm
+    metalLayer.framebufferOnly = true
+    metalLayer.maximumDrawableCount = Self.drawables
+    metalLayer.colorspace = NSColorSpace.sRGB.cgColorSpace
+    metalLayer.backgroundColor = NSColor.black.cgColor
+    // While the window changes shape, as it fits a new display, the last picture keeps its own shape until the next
+    // is drawn, rather than stretching to the window's.
+    metalLayer.contentsGravity = .resizeAspect
+    wantsLayer = true
+    layerContentsPlacement = .scaleProportionallyToFit
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    nil
+  }
+
+  /// The view's size in pixels.
+  var pixels: CGSize {
+    convertToBacking(bounds).size
+  }
+
+  override var acceptsFirstResponder: Bool {
+    true
+  }
+
+  override func makeBackingLayer() -> CALayer {
+    metalLayer
+  }
+
+  override func layout() {
+    super.layout()
+    metalLayer.drawableSize = pixels
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    metalLayer.contentsScale = convertToBacking(NSSize(width: 1, height: 1)).width
+    metalLayer.drawableSize = pixels
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    for area in trackingAreas {
+      removeTrackingArea(area)
+    }
+    let options: NSTrackingArea.Options = [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect]
+    addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self))
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    move(event)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    stopGliding()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow == nil {
+      stopGliding()
+    }
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    move(event)
+  }
+
+  override func rightMouseDragged(with event: NSEvent) {
+    move(event)
+  }
+
+  override func otherMouseDragged(with event: NSEvent) {
+    move(event)
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    guard isTakingInput else {
+      onWatchingInput()
+      return
+    }
+    click(event, down: true)
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    click(event, down: false)
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    click(event, down: true)
+  }
+
+  override func rightMouseUp(with event: NSEvent) {
+    click(event, down: false)
+  }
+
+  override func otherMouseDown(with event: NSEvent) {
+    click(event, down: true)
+  }
+
+  override func otherMouseUp(with event: NSEvent) {
+    click(event, down: false)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    // Watching at 100%, the wheel moves the picture here.
+    guard isTakingInput else {
+      super.scrollWheel(with: event)
+      return
+    }
+    send(
+      .scroll(
+        InputMapping.scroll(
+          dx: event.scrollingDeltaX,
+          dy: event.scrollingDeltaY,
+          precise: event.hasPreciseScrollingDeltas,
+          phase: event.phase,
+          momentum: event.momentumPhase
+        )
+      )
+    )
+  }
+
+  override func keyDown(with event: NSEvent) {
+    guard isTakingInput else {
+      onWatchingInput()
+      return
+    }
+    key(event, down: true)
+  }
+
+  override func keyUp(with event: NSEvent) {
+    key(event, down: false)
+  }
+
+  override func flagsChanged(with event: NSEvent) {
+    if let key = InputMapping.modifierKey(code: event.keyCode, flags: event.modifierFlags) {
+      send(.key(key))
+    }
+  }
+
+  // Shortcuts reach the key window's views before the menu; while controlling they go to the shared Mac, all but
+  // ⌘Esc, which gives control back through the menu.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard isTakingInput, event.type == .keyDown, !KeyCapture.isTakeBack(event.keyCode, event.modifierFlags) else {
+      return false
+    }
+    if InputMapping.isPaste(event.characters(byApplyingModifiers: .command), event.modifierFlags),
+      let key = InputMapping.key(code: event.keyCode, down: true, flags: event.modifierFlags)
+    {
+      input?.paste(key)
+    } else {
+      key(event, down: true)
+    }
+    return true
+  }
+
+  /// Sends a key going up that AppKit holds back from the view while ⌘ is down.
+  ///
+  /// - Parameter event: A key up event.
+  func keyUpWithCommand(_ event: NSEvent) {
+    key(event, down: false)
+  }
+
+  private func move(_ event: NSEvent) {
+    pointerInWindow = event.locationInWindow
+    let point = convert(event.locationInWindow, from: nil)
+    if isScrolling, isTakingInput {
+      follow(point)
+    }
+    sendPointer(at: point)
+  }
+
+  private func sendPointer(at point: CGPoint) {
+    if let pointer = InputMapping.move(to: point, in: area, pressed: NSEvent.pressedMouseButtons) {
+      send(.pointer(pointer))
+    }
+  }
+
+  // At 100% the picture moves by itself while the pointer rests near the visible part's edge, as long as it stays
+  // there, on the screen's own refresh.
+  private func follow(_ point: CGPoint) {
+    let shown = visibleRect
+    depth = CGVector(
+      dx: Self.depth(point.x, shown.minX, shown.maxX),
+      dy: Self.depth(point.y, shown.minY, shown.maxY)
+    )
+    if depth == .zero {
+      stopGliding()
+    } else if gliding == nil {
+      gliding = displayLink(target: self, selector: #selector(glide))
+      gliding?.add(to: .main, forMode: .common)
+    }
+  }
+
+  // How deep into the band at either end `value` is: -1 at the low edge, 1 at the high, 0 outside both bands.
+  private static func depth(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat {
+    if value > high - edge {
+      return min(1, (value - (high - edge)) / edge)
+    }
+    if value < low + edge {
+      return -min(1, (low + edge - value) / edge)
+    }
+    return 0
+  }
+
+  @objc private func glide(_ link: CADisplayLink) {
+    guard isScrolling, isTakingInput else {
+      stopGliding()
+      return
+    }
+    let step = CGFloat(link.targetTimestamp - link.timestamp) * Self.fastest
+    let before = visibleRect
+    var shown = before
+    shown.origin.x += step * depth.dx * abs(depth.dx)
+    shown.origin.y += step * depth.dy * abs(depth.dy)
+    scrollToVisible(shown)
+    // At the picture's edge there is nowhere left to go.
+    guard visibleRect != before else {
+      stopGliding()
+      return
+    }
+    if let pointerInWindow {
+      sendPointer(at: convert(pointerInWindow, from: nil))
+    }
+  }
+
+  private func stopGliding() {
+    gliding?.invalidate()
+    gliding = nil
+  }
+
+  private func click(_ event: NSEvent, down: Bool) {
+    let point = convert(event.locationInWindow, from: nil)
+    // A press on the bars around a letterboxed picture isn't the other Mac's; its release always goes, in case.
+    guard !down || area.contains(point) else {
+      return
+    }
+    let (x, y) = InputMapping.position(point, in: area)
+    let count = UInt8(clamping: max(1, event.clickCount))
+    if let click = Click(button: InputMapping.button(event.buttonNumber), down: down, count: count, x: x, y: y) {
+      send(.click(click))
+    }
+  }
+
+  private func key(_ event: NSEvent, down: Bool) {
+    if let key = InputMapping.key(code: event.keyCode, down: down, flags: event.modifierFlags) {
+      send(.key(key))
+    }
+  }
+
+  private func send(_ message: InputMessage) {
+    if isTakingInput {
+      input?.input(message)
+    }
+  }
+}

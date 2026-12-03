@@ -1,0 +1,36 @@
+import EchoLink
+
+/// Why a visit ended by itself.
+enum ViewerEnding: Equatable {
+  /// It didn't answer, or stopped answering.
+  case cantReach
+  /// The person there said no, or didn't answer in time.
+  case notApproved
+  /// The other Mac still knows this one, but this one lost its pairing: asking again can't help, removing it there
+  /// can.
+  case lostPairing
+  /// The person there ended the session.
+  case stopped
+  /// The Mac at that address isn't the one paired: a clean install there, or another Mac.
+  case otherKey
+  /// It runs another version of Echo.
+  case otherVersion
+  /// This Mac can't draw the picture.
+  case cantDraw
+
+  /// The ending for an error.
+  init(_ error: LinkError) {
+    switch error {
+    case .declined, .refused:
+      self = .notApproved
+    case .forgotten:
+      self = .lostPairing
+    case .otherKey:
+      self = .otherKey
+    case .otherVersion:
+      self = .otherVersion
+    default:
+      self = .cantReach
+    }
+  }
+}
