@@ -57,7 +57,7 @@ struct PresentPacing<Picture> {
   ///   - now: Host time.
   ///   - landed: When it reached the glass, if the display said, in host time.
   /// - Returns: The newest picture that waited, to draw now, if any.
-  mutating func presented(at now: UInt64, landed: UInt64? = nil) -> Picture? {
+  mutating func presented(at now: UInt64, landed: UInt64?) -> Picture? {
     pending = false
     if let landed {
       learn(landed)

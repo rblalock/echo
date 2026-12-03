@@ -1,3 +1,4 @@
+import EchoLink
 import Synchronization
 
 /// How frames arrived over the last second, for the log: how many, how they clumped (each within a few milliseconds of
@@ -8,15 +9,8 @@ final class ArrivalTally: Sendable {
   private struct Counts {
     var arrived = 0
     var skipped = 0
-    // Clumps that ended, by size: one alone, two, three, four or more.
-    var clumps = [Int](repeating: 0, count: ArrivalTally.largest)
-    var run = 0
-    var last: UInt64?
+    var clumps = Clumps()
   }
-
-  // Frames closer than this came together: a frame is never encoded sooner than a 60 Hz capture after the last.
-  private static let together: UInt64 = 4_000_000
-  private static let largest = 4
 
   private let counts = Mutex(Counts())
 
@@ -26,11 +20,7 @@ final class ArrivalTally: Sendable {
   func arrived(at now: UInt64) {
     counts.withLock { counts in
       counts.arrived += 1
-      if let last = counts.last, now - last >= Self.together {
-        Self.close(&counts)
-      }
-      counts.run += 1
-      counts.last = now
+      counts.clumps.add(at: now)
     }
   }
 
@@ -47,22 +37,12 @@ final class ArrivalTally: Sendable {
       defer {
         counts.arrived = 0
         counts.skipped = 0
-        counts.clumps = [Int](repeating: 0, count: Self.largest)
       }
       guard counts.arrived > 0 else {
         return nil
       }
-      let sizes = counts.clumps.map(String.init)
-        .joined(separator: "/")
+      let sizes = counts.clumps.take()
       return "\(counts.arrived) arrived, clumps of 1/2/3/4+: \(sizes), \(counts.skipped) skipped"
     }
-  }
-
-  private static func close(_ counts: inout Counts) {
-    guard counts.run > 0 else {
-      return
-    }
-    counts.clumps[min(counts.run, largest) - 1] += 1
-    counts.run = 0
   }
 }

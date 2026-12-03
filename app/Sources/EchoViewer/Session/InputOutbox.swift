@@ -3,7 +3,7 @@ import Synchronization
 
 /// The input waiting to go to the shared Mac, in order. A pointer move still waiting is replaced by a newer one, so a
 /// stalled link never replays a trail of old positions; keys, clicks, scrolls and acknowledgements are never merged
-/// or skipped. A class, because its `Mutex` can't be copied.
+/// or skipped. A class, as its `Mutex` can't be copied.
 final class InputOutbox: Sendable {
   private struct State {
     var waiting: [InputMessage] = []

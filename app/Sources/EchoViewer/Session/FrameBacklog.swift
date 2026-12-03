@@ -2,8 +2,12 @@ import Synchronization
 
 /// How many frames arrived and aren't yet decoded: while two or more wait behind one, it is decoded but not drawn, so
 /// a burst after a stall drains at once and the screen shows the newest picture. Frames that arrive in pairs, as Wi-Fi
-/// delivers them, are both drawn, a refresh apart, rather than every other one skipped. A class, as its `Mutex` can't be copied.
+/// delivers them, are both drawn, a refresh apart, rather than every other one skipped. A class, as its `Mutex` can't
+/// be copied.
 final class FrameBacklog: Sendable {
+  // Frames waiting behind one that make a backlog: a stall's, not a pair the network delivered together.
+  private static let backlog = 2
+
   private let waiting = Mutex(0)
 
   /// A frame arrived.
@@ -20,7 +24,4 @@ final class FrameBacklog: Sendable {
       return waiting < Self.backlog
     }
   }
-
-  // Frames waiting behind one that make a backlog: a stall's, not a pair the network delivered together.
-  private static let backlog = 2
 }

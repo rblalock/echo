@@ -5,7 +5,7 @@ import Testing
 struct WatchingTests {
   @Test("a lock and its unlocking never hide that the Mac lets this one only watch")
   func lockKeepsWatchOnly() {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.note(.watchOnly)
     watching.note(.locked)
     watching.note(.unlocked)
@@ -15,7 +15,7 @@ struct WatchingTests {
 
   @Test("control comes back after Accessibility is turned on there")
   func controlBack() {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.note(.accessibilityOff)
     #expect(watching.control == .needsAccessibility)
     watching.note(.controlBack)
@@ -41,7 +41,7 @@ struct WatchingTests {
 
   @Test("a picture problem lasts until a picture starts")
   func pictureProblem() {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.note(.pictureFailed)
     #expect(watching.pictureProblem == .pictureFailed)
     watching.pictureStarted(StreamStarted(generation: 1, display: 1, width: 10, height: 10))
@@ -50,7 +50,7 @@ struct WatchingTests {
 
   @Test("the first display shows until another is chosen, and a started stream names the display shown")
   func displays() throws {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.describe(Displays(firstOf: [builtIn, studio]))
     #expect(watching.display == builtIn)
     watching.pictureStarted(StreamStarted(generation: 2, display: 2, width: 10, height: 10))
@@ -63,7 +63,7 @@ struct WatchingTests {
 
   @Test("an ended session and a blocked clipboard are kept")
   func events() {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.note(.clipboardNotAllowed)
     watching.note(.ended)
     #expect(watching.clipboardNotAllowed)
@@ -72,7 +72,7 @@ struct WatchingTests {
 
   @Test("trying again sets every picture problem aside until the picture starts or fails again")
   func retry() {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.note(.pictureFailed)
     watching.retry()
     #expect(watching.pictureProblem == nil)
@@ -88,7 +88,7 @@ struct WatchingTests {
 
   @Test("the shown display takes its new size when its mode changes there")
   func newMode() {
-    var watching = Watching(name: "isswork")
+    var watching = Watching(name: "work")
     watching.describe(Displays(firstOf: [builtIn, studio]))
     var bigger = builtIn
     bigger.pixelWidth = builtIn.pixelWidth * 2

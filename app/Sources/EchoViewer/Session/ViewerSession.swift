@@ -10,8 +10,8 @@ public actor ViewerSession {
   typealias Dial = @Sendable (String, String, Identity, KeyHash?) async throws(LinkError) -> Link
 
   // One probe every 50 ms while connected: a Wi-Fi radio that idles between packets adds tens of milliseconds to the
-  // next one (pings to isswork: 869 ms average at one a second, 59 ms at twenty), so the trickle shortens every
-  // frame's and acknowledgement's wait, and keeps the clocks aligned.
+  // next one (pings to a Mac on 2.4 GHz Wi-Fi: 869 ms average at one a second, 59 ms at twenty), so the trickle
+  // shortens every frame's and acknowledgement's wait, and keeps the clocks aligned.
   static let probeInterval = Duration.milliseconds(50)
   // The stats overlay counts in whole seconds.
   static let statsInterval = Duration.seconds(1)
@@ -85,7 +85,7 @@ public actor ViewerSession {
     name: String,
     store: PairedMacsStore,
     clock: any Clock<Duration>,
-    copied: @escaping @Sendable (ClipboardText) -> Void = { _ in },
+    copied: @escaping @Sendable (ClipboardText) -> Void,
     report: @escaping @Sendable (ViewerState) -> Void,
     dial: @escaping Dial
   ) {
@@ -148,8 +148,8 @@ public actor ViewerSession {
   }
 
   /// Sends the person's input to the shared Mac, in order, on the input lane with the acknowledgements, stamped with
-  /// when it was queued, so the shared Mac can drop what waited out a stall; a pointer move still waiting is replaced by
-  /// a newer one.
+  /// when it was queued, so the shared Mac can drop what waited out a stall; a pointer move still waiting is replaced
+  /// by a newer one.
   ///
   /// - Parameter input: A key, pointer, click, scroll or let go.
   public nonisolated func send(_ input: InputMessage) {
@@ -264,7 +264,7 @@ public actor ViewerSession {
         group.addTask {
           while (try? await clock.sleep(for: Self.silenceCheck)) != nil {
             guard await self.checkSilence() else {
-              Log.viewing.notice("No reply for five seconds; the link ends, to connect again")
+              Log.viewing.notice("No reply for \(Self.deadAfter, privacy: .public); the link ends, to connect again")
               throw LinkError.closed
             }
           }

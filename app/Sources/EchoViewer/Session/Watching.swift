@@ -5,7 +5,7 @@ import EchoWire
 public struct Watching: Equatable, Sendable {
   /// Its name.
   public var name: String
-  /// The shortest round trip, once measured.
+  /// The typical round trip lately, once measured.
   public var roundTrip: Duration?
   /// The display shown, once the Mac has told which it has.
   public var display: DisplayInfo?

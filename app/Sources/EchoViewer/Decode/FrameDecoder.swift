@@ -84,7 +84,7 @@ final class FrameDecoder {
       decompressionSessionOut: &made
     )
     guard status == noErr, let made else {
-      Log.picture.error("The hardware decoder couldn't start: \(status)")
+      Log.picture.error("The hardware decoder couldn't start: \(status, privacy: .public)")
       return
     }
     format = next

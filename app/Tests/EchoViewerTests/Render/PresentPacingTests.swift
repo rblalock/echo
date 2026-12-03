@@ -10,7 +10,7 @@ struct PresentPacingTests {
   func atOnce() {
     var pacing = PresentPacing<Int>()
     #expect(pacing.ready(1, at: 0) == 1)
-    #expect(pacing.presented(at: 10 * Self.millisecond) == nil)
+    #expect(pacing.presented(at: 10 * Self.millisecond, landed: nil) == nil)
     #expect(pacing.ready(2, at: 12 * Self.millisecond) == 2)
   }
 
@@ -20,7 +20,7 @@ struct PresentPacingTests {
     #expect(pacing.ready(1, at: 0) == 1)
     #expect(pacing.ready(2, at: 3 * Self.millisecond) == nil)
     #expect(pacing.ready(3, at: 5 * Self.millisecond) == nil)
-    #expect(pacing.presented(at: 7 * Self.millisecond) == 3)
+    #expect(pacing.presented(at: 7 * Self.millisecond, landed: nil) == 3)
   }
 
   @Test("a refresh after the last went, the next goes though the last hasn't landed, so the rate never halves")
