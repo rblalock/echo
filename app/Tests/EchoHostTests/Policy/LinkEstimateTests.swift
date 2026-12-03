@@ -46,13 +46,21 @@ struct LinkEstimateTests {
     var link = LinkEstimate()
     link.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, at: 0)
     for step: UInt64 in 1...6 {
-      link.add(Self.frame(1_000, delay: 80 * Self.millisecond), base: Self.base, at: step * 100 * Self.millisecond)
+      link.add(
+        Self.frame(1_000, delay: 80 * Self.millisecond, ahead: 500),
+        base: Self.base,
+        at: step * 100 * Self.millisecond
+      )
     }
     #expect(link.bytesPerSecond < LinkEstimate.starting)
     var floor = LinkEstimate()
     floor.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, at: 0)
     for step: UInt64 in 1...9 {
-      floor.add(Self.frame(1_000, delay: 80 * Self.millisecond), base: Self.base, at: step * 100 * Self.millisecond)
+      floor.add(
+        Self.frame(1_000, delay: 80 * Self.millisecond, ahead: 500),
+        base: Self.base,
+        at: step * 100 * Self.millisecond
+      )
     }
     #expect(floor.bytesPerSecond == LinkEstimate.rates.lowerBound)
   }
@@ -83,7 +91,7 @@ struct LinkEstimateTests {
     queued.add(Self.frame(1_000, delay: below), base: Self.base, at: 0)
     for step: UInt64 in 1...6 {
       queued.add(
-        Self.frame(1_000, delay: below &+ 70 * Self.millisecond),
+        Self.frame(1_000, delay: below &+ 70 * Self.millisecond, ahead: 500),
         base: Self.base,
         at: step * 100 * Self.millisecond
       )
@@ -101,15 +109,19 @@ struct LinkEstimateTests {
     #expect(link.bytesPerSecond == LinkEstimate.starting)
   }
 
-  @Test("once frames stop waiting, a cut rate comes back within about a second")
+  @Test("once frames stop waiting, a cut rate comes back, by a twentieth every tenth of a second")
   func recovers() {
     var link = LinkEstimate()
     link.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, at: 0)
     for step: UInt64 in 1...4 {
-      link.add(Self.frame(1_000, delay: 80 * Self.millisecond), base: Self.base, at: step * 100 * Self.millisecond)
+      link.add(
+        Self.frame(1_000, delay: 80 * Self.millisecond, ahead: 500),
+        base: Self.base,
+        at: step * 100 * Self.millisecond
+      )
     }
     #expect(link.bytesPerSecond < LinkEstimate.starting)
-    for step: UInt64 in 5...15 {
+    for step: UInt64 in 5...45 {
       link.add(Self.frame(1_000, delay: 11 * Self.millisecond), base: Self.base, at: step * 100 * Self.millisecond)
     }
     #expect(link.bytesPerSecond == LinkEstimate.starting)
@@ -151,11 +163,74 @@ struct LinkEstimateTests {
     #expect(link.bytesPerSecond >= LinkEstimate.starting)
   }
 
-  @Test("a frame too quick to time raises the rate at most double, so a fast link is climbed and jitter can't swing it")
-  func quickDoubles() {
+  @Test("a frame too quick to time raises the rate at most eight times over, so one lucky frame can't swing it")
+  func quickRaisesBounded() {
     var link = LinkEstimate()
     let trip = Self.base + 500_000
     link.add(Self.frame(300_000, delay: 10 * Self.millisecond, trip: trip), base: Self.base, at: 1_000)
-    #expect(link.bytesPerSecond == 2 * LinkEstimate.starting)
+    #expect(link.bytesPerSecond == 8 * LinkEstimate.starting)
   }
+
+  @Test("a small frame that crossed quickly raises the rate, and one slowed by jitter never lowers it")
+  func smallFrames() {
+    var link = LinkEstimate()
+    link.add(
+      Self.frame(3_000, delay: 10 * Self.millisecond, trip: Self.base + 120 * Self.millisecond),
+      base: Self.base,
+      at: 1
+    )
+    #expect(link.bytesPerSecond == LinkEstimate.starting)
+    link.add(Self.frame(3_000, delay: 10 * Self.millisecond, trip: Self.base + 200_000), base: Self.base, at: 2)
+    #expect(link.bytesPerSecond > LinkEstimate.starting)
+  }
+
+  @Test("lateness within the path's own swing, as on Wi-Fi, is never taken for a queue")
+  func jitterIsNotQueue() {
+    var link = LinkEstimate()
+    link.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, jitter: 150 * Self.millisecond, at: 0)
+    for step: UInt64 in 1...8 {
+      let at = step * 100 * Self.millisecond
+      link.add(
+        Self.frame(1_000, delay: 110 * Self.millisecond),
+        base: Self.base,
+        jitter: 150 * Self.millisecond,
+        at: at
+      )
+    }
+    #expect(link.bytesPerSecond == LinkEstimate.starting)
+  }
+
+  @Test("a late frame that left alone, as on an idle link in a Wi-Fi spike, cuts nothing")
+  func lateAloneCutsNothing() {
+    var link = LinkEstimate()
+    link.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, at: 0)
+    for step: UInt64 in 1...8 {
+      link.add(Self.frame(1_000, delay: 200 * Self.millisecond), base: Self.base, at: step * 100 * Self.millisecond)
+    }
+    #expect(link.bytesPerSecond == LinkEstimate.starting)
+  }
+
+  @Test(
+    "a queue cuts the rate straight to what the viewer receives when the link is behind; when it keeps up, a quarter"
+  )
+  func cutToDelivered() {
+    // Frames of 40 KB leaving every 50 ms and arriving every 100 ms: 400 KB/s getting through, half what is sent.
+    var behind = LinkEstimate()
+    behind.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, at: 0)
+    for step: UInt64 in 1...4 {
+      let at = step * 100 * Self.millisecond
+      let frame = Self.frame(40_000, delay: 200 * Self.millisecond, trip: step * 50 * Self.millisecond, ahead: 40_000)
+      behind.add(frame, base: Self.base, at: at)
+    }
+    #expect(behind.bytesPerSecond <= 400_000)
+    // The same frames arriving as fast as they left: the link keeps up, and the cut is a quarter.
+    var keepsUp = LinkEstimate()
+    keepsUp.add(Self.frame(1_000, delay: 10 * Self.millisecond), base: Self.base, at: 0)
+    for step: UInt64 in 1...4 {
+      let at = step * 100 * Self.millisecond
+      keepsUp.add(Self.frame(40_000, delay: 200 * Self.millisecond, ahead: 40_000), base: Self.base, at: at)
+    }
+    #expect(keepsUp.bytesPerSecond > 400_000)
+  }
+
 }

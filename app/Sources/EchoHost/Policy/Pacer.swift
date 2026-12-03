@@ -136,6 +136,7 @@ struct Pacer {
     link.add(
       Delivery(bytes: frame.bytes, ahead: frame.ahead, trip: trip, delay: received &- frame.sentAt, gap: gap),
       base: roundTrip.base,
+      jitter: roundTrip.jitter,
       at: at
     )
     lastArrival = (received, at)

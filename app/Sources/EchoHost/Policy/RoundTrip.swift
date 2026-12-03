@@ -13,11 +13,24 @@ struct RoundTrip {
   // Four probes sent a quarter second apart come back over about this long; a stall's come back together.
   private static let spread: UInt64 = 500_000_000
 
+  // The last few seconds of round trips, for how much the path's own delay swings.
+  private static let historyCount = 20
+  private var history: [UInt64] = []
   private var least: (ns: UInt64, at: UInt64)?
   // The least since `least` was last set, which takes its place when it expires: of many probes, not only the last
   // four, so jitter doesn't raise it.
   private var leastMeanwhile: UInt64?
   private var recent: [(ns: UInt64, at: UInt64)] = []
+
+  /// How much the path's round trip swings by itself, as Wi-Fi does: the fifth of the way down from the top of the
+  /// last few seconds of probes, over their least. A delay within this is the path, not a queue.
+  var jitter: UInt64 {
+    guard history.count >= Self.historyCount / 4, let least = history.min() else {
+      return 0
+    }
+    let sorted = history.sorted()
+    return sorted[(sorted.count - 1) * 4 / 5] - least
+  }
 
   /// The round trip with no queue, once one has been measured.
   var base: UInt64? {
@@ -30,6 +43,10 @@ struct RoundTrip {
   ///   - ns: Its round trip, without the time the other Mac held it.
   ///   - at: When it came back, in host time.
   mutating func heard(_ ns: UInt64, at: UInt64) {
+    history.append(ns)
+    if history.count > Self.historyCount {
+      history.removeFirst()
+    }
     recent.append((ns, at))
     if recent.count > Self.recentCount {
       recent.removeFirst()

@@ -13,8 +13,17 @@ struct LinkEstimate {
   static let starting = 800_000
   // Never below what a typed letter at 30 Hz needs, never above a fast wired LAN.
   static let rates = 200_000...200_000_000
-  // Only frames this large take long enough on the wire to time the link by.
+  // Two frames back to back time the link only when this large: smaller ones take too little time on the wire.
   private static let measurable = 16_000
+  // A frame alone from this size that crossed in under `shortestGap` proves the link at least that fast; smaller than
+  // `measurable`, it never lowers it, as its time is mostly jitter. A scroll the
+  // encoder predicts from the last picture costs 1–5 KB a frame (isswork to this Mac, 1728×1116), so with only large
+  // frames timed, the rate would never be learned, and only ever cut.
+  private static let timeable = 2_000
+  // A quick frame may only have been lucky, as on a path that swings, so it raises the rate at most this many times
+  // over. Replayed: 2 left a fast local network blurry for a second after connecting; no limit let one lucky frame
+  // on a 20 ms-jitter link build a queue a second long; 8 does neither.
+  private static let quickRaise = 8
   // Times shorter than this are too short to divide by.
   private static let shortestGap: UInt64 = 1_000_000
   // Samples from the last two seconds, so a link that slows is followed quickly.
@@ -22,6 +31,9 @@ struct LinkEstimate {
   // A frame that took this much longer than its bytes and the path need waited in a queue: about twice the jitter of
   // an idle Wi-Fi link (ping to isswork at 20 a second: 8 ms minimum, 59 ms average).
   private static let queued: UInt64 = 40_000_000
+  // The most the path's swing may raise that, as probes wait in any queue the video builds and would read it as swing:
+  // isswork's Wi-Fi swings to 60–240 ms, and without this a fall in its rate built a queue 1.6 s long, uncut.
+  private static let mostQueued: UInt64 = 100_000_000
   // A queue is the least of this many frames in a row being late, so one frame held up by jitter never cuts.
   private static let queueRun = 4
   // The least path delay is forgotten after ten seconds, so a path that moves (relayed to direct) is followed.
@@ -31,6 +43,10 @@ struct LinkEstimate {
   // A queue cuts the rate by a quarter, at most once in this long, roughly a round trip on a bad link.
   private static let cutEvery: UInt64 = 100_000_000
   private static let cut = 0.75
+  private static let deliveredOver: UInt64 = 500_000_000
+  private static let deliveredAtLeast = 4
+  // Frames arriving at most this share of the rate they left at: the link is behind, not keeping up.
+  private static let behind = 0.75
   // A cut rate recovers by this much each `cutEvery` without a queue, so a cut is undone within about a second.
   private static let recovery = 1.05
 
@@ -48,6 +64,10 @@ struct LinkEstimate {
   private var lastChange: UInt64 = 0
   // The last few frames' one-way path delays: their delay less the time their bytes and those ahead took.
   private var recentPaths: [UInt64] = []
+  // Frames the viewer acknowledged lately, for the rate it receives at: the link's rate while a queue stands.
+  private var acknowledged: [(at: UInt64, sentAt: UInt64, bytes: Int)] = []
+  // How late counts as a queue now: `queued`, or the path's own swing when that is more.
+  private var queuedNow = queued
   private var quickest: (delay: UInt64, at: UInt64)?
   private var lateSince: UInt64?
 
@@ -62,18 +82,25 @@ struct LinkEstimate {
   /// - Parameters:
   ///   - frame: How it got there.
   ///   - base: The path's round trip with no queue, once known.
+  ///   - jitter: How much the path's round trip swings by itself; lateness within it is never a queue.
   ///   - at: Host time the acknowledgement arrived.
-  mutating func add(_ frame: Delivery, base: UInt64?, at: UInt64) {
+  mutating func add(_ frame: Delivery, base: UInt64?, jitter: UInt64 = 0, at: UInt64) {
+    // On a path that swings by itself, as Wi-Fi does by tens of milliseconds at a time, only lateness beyond that
+    // swing is a queue: otherwise every swing cuts the rate, faster than it can recover, down to the floor.
+    queuedNow = min(max(Self.queued, jitter), Self.mostQueued)
+    acknowledged.append((at, at &- frame.trip, frame.bytes))
+    acknowledged.removeAll { $0.at + Self.deliveredOver < at }
     while samples.count > Self.kept, let first = samples.first, first.at + Self.memory < at {
       samples.removeFirst()
     }
     let alone = frame.ahead == 0 ? base : nil
-    if frame.bytes >= Self.measurable,
-      let sample = Self.sample(bytes: frame.bytes, trip: frame.trip, base: alone, gap: frame.gap)
+    let gap = frame.bytes >= Self.measurable ? frame.gap : nil
+    if frame.bytes >= Self.timeable,
+      let sample = Self.sample(bytes: frame.bytes, trip: frame.trip, base: alone, gap: gap)
     {
-      // A frame too quick to time raises the rate by at most double, so the estimate climbs a fast link in a few
-      // frames, while one lucky frame on a jittery link, or a round trip read high, can't swing it.
-      samples.append((at, sample.quick ? min(sample.rate, measured * 2) : sample.rate))
+      if sample.quick || frame.bytes >= Self.measurable {
+        samples.append((at, sample.quick ? min(sample.rate, measured * Self.quickRaise) : sample.rate))
+      }
     }
     let rates = samples.map(\.bytesPerSecond)
       .sorted()
@@ -90,10 +117,15 @@ struct LinkEstimate {
     if recentPaths.count > Self.queueRun {
       recentPaths.removeFirst()
     }
+    // A frame that sets a new quickest path is no queue: the rate goes on recovering, or a rate cut while frames are
+    // small, each of which sets it, would never come back.
     guard let over = overQuickest(path, sure: wire <= Self.sure, at: at) else {
+      recover(at: at)
       return
     }
-    if recentPaths.count == Self.queueRun, over > Int64(Self.queued) {
+    // Only a frame that left behind others can show a queue of ours: one alone that came late met the path's own delay,
+    // as a Wi-Fi spike on an idle link, which no cut would help, and cutting there leaves the rate at the floor.
+    if recentPaths.count == Self.queueRun, over > Int64(queuedNow), frame.ahead > 0 {
       queue(at: at)
     } else {
       recover(at: at)
@@ -124,7 +156,7 @@ struct LinkEstimate {
     }
     let least = recentPaths.min { Int64(bitPattern: $0 &- $1) < 0 } ?? path
     let over = Int64(bitPattern: least &- known.delay)
-    guard over > Int64(Self.queued) else {
+    guard over > Int64(queuedNow) else {
       lateSince = nil
       return over
     }
@@ -157,13 +189,36 @@ struct LinkEstimate {
     return (Int(Double(bytes) * 1_000_000_000 / Double(max(beyond, shortestGap))), beyond < shortestGap)
   }
 
+  // A queue cuts by a quarter, or straight to what the viewer is receiving when the link is behind: frames arriving
+  // slower than they left show the link's real rate, so a link whose rate fell, as Wi-Fi's does, is followed at once
+  // rather than over a second of cuts that let a queue seconds long build. A link that keeps up delivers only what was
+  // sent, which says nothing of what it could carry, so then the cut is a quarter.
   private mutating func queue(at: UInt64) {
     guard at >= lastChange + Self.cutEvery else {
       return
     }
     lastChange = at
+    let cut = Double(bytesPerSecond) * Self.cut
     // Never below the floor, so recovery starts from what the link is believed to give at least.
-    cap = max(Double(Self.rates.lowerBound), Double(bytesPerSecond) * Self.cut)
+    cap = max(Double(Self.rates.lowerBound), min(cut, delivered(at: at) ?? cut))
+  }
+
+  // Bytes a second the viewer acknowledged over the last half second, when the link is behind: they arrived at most
+  // `behind` of the rate they left at. Nil when it keeps up, or there are too few to say.
+  private func delivered(at: UInt64) -> Double? {
+    let recent = acknowledged.filter { $0.at + Self.deliveredOver >= at }
+    guard recent.count >= Self.deliveredAtLeast, let first = recent.first, let last = recent.last, last.at > first.at,
+      last.sentAt > first.sentAt
+    else {
+      return nil
+    }
+    let bytes = Double(
+      recent.dropFirst()
+        .reduce(0) { $0 + $1.bytes }
+    )
+    let arriving = bytes * 1_000_000_000 / Double(last.at - first.at)
+    let leaving = bytes * 1_000_000_000 / Double(last.sentAt - first.sentAt)
+    return arriving <= leaving * Self.behind ? arriving : nil
   }
 
   private mutating func recover(at: UInt64) {

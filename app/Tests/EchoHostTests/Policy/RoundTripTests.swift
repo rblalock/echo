@@ -44,4 +44,21 @@ struct RoundTripTests {
     let jittery: [UInt64] = probes.map { $0 % 4 == 0 ? 30 : 70 }
     #expect(Self.base([20] + jittery) == 30 * Self.millisecond)
   }
+
+  @Test("the swing is read from the last few seconds of probes: frequent spikes, as Wi-Fi's, count; a rare one doesn't")
+  func jitter() {
+    let rare: [UInt64] = [10, 12, 11, 90, 10, 13, 11, 11, 10, 12]
+    let frequent: [UInt64] = [10, 60, 11, 90, 10, 70, 120, 11, 10, 80]
+    #expect(Self.swing(rare) == 2 * Self.millisecond)
+    #expect(Self.swing(frequent) == 70 * Self.millisecond)
+    #expect(RoundTrip().jitter == 0)
+  }
+
+  private static func swing(_ trips: [UInt64]) -> UInt64 {
+    var roundTrip = RoundTrip()
+    for (index, trip) in trips.enumerated() {
+      roundTrip.heard(trip * millisecond, at: UInt64(index) * 250 * millisecond)
+    }
+    return roundTrip.jitter
+  }
 }
