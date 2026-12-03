@@ -1,0 +1,45 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    # macOS minutes are billed on a private repository; only a manual run spends them there.
+    if: ${{ !github.event.repository.private || github.event_name == 'workflow_dispatch' }}
+    # Xcode 27.2 (27B52) is the maintainers' toolchain, Swift 6.4.2; macos-26 stops at Xcode 26.6.
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: toolchain
+        id: toolchain
+        run: |
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::Xcode 27.2 is not on this runner image. Installed: $(echo /Applications/Xcode_*.app)"
+            exit 1
+          fi
+          swift --version
+      - name: format
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: swift format lint --strict -rs app/Sources app/Tests app/Package.swift
+      - name: tests
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: swift test --package-path app
+      - name: release build
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        run: swift build -c release --package-path app -Xswiftc -warnings-as-errors
