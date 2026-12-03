@@ -1,10 +1,8 @@
 # Working on Echo
 
-Echo shows and controls one of your Macs from another. One native app, both roles. Read
-`internal/docs/architecture.md` first and `internal/docs/wire.md` before touching a message. The build plan, its
-measurements and the open risks are in `internal/native/plan.md` (local, untracked). The screens and their
-tokens are on the Echo design canvas, frames "Native · 0" to "Native · 6". The terminal version lives on
-at `../porthole-terminal-archive`, a reference to copy from, never a dependency.
+Echo shows and controls one of your Macs from another. One native app, both roles. The maintainers keep the design
+notes, the wire's description, the plan and the scripts named below in `internal/`, which is not part of the
+repository; with it, read `internal/docs/architecture.md` first and `internal/docs/wire.md` before touching a message.
 
 Four things decide every change, in this order when they conflict:
 
@@ -132,9 +130,17 @@ Run `internal/scripts/check.sh` before calling anything done. Every step runs ev
 
 A new rule joins `rules.sh` with a case in its self-test.
 
-Unit checks are not proof. A change a person can see or feel is run between the two Macs before it is called done (an
-agent runs its viewer in Atlas's helper login, never on the person's desktop), and a change that claims speed quotes the
-stats overlay or the probe: median and 95th percentile, on which link, before and after.
+Without `internal/`, run the same checks but the rules:
+
+```sh
+swift test --package-path app
+swift build -c release --package-path app -Xswiftc -warnings-as-errors
+swift format lint --strict -rs app/Sources app/Tests app/Package.swift
+```
+
+Unit checks are not proof. A change a person can see or feel is run between two Macs before it is called done, and a
+change that claims speed quotes the stats overlay or the probe: median and 95th percentile, on which link, before and
+after.
 
 ## Signing and consent
 
@@ -142,10 +148,10 @@ stats overlay or the probe: median and 95th percentile, on which link, before an
   Recording and Accessibility across builds. The bundle ID stays `dev.theiskaa.echo`.
 - Normal macOS consent only. Never change privacy settings, never type a password into a prompt, never
   click Allow for the person. Pairing is approved by the person at the Mac being shared.
-- The other Mac is the person's work Mac. Nothing is installed, changed or run on it unless the person
-  said so for that step.
 
 ## Scripts
+
+The maintainers' scripts, in `internal/scripts/`:
 
 - `internal/scripts/check.sh`: the gate above.
 - `internal/scripts/build-app.sh`: builds and signs `dist/Echo.app` with the pinned Apple Development
