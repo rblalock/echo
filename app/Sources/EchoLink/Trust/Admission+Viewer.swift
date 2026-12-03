@@ -16,7 +16,7 @@ extension Admission {
   /// - Returns: The shared Mac's own name.
   /// - Throws: ``LinkError/refused(_:)`` when the link ends before an answer, as when the shared Mac turns this one
   ///   away; ``LinkError/forgotten(_:)`` when the shared Mac knows this one but not the other way round;
-  ///   ``LinkError/declined(_:)`` when either person doesn't confirm; ``LinkError/otherVersion`` and
+  ///   ``LinkError/declined(_:)`` when either person doesn't confirm; ``LinkError/otherVersion(newer:)`` and
   ///   ``LinkError/garbled`` when the two can't talk.
   public static func enter(
     _ link: Link,

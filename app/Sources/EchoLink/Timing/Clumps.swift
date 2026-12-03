@@ -18,7 +18,7 @@ public struct Clumps: Sendable {
   ///
   /// - Parameter at: Host time.
   public mutating func add(at: UInt64) {
-    if let last, at - last >= Self.together {
+    if let last, at > last, at - last >= Self.together {
       ended[min(run, Self.largest) - 1] += 1
       run = 0
     }

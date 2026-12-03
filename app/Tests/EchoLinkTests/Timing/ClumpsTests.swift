@@ -32,4 +32,10 @@ struct ClumpsTests {
     #expect(clumps.take() == "0/1/0/0")
     #expect(clumps.take() == "0/0/0/0")
   }
+
+  @Test("a time before the last counts with it rather than stopping the count")
+  func backwards() {
+    var clumps = Self.clumps(at: [10, 9, 20])
+    #expect(clumps.take() == "0/1/0/0")
+  }
 }

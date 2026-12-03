@@ -47,16 +47,16 @@ extension Identity {
     query.merge(place.query) { _, new in new }
     var item: CFTypeRef?
     // Unsafe: Security writes the found item through a pointer to `item`, which lives for the call.
-    switch unsafe SecItemCopyMatching(query as CFDictionary, &item) {
-    case errSecSuccess:
+    switch KeychainLookup(unsafe SecItemCopyMatching(query as CFDictionary, &item)) {
+    case .found:
       guard let item, CFGetTypeID(item) == SecKeyGetTypeID() else {
         throw .identityUnavailable
       }
       // Safe: the type ID was just checked, and Core Foundation types can't be cast with `as?`.
       return unsafe unsafeDowncast(item, to: SecKey.self)
-    case errSecItemNotFound:
+    case .absent:
       return nil
-    default:
+    case .unreadable:
       throw .identityUnavailable
     }
   }

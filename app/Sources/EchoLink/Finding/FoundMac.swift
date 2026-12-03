@@ -18,4 +18,20 @@ public struct FoundMac: Equatable, Sendable {
     self.address = address
     self.online = online
   }
+
+  private static let hostCharacters = Set("abcdefghijklmnopqrstuvwxyz0123456789.-")
+  private static let longestHost = 253
+
+  /// The text as a host name to dial, lowercased, or nil when it isn't one: empty, too long, or with a character no
+  /// host name has.
+  ///
+  /// - Parameter text: A host name as found.
+  /// - Returns: It lowercased, or nil.
+  static func host(_ text: String) -> String? {
+    let lowered = text.lowercased()
+    guard !lowered.isEmpty, lowered.count <= longestHost, lowered.allSatisfy(hostCharacters.contains) else {
+      return nil
+    }
+    return lowered
+  }
 }

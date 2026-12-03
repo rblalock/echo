@@ -12,7 +12,7 @@ extension Admission {
   ///   - approval: Decides about a new viewer.
   ///   - pause: The clock's sleep, which every deadline here waits on.
   /// - Returns: The viewer's name.
-  /// - Throws: ``LinkError/declined(_:)`` when pairing isn't allowed, ``LinkError/otherVersion``,
+  /// - Throws: ``LinkError/declined(_:)`` when pairing isn't allowed, ``LinkError/otherVersion(newer:)``,
   ///   ``LinkError/garbled`` or ``LinkError/closed`` when the viewer can't be let in, ``LinkError/pairedMacsUnsaved``
   ///   when it was allowed but couldn't be saved, and was told no.
   public static func admit(
@@ -25,9 +25,9 @@ extension Admission {
     let first: ControlMessage
     do {
       first = try await nextMessage(on: link, pause: pause)
-    } catch .otherVersion {
+    } catch .otherVersion(let newer) {
       try await link.control.send(.welcome(Welcome(name: name, paired: false)))
-      throw .otherVersion
+      throw .otherVersion(newer: newer)
     }
     guard case .hello(let hello) = first else {
       throw .garbled
@@ -36,6 +36,7 @@ extension Admission {
     let viewer = Self.named(hello.name)
     try await link.control.send(.welcome(Welcome(name: name, paired: paired)))
     guard !paired else {
+      link.cleared()
       return viewer
     }
     guard case .pairCommit(let commit) = try await nextMessage(on: link, pause: pause) else {
@@ -45,6 +46,8 @@ extension Admission {
       try await link.control.send(.pairResult(PairResult(allowed: false)))
       throw .declined(viewer)
     }
+    // The one exchange at a time, which `begin` limited: it waits on the person, not at the door.
+    link.cleared()
     let value = PairingBytes.random()
     try await link.control.send(.pairValue(PairValue(value: value)))
     guard case .pairReveal(let reveal) = try await nextMessage(on: link, pause: pause),

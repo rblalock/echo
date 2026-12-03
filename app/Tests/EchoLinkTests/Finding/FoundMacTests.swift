@@ -26,6 +26,44 @@ struct FoundMacTests {
     )
   }
 
+  @Test("a tailnet peer missing a field is left out or read as offline, and the other Macs are still listed")
+  func missingFields() {
+    let status = Data(
+      """
+      {"Peer": {
+         "a": {"DNSName": "studio.example.ts.net.", "OS": "macOS"},
+         "b": {"DNSName": "unknown.example.ts.net.", "Online": true},
+         "c": {"OS": "macOS", "Online": true},
+         "d": {"DNSName": "work.example.ts.net.", "OS": "macOS", "Online": true}
+       }}
+      """.utf8
+    )
+    #expect(
+      FoundMac.macs(inTailscaleStatus: status) == [
+        FoundMac(name: "work", address: "work.example.ts.net", online: true),
+        FoundMac(name: "studio", address: "studio.example.ts.net", online: false),
+      ]
+    )
+  }
+
+  @Test("a tailnet name that isn't a host name is left out, as an advert's would be")
+  func badTailnetNames() {
+    let status = Data(
+      """
+      {"Peer": {
+         "a": {"DNSName": "my studio.example.ts.net.", "OS": "macOS", "Online": true},
+         "b": {"DNSName": "studio/work.example.ts.net.", "OS": "macOS", "Online": true},
+         "c": {"DNSName": "work.example.ts.net.", "OS": "macOS", "Online": true}
+       }}
+      """.utf8
+    )
+    #expect(
+      FoundMac.macs(inTailscaleStatus: status) == [
+        FoundMac(name: "work", address: "work.example.ts.net", online: true)
+      ]
+    )
+  }
+
   @Test("an advert whose host isn't a host name is left out: empty, with a slash, or longer than 253 characters")
   func badHosts() {
     #expect(FoundMac(advertised: "studio", host: "") == nil)

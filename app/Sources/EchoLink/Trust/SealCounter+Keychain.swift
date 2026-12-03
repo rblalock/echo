@@ -28,21 +28,38 @@ extension SealCounter {
     return query
   }
 
-  // Zero only when there is no item yet; any other failure is unknown, not zero, so it can't reset the serial.
+  /// The serial a lookup gives: zero only when there is no item yet; nil, unknown, for any failure or for bytes that
+  /// aren't a serial, so a failure can't reset it.
+  ///
+  /// - Parameters:
+  ///   - lookup: What the Keychain answered.
+  ///   - data: The item's bytes, when found.
+  /// - Returns: The serial, or nil when unknown.
+  static func serial(_ lookup: KeychainLookup, _ data: Data?) -> UInt64? {
+    switch lookup {
+    case .absent:
+      return 0
+    case .unreadable:
+      return nil
+    case .found:
+      guard let data, data.count == MemoryLayout<UInt64>.size else {
+        return nil
+      }
+      return data.reduce(0) { $0 << 8 | UInt64($1) }
+    }
+  }
+
   private static func stored(in place: KeychainPlace) -> UInt64? {
     var query = query(in: place)
     query[kSecReturnData] = true
     var item: CFTypeRef?
     // Unsafe: Security writes the found item through a pointer to `item`, which lives for the call.
     let status = unsafe SecItemCopyMatching(query as CFDictionary, &item)
-    if status == errSecItemNotFound {
-      return 0
-    }
-    guard status == errSecSuccess, let data = item as? Data, data.count == MemoryLayout<UInt64>.size else {
+    guard let serial = Self.serial(KeychainLookup(status), item as? Data) else {
       Log.trust.error("The paired list's serial couldn't be read: \(status, privacy: .public)")
       return nil
     }
-    return data.reduce(0) { $0 << 8 | UInt64($1) }
+    return serial
   }
 
   private static func store(_ serial: UInt64, in place: KeychainPlace) {

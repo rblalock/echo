@@ -23,8 +23,8 @@ public enum LinkError: Error, Equatable, Sendable, CustomStringConvertible {
   case forgotten(String)
   /// The person at the other Mac didn't allow pairing, or didn't answer in time.
   case declined(String)
-  /// The other Mac has another version of Echo.
-  case otherVersion
+  /// The other Mac has another version of Echo: a newer one than this Mac's, or an older one.
+  case otherVersion(newer: Bool)
   /// The connection ended.
   case closed
   /// The other Mac sent bytes that aren't an Echo message.

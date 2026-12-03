@@ -23,7 +23,7 @@ extension PairedMacs {
         seal.verifies(old.seal, of: old.list)
       {
         let macs = try decoder.decode(PairedMacs.self, from: old.list)
-        try? macs.save(to: url, seal: seal)
+        _ = try? macs.save(to: url, seal: seal)
         return macs
       }
       let sealed = try decoder.decode(SealedList.self, from: data)
@@ -48,8 +48,10 @@ extension PairedMacs {
   /// - Parameters:
   ///   - url: The file.
   ///   - seal: Signs the list.
+  /// - Returns: The serial it was saved under.
   /// - Throws: ``LinkError/pairedMacsUnsaved`` when it can't be signed or written.
-  public func save(to url: URL, seal: Seal) throws(LinkError) {
+  @discardableResult
+  public func save(to url: URL, seal: Seal) throws(LinkError) -> UInt64 {
     let encoder = JSONEncoder()
     do {
       let list = try encoder.encode(self)
@@ -65,6 +67,7 @@ extension PairedMacs {
       try encoder.encode(SealedList(serial: serial, list: list, seal: signature))
         .write(to: url, options: .atomic)
       seal.record(serial)
+      return serial
     } catch {
       throw .pairedMacsUnsaved
     }

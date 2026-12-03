@@ -164,6 +164,30 @@ struct PairedMacsTests {
     }
   }
 
+  @Test("a Mac forgotten in another running copy is neither let in nor written back by this one")
+  func anotherCopy() async throws {
+    let file = FileManager.default.temporaryDirectory
+      .appending(path: UUID().uuidString)
+      .appending(path: "paired.json")
+    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+    let home = PairedMac(
+      name: "home",
+      address: "home",
+      key: KeyHash(bytes: Data(repeating: 2, count: 32)),
+      mayConnectHere: true
+    )
+    let forgetting = PairedMacsStore(file: file, seal: seal)
+    try await forgetting.remember(PairedMac(name: "work", address: "work", key: work.key, mayConnectHere: true))
+    let reading = PairedMacsStore(file: file, seal: seal)
+    let changing = PairedMacsStore(file: file, seal: seal)
+    try await forgetting.stopAllowing(work.key)
+    #expect(await reading.mac(with: work.key)?.mayConnectHere == false)
+    try await changing.remember(home)
+    let reread = PairedMacsStore(file: file, seal: seal)
+    #expect(await reread.mac(with: work.key)?.mayConnectHere == false)
+    #expect(await reread.mac(with: home.key) != nil)
+  }
+
   @Test("forgetting one direction of a two-way pair keeps the other; a Mac with nothing left goes")
   func oneDirection() {
     let key = KeyHash(bytes: Data(repeating: 7, count: 32))

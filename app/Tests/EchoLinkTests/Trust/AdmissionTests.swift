@@ -81,6 +81,25 @@ struct AdmissionTests {
     #expect(saved.withLock { $0 } == "Home")
   }
 
+  @Test("until two Macs are paired, neither reads a control message longer than 512 bytes")
+  func unpairedReadsAreShort() async throws {
+    let reads = Recorder<Int>()
+    let (viewer, host, _) = Link.memoryPair(viewer: viewerKey, host: hostKey, reads: { reads.record($0) })
+    async let viewerName = Admission.admit(
+      host,
+      as: "work",
+      paired: false,
+      approval: .allowing,
+      pause: ManualClock.never
+    )
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: false, pause: ManualClock.never) {
+      _ in true
+    }
+    #expect(try await viewerName == "Home")
+    #expect(!reads.all.isEmpty)
+    #expect(reads.all.allSatisfy { $0 <= Admission.unpairedLongest })
+  }
+
   @Test("a declined pairing refuses the viewer on both Macs, and nothing is saved")
   func declined() async {
     let (viewer, host, _) = Link.memoryPair(viewer: viewerKey, host: hostKey)
@@ -217,7 +236,7 @@ struct AdmissionTests {
       video: other.video,
       ending: Ending()
     )
-    await #expect(throws: LinkError.otherVersion) {
+    await #expect(throws: LinkError.otherVersion(newer: true)) {
       try await Admission.admit(host, as: "work", paired: true, approval: .allowing, pause: ManualClock.never)
     }
     #expect(received.withLock { $0 } == [.welcome(Welcome(name: "work", paired: false))])
@@ -247,6 +266,38 @@ struct AdmissionTests {
     let outcome = await admitted
     #expect(throws: LinkError.closed) { try outcome.get() }
     close()
+  }
+
+  @Test("a viewer stops counting at the door once let in as paired, or once its request reaches the person")
+  func clearsTheDoor() async {
+    #expect(await doorEvents(paired: true, begins: true) == ["cleared"])
+    #expect(await doorEvents(paired: false, begins: true) == ["cleared", "asked"])
+    #expect(await doorEvents(paired: false, begins: false) == [])
+  }
+
+  private func doorEvents(paired: Bool, begins: Bool) async -> [String] {
+    let events = Recorder<String>()
+    let (viewer, host, _) = Link.memoryPair(viewer: viewerKey, host: hostKey) { events.record("cleared") }
+    let approval = Approval(
+      begin: { begins },
+      ask: { _ in
+        events.record("asked")
+        return true
+      },
+      remember: { _ in }
+    )
+    async let hostSide = try? Admission.admit(
+      host,
+      as: "work",
+      paired: paired,
+      approval: approval,
+      pause: ManualClock.never
+    )
+    _ = try? await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: paired, pause: ManualClock.never) {
+      _ in true
+    }
+    _ = await hostSide
+    return events.all
   }
 
   @Test("a Mac that gives no name, or only spaces, is called A Mac, as nothing would show")

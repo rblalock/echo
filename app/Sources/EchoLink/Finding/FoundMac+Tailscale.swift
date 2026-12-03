@@ -9,6 +9,7 @@ extension FoundMac {
     let peers: [String: Peer]?
   }
 
+  // Each field optional: one peer without one must not leave the whole tailnet unlisted.
   private struct Peer: Decodable {
     enum CodingKeys: String, CodingKey {
       case dnsName = "DNSName"
@@ -16,12 +17,13 @@ extension FoundMac {
       case online = "Online"
     }
 
-    let dnsName: String
-    let system: String
-    let online: Bool
+    let dnsName: String?
+    let system: String?
+    let online: Bool?
   }
 
-  /// The Macs in `tailscale status --json`, online first, then by name.
+  /// The Macs in `tailscale status --json`, online first, then by name. A peer whose name isn't a host name is left
+  /// out, as an advert's would be, and one whose online state isn't given counts as offline.
   ///
   /// - Parameter status: The command's output.
   /// - Returns: The Macs, or none when the output isn't a status.
@@ -31,12 +33,17 @@ extension FoundMac {
       return []
     }
     return peers.values
-      .filter { $0.system == "macOS" && !$0.dnsName.isEmpty }
-      .map { peer in
-        let address = peer.dnsName.hasSuffix(".") ? String(peer.dnsName.dropLast()) : peer.dnsName
-        let labels = address.split(separator: ".")
-        let name = labels.first.map(String.init) ?? address
-        return FoundMac(name: name, address: address, online: peer.online)
+      .filter { $0.system == "macOS" }
+      .compactMap { peer in
+        guard let dnsName = peer.dnsName,
+          let address = host(dnsName.hasSuffix(".") ? String(dnsName.dropLast()) : dnsName)
+        else {
+          return nil
+        }
+        let name = address.split(separator: ".")
+          .first
+          .map(String.init)
+        return FoundMac(name: name ?? address, address: address, online: peer.online ?? false)
       }
       .sorted { ($0.online ? 0 : 1, $0.name) < ($1.online ? 0 : 1, $1.name) }
   }
