@@ -19,14 +19,14 @@ struct HostServiceTests {
     async let served: Void = service.serve(host)
     async let entered = Admission.enter(
       viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) { _ in true }
     let code = try await waitForRequest(states)
     await service.decide(true, code: code, control: false, remember: true)
-    #expect(try await entered == "isswork")
+    #expect(try await entered == "work")
     let saved = await store.mac(with: viewerKey)
     #expect(saved?.mayConnectHere == true)
     #expect(saved?.mayControl == false)
@@ -43,14 +43,14 @@ struct HostServiceTests {
     async let served: Void = service.serve(host)
     async let entered = Admission.enter(
       viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) { _ in true }
     let code = try await waitForRequest(states)
     await service.decide(true, code: code, control: true, remember: false)
-    #expect(try await entered == "isswork")
+    #expect(try await entered == "work")
     #expect(await store.mac(with: viewerKey) == nil)
     close()
     await served
@@ -63,8 +63,8 @@ struct HostServiceTests {
     async let servedFirst: Void = service.serve(first.host)
     async let enteredFirst = Admission.enter(
       first.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) {
@@ -80,8 +80,8 @@ struct HostServiceTests {
     async let servedAgain: Void = service.serve(again.host)
     async let enteredAgain = Admission.enter(
       again.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) {
@@ -89,8 +89,8 @@ struct HostServiceTests {
     }
     await service.decide(true, code: try await waitForRequest(states), control: true, remember: false)
     _ = try await enteredAgain
-    await eventually { states.last?.viewer == "issBook" }
-    #expect(states.last?.viewer == "issBook")
+    await eventually { states.last?.viewer == "Home" }
+    #expect(states.last?.viewer == "Home")
     again.close()
     await servedAgain
   }
@@ -102,8 +102,8 @@ struct HostServiceTests {
     async let served: Void = service.serve(host)
     async let entered = try? Admission.enter(
       viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) { _ in true }
@@ -125,8 +125,8 @@ struct HostServiceTests {
     async let servedFirst: Void = service.serve(first.host)
     async let enteredFirst = try? Admission.enter(
       first.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) {
@@ -134,10 +134,10 @@ struct HostServiceTests {
     }
     let code = try await waitForRequest(states)
     async let servedSecond: Void = service.serve(second.host)
-    await #expect(throws: LinkError.declined("isswork")) {
+    await #expect(throws: LinkError.declined("work")) {
       try await Admission.enter(
         second.viewer,
-        calling: "isswork",
+        calling: "work",
         as: "stranger",
         knowsMac: false,
         pause: ManualClock.never
@@ -161,8 +161,8 @@ struct HostServiceTests {
       if attempt < 3 {
         async let entered = try? Admission.enter(
           viewer,
-          calling: "isswork",
-          as: "issBook",
+          calling: "work",
+          as: "Home",
           knowsMac: false,
           pause: ManualClock.never
         ) { _ in true
@@ -171,11 +171,11 @@ struct HostServiceTests {
         await service.decide(false, code: code, control: false, remember: false)
         _ = await entered
       } else {
-        await #expect(throws: LinkError.declined("isswork")) {
+        await #expect(throws: LinkError.declined("work")) {
           try await Admission.enter(
             viewer,
-            calling: "isswork",
-            as: "issBook",
+            calling: "work",
+            as: "Home",
             knowsMac: false,
             pause: ManualClock.never
           ) { _ in true }
@@ -190,8 +190,8 @@ struct HostServiceTests {
     async let served: Void = service.serve(host)
     async let entered = try? Admission.enter(
       viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) { _ in true }
@@ -209,8 +209,8 @@ struct HostServiceTests {
     async let served: Void = service.serve(host)
     async let entered = try? Admission.enter(
       viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: false,
       pause: ManualClock.never
     ) { _ in true }
@@ -226,10 +226,10 @@ struct HostServiceTests {
   @Test("Stop ends the session for good: the viewer is told it ended, so it never connects again by itself")
   func stopTells() async throws {
     let (service, store, _, states) = try make()
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let served: Void = service.serve(host)
-    _ = try await Admission.enter(viewer, calling: "isswork", as: "issBook", knowsMac: true, pause: ManualClock.never) {
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
       _ in true
     }
     await eventually { states.last?.viewer != nil }
@@ -249,10 +249,10 @@ struct HostServiceTests {
   @Test("turning sharing off ends the session for good: the viewer is told, and stop returns once it is over")
   func sharingOff() async throws {
     let (service, store, _, states) = try make()
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let served: Void = service.serve(host)
-    _ = try await Admission.enter(viewer, calling: "isswork", as: "issBook", knowsMac: true, pause: ManualClock.never) {
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
       _ in true
     }
     await eventually { states.last?.viewer != nil }
@@ -273,13 +273,13 @@ struct HostServiceTests {
   @Test("a newer session ends the older one, which is told it ended rather than left to reconnect")
   func newerSession() async throws {
     let (service, store, _, states) = try make()
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     let older = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let servedOlder: Void = service.serve(older.host)
     _ = try await Admission.enter(
       older.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: true,
       pause: ManualClock.never
     ) { _ in true }
@@ -288,8 +288,8 @@ struct HostServiceTests {
     async let servedNewer: Void = service.serve(newer.host)
     _ = try await Admission.enter(
       newer.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: true,
       pause: ManualClock.never
     ) { _ in true }
@@ -310,10 +310,10 @@ struct HostServiceTests {
   @Test("forgetting the connected Mac ends its session")
   func forgetEnds() async throws {
     let (service, store, _, states) = try make()
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let served: Void = service.serve(host)
-    _ = try await Admission.enter(viewer, calling: "isswork", as: "issBook", knowsMac: true, pause: ManualClock.never) {
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
       _ in true
     }
     await eventually { states.last?.viewer != nil }
@@ -326,13 +326,13 @@ struct HostServiceTests {
   @Test("a Mac stopped whose notice was lost is told it ended when it comes back, and let in again two minutes on")
   func stopHolds() async throws {
     let (service, store, clock, states) = try make()
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     let first = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let servedFirst: Void = service.serve(first.host)
     _ = try await Admission.enter(
       first.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: true,
       pause: ManualClock.never
     ) { _ in true }
@@ -345,8 +345,8 @@ struct HostServiceTests {
     async let servedAgain: Void = service.serve(again.host)
     _ = try await Admission.enter(
       again.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: true,
       pause: ManualClock.never
     ) { _ in true }
@@ -365,13 +365,13 @@ struct HostServiceTests {
     async let servedLater: Void = service.serve(later.host)
     _ = try await Admission.enter(
       later.viewer,
-      calling: "isswork",
-      as: "issBook",
+      calling: "work",
+      as: "Home",
       knowsMac: true,
       pause: ManualClock.never
     ) { _ in true }
-    await eventually { states.last?.viewer == "issBook" }
-    #expect(states.last?.viewer == "issBook")
+    await eventually { states.last?.viewer == "Home" }
+    #expect(states.last?.viewer == "Home")
     later.close()
     await servedLater
   }
@@ -380,10 +380,10 @@ struct HostServiceTests {
   func stopIsAtOnce() async throws {
     let hands = FakeHands()
     let (service, store, _, states) = try make(hands: hands)
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let served: Void = service.serve(host)
-    _ = try await Admission.enter(viewer, calling: "isswork", as: "issBook", knowsMac: true, pause: ManualClock.never) {
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
       _ in true
     }
     await eventually { states.last?.viewer != nil }
@@ -407,11 +407,11 @@ struct HostServiceTests {
   @Test("a Mac let in while sharing is being turned off is told it ended, and never starts a session")
   func arrivesWhileClosing() async throws {
     let (service, store, _, states) = try make()
-    try await store.remember(PairedMac(name: "issBook", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
     await service.stop()
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let served: Void = service.serve(host)
-    _ = try await Admission.enter(viewer, calling: "isswork", as: "issBook", knowsMac: true, pause: ManualClock.never) {
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
       _ in true
     }
     var told = false
@@ -432,7 +432,7 @@ struct HostServiceTests {
     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
     let identity = try #require(
       SecKeyCreateRandomKey(attributes as CFDictionary, nil)
-        .flatMap { Identity(privateKey: $0, name: "isswork") }
+        .flatMap { Identity(privateKey: $0, name: "work", counter: .unsaved()) }
     )
     let store = PairedMacsStore(
       file: FileManager.default.temporaryDirectory
@@ -444,7 +444,7 @@ struct HostServiceTests {
     let states = Recorder<HostState>()
     let service = HostService(
       identity: identity,
-      name: "isswork",
+      name: "work",
       store: store,
       clock: clock,
       capturing: { _ in FakeScreen().capturing },

@@ -32,7 +32,7 @@ final class FrameEncoder {
       compressionSessionOut: &session
     )
     guard status == noErr, let session else {
-      Log.picture.error("The hardware encoder couldn't start: \(status)")
+      Log.picture.error("The hardware encoder couldn't start: \(status, privacy: .public)")
       return nil
     }
     let properties: [CFString: Any] = [
@@ -46,7 +46,7 @@ final class FrameEncoder {
       // Without any of these the stream silently loses 4:4:4, adds delay or sends key frames unasked.
       let status = VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
       guard status == noErr else {
-        Log.picture.error("The encoder refused \(key as String, privacy: .public): \(status)")
+        Log.picture.error("The encoder refused \(key as String, privacy: .public): \(status, privacy: .public)")
         VTCompressionSessionInvalidate(session)
         return nil
       }

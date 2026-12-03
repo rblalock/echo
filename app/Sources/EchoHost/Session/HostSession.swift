@@ -11,9 +11,6 @@ enum HostSession {
   private static let recheck = Duration.seconds(1)
   // Four probes a second: enough to follow a path that changes within a second, a few dozen bytes each.
   private static let probeEvery = Duration.milliseconds(250)
-  // A frame the link took only after this long found its queue full: handing one over takes 0–3 ms while the link
-  // keeps up (isswork to this Mac, 2.4 GHz Wi-Fi), and 60–310 ms in the seconds its delay spiked.
-  private static let blockedAfter: UInt64 = 20_000_000
   // How long the viewer is given to close after it is told the session ended, so the notice isn't cut off.
   static let goodbye = Duration.milliseconds(500)
 
@@ -34,7 +31,7 @@ enum HostSession {
     posting: Posting,
     mayControl: Bool,
     pause: @escaping @Sendable (Duration) async throws -> Void,
-    ended: AsyncStream<Void> = AsyncStream { _ in }
+    ended: AsyncStream<Void>
   ) async throws(LinkError) {
     // Whether input is posted now: set once a second by `followAccessibility`, read for every event.
     let allowed = InputGate(mayControl && posting.mayControl())
@@ -45,7 +42,7 @@ enum HostSession {
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { try await describe(capturing, on: link, pause: pause) }
         group.addTask { try await control(link, capturing, show: { show.yield($0) }) }
-        group.addTask { try await start(viewports, capturing, posting, on: link, ended: allowed) }
+        group.addTask { try await start(viewports, capturing, posting, on: link, gate: allowed) }
         group.addTask { try await input(link, capturing, posting, allowed: allowed) { copy.yield() } }
         group.addTask { try await clipboard(copies, posting, on: link) }
         group.addTask {
@@ -151,9 +148,9 @@ enum HostSession {
     _ capturing: Capturing,
     _ posting: Posting,
     on link: Link,
-    ended: InputGate
+    gate: InputGate
   ) async throws(LinkError) {
-    for await viewport in viewports where !ended.isWithdrawn {
+    for await viewport in viewports where !gate.isWithdrawn {
       switch await Result(catching: { () async throws(HostError) in try await capturing.start(viewport) }) {
       case .success(let started):
         posting.show(started.display)
@@ -235,7 +232,7 @@ enum HostSession {
         told = now
         try await link.control.send(.notice(now ? .controlBack : .accessibilityOff))
       }
-    } while (try? await pause(Self.recheck)) != nil && !Task.isCancelled
+    } while (try? await pause(recheck)) != nil && !Task.isCancelled
   }
 
   // Ended from here: nothing more is posted or shown, held keys are let go, and then the viewer is told, while every
@@ -329,13 +326,14 @@ enum HostSession {
       let handing = HostTime.now()
       try await link.video.send(frame)
       let handed = HostTime.now()
-      if handed - handing >= Self.blockedAfter {
+      if LinkEstimate.isBlocked(waited: handed - handing) {
         capturing.blocked(handed)
       }
-      departures.left(encodedAt: encoded.encodedAt, handing: handing, handed: handed)
-      if let line = departures.line(at: handed) {
+      // The second before this frame: after a still spell it may have ended long before this frame began to leave.
+      if let line = departures.line(at: handing) {
         Log.picture.notice("Left: \(line, privacy: .public)")
       }
+      departures.left(encodedAt: encoded.encodedAt, handing: handing, handed: handed)
     }
   }
 

@@ -29,7 +29,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     try await viewer.control.send(.clockProbe(ClockProbe(id: 7, sent: 42)))
     var reply: ClockReply?
@@ -53,7 +54,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     var described = 0
     while described < 2 {
@@ -106,7 +108,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     try await viewer.control.send(.keyFrameRequest(KeyFrameRequest(generation: 3)))
     await eventually { screen.keyFrames.withLock { $0 } == [3] }
@@ -126,7 +129,8 @@ struct HostSessionTests {
         capturing: screen.capturing,
         posting: FakeHands().posting,
         mayControl: true,
-        pause: ManualClock.never
+        pause: ManualClock.never,
+        ended: AsyncStream { _ in }
       )
     }
     #expect(screen.finished.withLock { $0 })
@@ -142,7 +146,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: { try await clock.sleep(for: $0) }
+      pause: { try await clock.sleep(for: $0) },
+      ended: AsyncStream { _ in }
     )
     // The probes and the Accessibility check wait on the clock.
     await eventually { clock.sleeping == 2 }
@@ -170,7 +175,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     guard case .displays = try await viewer.control.receive() else {
       Issue.record("no displays")
@@ -203,7 +209,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     screen.send(isKey: true, units: Data(count: Lane.video.longest + 1))
     screen.send(isKey: true)
@@ -222,7 +229,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     screen.stop(with: .pictureFailed)
     var notice: Notice?
@@ -245,7 +253,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     // Stamped as a viewer stamps them, so they arrive fresh whatever the clock reads.
     let key = InputMessage.key(try #require(Key(code: 1, down: true, modifiers: .command)))
@@ -270,7 +279,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     let now = HostTime.now()
     let fresh = InputMessage.key(try #require(Key(code: 1, down: true, modifiers: [])))
@@ -297,7 +307,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     let key = try #require(Key(code: 1, down: true, modifiers: []))
     try await viewer.input.send(Self.fresh(key))
@@ -326,7 +337,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: false,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     let key = try #require(Key(code: 1, down: true, modifiers: []))
     try await viewer.input.send(Self.fresh(key))
@@ -355,7 +367,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: true,
-      pause: { _ in await Task.yield() }
+      pause: { _ in await Task.yield() },
+      ended: AsyncStream { _ in }
     )
     let key = try #require(Key(code: 1, down: true, modifiers: []))
     try await viewer.input.send(Self.fresh(key))
@@ -385,7 +398,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     hands.lock(true)
     hands.lock(false)
@@ -411,7 +425,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     var received: [ControlMessage] = []
     for _ in 0..<3 {
@@ -447,7 +462,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: hands.posting,
       mayControl: false,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     try await viewer.input.send(.letGo(LetGo()))
     var message = try await viewer.control.receive()
@@ -468,7 +484,8 @@ struct HostSessionTests {
       capturing: FakeScreen().capturing,
       posting: FakeHands().posting,
       mayControl: false,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
     var notice: Notice?
     while notice == nil {
@@ -492,7 +509,8 @@ struct HostSessionTests {
       capturing: screen.capturing,
       posting: FakeHands().posting,
       mayControl: true,
-      pause: { try await clock.sleep(for: $0) }
+      pause: { try await clock.sleep(for: $0) },
+      ended: AsyncStream { _ in }
     )
     var failed = false
     while !failed {

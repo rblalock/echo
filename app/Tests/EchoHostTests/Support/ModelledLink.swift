@@ -63,6 +63,8 @@ struct ModelledLink {
     var ids: UInt32 = 0
     var linkFree: UInt64 = 0
     var sent: [(capturedAt: UInt64, arrived: UInt64, qp: UInt8)] = []
+    // One wake-up at a time, as the picture keeps one timer: an earlier moment replaces a later one.
+    var wake: UInt64?
     func proceed(_ now: UInt64) {
       guard encoding == nil else {
         return
@@ -77,7 +79,8 @@ struct ModelledLink {
         encoding = (ids, now, qp, false, true)
         push(now + Self.encode, .encoded)
       case .wait(let until):
-        if let until {
+        if let until, wake.map({ until < $0 }) ?? true {
+          wake = until
           push(until, .wake)
         }
       }
@@ -90,6 +93,10 @@ struct ModelledLink {
         schedule.captured(changed: changed, at: now)
         proceed(now)
       case .wake:
+        guard wake == now else {
+          continue
+        }
+        wake = nil
         proceed(now)
       case .encoded:
         guard let frame = encoding else {

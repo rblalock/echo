@@ -55,12 +55,12 @@ struct Pacer {
   ///   - now: Host time.
   /// - Returns: Whether it may.
   func mayEncode(_ bytes: Double, at now: UInt64) -> Bool {
-    let out = Double(inFlight(at: now))
+    let waiting = Double(inFlight(at: now))
     let window = Self.window + (roundTrip.base ?? 0)
-    let stalled = stalled || self.out.contains { $0.sentAt + Self.overdue < now }
-    let fits = out + bytes <= Double(link.bytesPerSecond) * Double(window) / 1_000_000_000
-    let small = bytes <= Self.small && self.out.filter { $0.bytes <= Self.smallOut }.count < Self.smallAhead
-    return out == 0 || !stalled && (fits || small)
+    let isStalled = stalled || out.contains { $0.sentAt + Self.overdue < now }
+    let fits = waiting + bytes <= Double(link.bytesPerSecond) * Double(window) / 1_000_000_000
+    let small = bytes <= Self.small && out.filter { $0.bytes <= Self.smallOut }.count < Self.smallAhead
+    return waiting == 0 || !isStalled && (fits || small)
   }
 
   /// One of this Mac's clock probes came back.

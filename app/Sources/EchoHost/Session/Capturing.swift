@@ -13,6 +13,8 @@ struct Capturing: Sendable {
   var probed: @Sendable (_ roundTrip: UInt64, _ at: UInt64) -> Void
   /// A frame never left, so the viewer will never acknowledge it.
   var dropped: @Sendable (UInt32) -> Void
+  /// The link took a frame only after a wait, at this host time: its own queue is full.
+  var blocked: @Sendable (_ at: UInt64) -> Void
   /// The next frame of this stream decodes alone.
   var keyFrame: @Sendable (_ generation: UInt32) -> Void
   /// Stops the picture and ends `frames` and `notices`.
@@ -23,6 +25,4 @@ struct Capturing: Sendable {
   var notices: AsyncStream<Notice>
   /// One element whenever the displays change, so the viewer is told again.
   var displayChanges: AsyncStream<Void>
-  /// The link took a frame only after a wait, at this host time: its own queue is full.
-  var blocked: @Sendable (_ at: UInt64) -> Void = { _ in }
 }

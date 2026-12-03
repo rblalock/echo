@@ -157,7 +157,8 @@ actor Picture {
         queue: queue,
         deliver: { [weak self] picture, at, changed in self?.deliver(picture, at, changed, of: current) },
         stopped: { [weak self] reason in
-          // Unstructured: macOS reports a stop on its own thread; the picture halts on this actor, for this stream only.
+          // Unstructured: macOS reports a stop on its own thread; the picture halts on this actor, for this stream
+          // only.
           Task { await self?.streamStopped(reason, of: current) }
         }
       )
@@ -558,6 +559,11 @@ actor Picture {
       at: frame.encodedAt
     )
     output.yield(frame)
+    // The second before this frame first: after a still spell it may have ended long before this frame came.
+    let size = self.size.map { "\($0.width)×\($0.height)" } ?? "-"
+    if let line = tally.line(at: frame.encodedAt, rate: schedule.linkRate, roundTrip: schedule.roundTrip, size: size) {
+      Log.picture.notice("Sent: \(line, privacy: .public)")
+    }
     let encoding = frame.encodedAt > started ? frame.encodedAt - started : 0
     tally.sent(
       bytes: frame.bytes,
@@ -566,10 +572,6 @@ actor Picture {
       encoding: encoding,
       at: frame.encodedAt
     )
-    let size = self.size.map { "\($0.width)×\($0.height)" } ?? "-"
-    if let line = tally.line(at: frame.encodedAt, rate: schedule.linkRate, roundTrip: schedule.roundTrip, size: size) {
-      Log.picture.notice("Sent: \(line, privacy: .public)")
-    }
     proceed()
   }
 

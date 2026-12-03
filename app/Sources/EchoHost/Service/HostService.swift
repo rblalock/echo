@@ -28,6 +28,9 @@ public actor HostService {
   // keep a prompt in the person's face.
   private static let triesPerMinute = 3
   private static let minute = Duration.seconds(60)
+  // Stop holds through a viewer's whole retry window even if its notice was lost on a stalled link, so the Mac is
+  // turned away rather than let back in.
+  private static let stopHolds = Duration.seconds(120)
 
   private let identity: Identity
   private let name: String
@@ -56,10 +59,8 @@ public actor HostService {
   private var closing = false
   // Macs past admission whose serve hasn't finished: stop() waits for them too, so each is told before the task ends.
   private var letIn = 0
-  // Macs the person here stopped, and when: Stop holds through a viewer's whole retry window even if its notice was
-  // lost on a stalled link, so the Mac is turned away rather than let back in.
+  // Macs the person here stopped, and when.
   private var stopped: [KeyHash: Duration] = [:]
-  private static let stopHolds = Duration.seconds(120)
 
   /// Creates the service, not yet listening.
   ///

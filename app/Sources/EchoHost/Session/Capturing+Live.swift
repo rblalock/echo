@@ -16,6 +16,7 @@ extension Capturing {
       acknowledged: { picture.acknowledge($0, at: $1) },
       probed: { picture.probed($0, at: $1) },
       dropped: { picture.dropped($0) },
+      blocked: { picture.blocked(at: $0) },
       keyFrame: { picture.keyFrame(for: $0) },
       finish: {
         watch.stop()
@@ -23,8 +24,7 @@ extension Capturing {
       },
       frames: picture.frames,
       notices: picture.notices,
-      displayChanges: watch.changes,
-      blocked: { picture.blocked(at: $0) }
+      displayChanges: watch.changes
     )
   }
 }

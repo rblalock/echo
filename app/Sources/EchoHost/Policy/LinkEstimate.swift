@@ -3,22 +3,25 @@ import Foundation
 /// How fast the link to the viewer delivers, learned from how long frames take, and cut when frames start to wait in
 /// a queue.
 ///
-/// A frame's trip, from when it left to when its acknowledgement came back, and the path's own round trip, with no queue
-/// in it, from the clock probes this Mac sends, are both on this Mac's clock; its one-way delay and arrival gaps cross
-/// the two clocks, so only their differences count. What a frame takes beyond
-/// that is the time its bytes took on the wire, so even one frame alone times the link, as on a fast local network
-/// where each frame is acknowledged before the next is made.
+/// A frame's trip, from when it left to when its acknowledgement came back, and the path's own round trip, with no
+/// queue in it, from the clock probes this Mac sends, are both on this Mac's clock; its one-way delay and arrival gaps
+/// cross the two clocks, so only their differences count. What a frame's trip takes beyond the path's round trip is the
+/// time its bytes took on the wire, so even one frame alone times the link, as on a fast local network where each
+/// frame is acknowledged before the next is made.
 struct LinkEstimate {
-  // The terminal version measured 0.8 to 3.4 MB/s from isswork to issBook; start at the low end and learn upwards.
+  // The terminal version measured 0.8 to 3.4 MB/s between two Macs on Wi-Fi; start at the low end and learn upwards.
   static let starting = 800_000
+  // A frame the link took only after this long found its queue full: handing one over took 0–3 ms while the link kept
+  // up, and 60–310 ms in the seconds its delay spiked, from a Mac on 2.4 GHz Wi-Fi.
+  private static let blockedAfter: UInt64 = 20_000_000
   // Never below what a typed letter at 30 Hz needs, never above a fast wired LAN.
   static let rates = 200_000...200_000_000
   // Two frames back to back time the link only when this large: smaller ones take too little time on the wire.
   private static let measurable = 16_000
   // A frame alone from this size that crossed in under `shortestGap` proves the link at least that fast; smaller than
-  // `measurable`, it never lowers it, as its time is mostly jitter. A scroll the
-  // encoder predicts from the last picture costs 1–5 KB a frame (isswork to this Mac, 1728×1116), so with only large
-  // frames timed, the rate would never be learned, and only ever cut.
+  // `measurable`, it never lowers it, as its time is mostly jitter. A scroll the encoder predicts from the last picture
+  // costs 1–5 KB a frame (from a Mac on 2.4 GHz Wi-Fi, at 1728×1116), so with only large frames timed, the rate would
+  // never be learned, and only ever cut.
   private static let timeable = 2_000
   // A quick frame may only have been lucky, as on a path that swings, so it raises the rate at most this many times
   // over. Replayed: 2 left a fast local network blurry for a second after connecting; no limit let one lucky frame
@@ -29,10 +32,10 @@ struct LinkEstimate {
   // Samples from the last two seconds, so a link that slows is followed quickly.
   private static let memory: UInt64 = 2_000_000_000
   // A frame that took this much longer than its bytes and the path need waited in a queue: about twice the jitter of
-  // an idle Wi-Fi link (ping to isswork at 20 a second: 8 ms minimum, 59 ms average).
+  // an idle Wi-Fi link (pings to a Mac on 2.4 GHz Wi-Fi at 20 a second: 8 ms minimum, 59 ms average).
   private static let queued: UInt64 = 40_000_000
   // The most the path's swing may raise that, as probes wait in any queue the video builds and would read it as swing:
-  // isswork's Wi-Fi swings to 60–240 ms, and without this a fall in its rate built a queue 1.6 s long, uncut.
+  // a Mac on 2.4 GHz Wi-Fi swings to 60–240 ms, and without this a fall in its rate built a queue 1.6 s long, uncut.
   private static let mostQueued: UInt64 = 100_000_000
   // A queue is the least of this many frames in a row being late, so one frame held up by jitter never cuts.
   private static let queueRun = 4
@@ -84,7 +87,7 @@ struct LinkEstimate {
   ///   - base: The path's round trip with no queue, once known.
   ///   - jitter: How much the path's round trip swings by itself; lateness within it is never a queue.
   ///   - at: Host time the acknowledgement arrived.
-  mutating func add(_ frame: Delivery, base: UInt64?, jitter: UInt64 = 0, at: UInt64) {
+  mutating func add(_ frame: Delivery, base: UInt64?, jitter: UInt64, at: UInt64) {
     // On a path that swings by itself, as Wi-Fi does by tens of milliseconds at a time, only lateness beyond that
     // swing is a queue: otherwise every swing cuts the rate, faster than it can recover, down to the floor.
     queuedNow = min(max(Self.queued, jitter), Self.mostQueued)
@@ -189,20 +192,28 @@ struct LinkEstimate {
     return (Int(Double(bytes) * 1_000_000_000 / Double(max(beyond, shortestGap))), beyond < shortestGap)
   }
 
-  // A queue cuts by a quarter, or straight to what the viewer is receiving when the link is behind: frames arriving
-  // slower than they left show the link's real rate, so a link whose rate fell, as Wi-Fi's does, is followed at once
-  // rather than over a second of cuts that let a queue seconds long build. A link that keeps up delivers only what was
-  // sent, which says nothing of what it could carry, so then the cut is a quarter.
+  /// Whether the link took a frame only after a wait long enough that its own queue was full.
+  ///
+  /// - Parameter waited: How long handing the frame over took, in nanoseconds.
+  /// - Returns: Whether the link's queue was full.
+  static func isBlocked(waited: UInt64) -> Bool {
+    waited >= blockedAfter
+  }
+
   /// The link took a frame only after a wait: bytes go in faster than they leave, and its own queue is full. Cut by a
   /// quarter at once, without waiting for the frames behind it to come back late. Only by a quarter: a wait says the
   /// rate is too high, not what the link gives, and what was delivered meanwhile is the stall's, near nothing (a
-  /// 0.5 s wait cut isswork's 3 MB/s to 250 KB/s, and the picture went blurry for six seconds).
+  /// 0.5 s wait cut a Mac on 2.4 GHz Wi-Fi from 3 MB/s to 250 KB/s, and the picture went blurry for six seconds).
   ///
   /// - Parameter at: When, in host time.
   mutating func blocked(at: UInt64) {
     queue(at: at, toDelivered: false)
   }
 
+  // A queue cuts by a quarter, or straight to what the viewer is receiving when the link is behind: frames arriving
+  // slower than they left show the link's real rate, so a link whose rate fell, as Wi-Fi's does, is followed at once
+  // rather than over a second of cuts that let a queue seconds long build. A link that keeps up delivers only what was
+  // sent, which says nothing of what it could carry, so then the cut is a quarter.
   private mutating func queue(at: UInt64, toDelivered: Bool = true) {
     guard at >= lastChange + Self.cutEvery else {
       return

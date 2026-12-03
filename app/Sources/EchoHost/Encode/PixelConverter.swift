@@ -35,7 +35,7 @@ final class PixelConverter {
       value: kCVImageBufferYCbCrMatrix_ITU_R_709_2
     )
     guard status == noErr else {
-      Log.picture.error("The converter refused the BT.709 matrix: \(status)")
+      Log.picture.error("The converter refused the BT.709 matrix: \(status, privacy: .public)")
       VTPixelTransferSessionInvalidate(session)
       return nil
     }

@@ -16,13 +16,13 @@ struct EncodedFrame: Sendable {
   let parameterSets: [Data]
   /// The access unit: NAL units, each after its 4-byte length.
   let units: Data
+  /// When the screen showed it, in host time nanoseconds.
+  let capturedAt: UInt64
+  /// When the encoder finished it.
+  let encodedAt: UInt64
 
   /// Its size on the wire, near enough to pace by.
   var bytes: Int {
     units.count + parameterSets.reduce(0) { $0 + $1.count }
   }
-  /// When the screen showed it, in host time nanoseconds.
-  let capturedAt: UInt64
-  /// When the encoder finished it.
-  let encodedAt: UInt64
 }

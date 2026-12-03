@@ -17,7 +17,7 @@ struct QualityRule {
   // change still a few hundred bytes, in the codec probe).
   static let floor = 300.0
   // Bytes per changed pixel at QP 30: a whole new screen cost 275 KB over 3456×2234 in the codec probe, and a full
-  // scroll 288 KB on isswork.
+  // scroll 288 KB on a second Mac.
   static let startingCost = 0.036
   // Six QP steps finer cost about 1.55 times the bytes: 1.81, 1.64 and 1.49 for a new screen from QP 36 to 18, and
   // 1.55, 1.43 and 1.35 for a key frame, in the codec probe.
