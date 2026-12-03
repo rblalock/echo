@@ -153,20 +153,20 @@ struct SettingsPaneView: View {
     detail: String,
     @ViewBuilder trailing: () -> Trailing
   ) -> some View {
-    LabeledContent {
-      trailing()
-    } label: {
-      // The tile sits centred on both lines, as System Settings' do, not on the first.
-      HStack(spacing: Spacing.m) {
-        Tile(symbol: symbol, side: SettingsLayout.settingsTile, iconSize: ControlLayout.tileIcon, shape: .square)
-        VStack(alignment: .leading, spacing: Typography.lineGap) {
-          Text(title)
-          Text(detail)
-            .font(Typography.caption)
-            .foregroundStyle(.secondary)
-        }
+    // Not LabeledContent: in a grouped form it sets the control on the first line of text, so a button sat high beside
+    // a name and its detail. The tile and the control both sit centred on the two lines, as System Settings' do.
+    HStack(spacing: Spacing.m) {
+      Tile(symbol: symbol, side: SettingsLayout.settingsTile, iconSize: ControlLayout.tileIcon, shape: .square)
+      VStack(alignment: .leading, spacing: Typography.lineGap) {
+        Text(title)
+        Text(detail)
+          .font(Typography.caption)
+          .foregroundStyle(.secondary)
       }
+      Spacer(minLength: Spacing.s)
+      trailing()
     }
+    .accessibilityElement(children: .contain)
   }
 
   private func footnote(_ text: String) -> some View {
