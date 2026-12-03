@@ -5,7 +5,7 @@ import EchoViewer
 import EchoWire
 import SwiftUI
 
-/// The window that shows the other Mac: a 52 pt toolbar band, then the picture in the other Mac's shape, as large as
+/// The window that shows the other Mac: a toolbar band, then the picture in the other Mac's shape, as large as
 /// the screen allows up to one point per point. Over the picture sit only the solid overlays; while there is no
 /// picture, a message fills its place. Input goes to the other Mac only while controlling and the window is key.
 final class ViewerWindow: NSObject, NSWindowDelegate {
@@ -58,10 +58,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
       input.input(.key(key))
     }
   } onToggle: { [weak self] in
-    guard let self else {
-      return
-    }
-    onEvent(chrome.mode == .watching ? .control : .watch)
+    self?.onEvent(.toggleControl)
   }
 
   /// Creates the window, not yet shown.
@@ -438,6 +435,8 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   /// Closes the window without telling `onClose`.
   func dismiss() {
     stopInput()
+    keys.stop()
+    noteTimer?.cancel()
     window.delegate = nil
     window.close()
     // Only once it is off screen, so no last frame of it goes out.
@@ -471,22 +470,20 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     }
   }
 
-  // While this window is in front with a Mac that can be controlled, ⌘Esc is caught before any other app's shortcut on
-  // the same keys, watching or controlling; while controlling, every key is, when the person lets Echo take macOS's
-  // shortcuts too.
+  // Changing what the tap catches keeps the tap; it goes only when nothing is caught, or the window goes.
   private func catchKeys() {
-    if controlling {
-      keys.start(everything: preferences.systemShortcuts)
-    } else if window.isKeyWindow, chrome.hasPicture, chrome.canControl {
+    switch InputRoute.caught(isKey: window.isKeyWindow, chrome, systemShortcuts: preferences.systemShortcuts) {
+    case .everything:
+      keys.start(everything: true)
+    case .toggle:
       keys.start(everything: false)
-    } else {
+    case .nothing:
       keys.stop()
     }
   }
 
   private func stopInput() {
     picture.isTakingInput = false
-    keys.stop()
     if let keyUps {
       NSEvent.removeMonitor(keyUps)
     }
@@ -498,7 +495,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     noteShown = true
     // Once a window: after that, the ring alone says control is on.
     noteSeen = true
-    // Unstructured: the note holds for 2.4 s, then fades.
+    // Unstructured: the note holds a moment, then fades; a new note or the window closing cancels it.
     noteTimer = Task { [weak self] in
       guard (try? await Task.sleep(for: Motion.noteHold)) != nil, let self else {
         return
@@ -531,7 +528,6 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     report()
   }
 
-  // At 100% the picture's size in points depends on the screen's scale, so a move to another screen sizes it again.
   // At 100% the picture is sized again only when the new screen's scale differs, and keeps the part the person was
   // looking at; on a screen of the same scale nothing moves.
   func windowDidChangeBackingProperties(_ notification: Notification) {
@@ -591,6 +587,8 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     window.orderOut(nil)
     hidden.unhide(window.windowNumber)
     stopInput()
+    keys.stop()
+    noteTimer?.cancel()
     input.input(.letGo(LetGo()))
     window.delegate = nil
     NSApplication.shared.setActivationPolicy(.accessory)

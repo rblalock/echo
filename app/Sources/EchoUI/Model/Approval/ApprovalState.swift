@@ -1,10 +1,10 @@
 /// The prompt on the shared Mac when an unknown Mac asks to use it.
 public struct ApprovalState: Equatable, Sendable {
-  /// "isswork wants to use this Mac".
+  /// "Studio wants to use this Mac".
   public var title: String
   /// Why to allow it only when expected.
   public var message: String
-  /// "Check that isswork shows".
+  /// "Check that Studio shows".
   public var codeLabel: String
   /// The code both Macs show.
   public var code: String

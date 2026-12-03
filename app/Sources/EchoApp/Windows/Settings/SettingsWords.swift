@@ -32,11 +32,11 @@ enum SettingsWords {
     localized: "So they can click and type here, and ⌘Space reaches them.",
     comment: "What Accessibility is for"
   )
+  // An entry left by an Echo signed differently looks on, but no longer counts.
   static let turnedDown = String(
     localized: """
       Turn on Echo in Privacy & Security. If it already shows as on, remove it with −, then turn it on again.
       """,
-    // An entry left by an Echo signed differently looks on, but no longer counts.
     comment: "A permission asked for and still off"
   )
   static let turnedDownReopen = String(
@@ -102,6 +102,7 @@ enum SettingsWords {
   static func forgetQuestion(_ name: String) -> String {
     String(localized: "Forget \(name)?", comment: "Settings: asked before forgetting a Mac")
   }
+
   static let showStats = String(localized: "Show stats", comment: "Settings switch")
   static let showStatsDetail = String(
     localized: "Delay, frames, size and data over the picture.",

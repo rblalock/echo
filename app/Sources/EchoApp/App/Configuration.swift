@@ -8,7 +8,7 @@ struct Configuration {
   let name: String
   /// Where the paired Macs are kept.
   let pairedMacsFile: URL
-  /// This Mac's local host name, such as "issbook.local", which other Macs on the network dial.
+  /// This Mac's local host name, such as "home.local", which other Macs on the network dial.
   let localHost: String?
   /// The app's version and build, as About shows them.
   let version: String

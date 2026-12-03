@@ -18,12 +18,26 @@ final class EchoController {
   /// Whether Echo's own windows must drop posted input: while sharing, and until every session of a service switched
   /// off has withdrawn its input.
   var guarding: Bool {
+    Self.guarding(sharing: sharing, stopsUnderway: stopsUnderway)
+  }
+
+  /// Whether Echo's own windows must drop posted input.
+  ///
+  /// - Parameters:
+  ///   - sharing: Whether this Mac is shared.
+  ///   - stopsUnderway: Services switched off whose sessions may still post until they end.
+  /// - Returns: Whether posted input is dropped.
+  static func guarding(sharing: Bool, stopsUnderway: Int) -> Bool {
     sharing || stopsUnderway > 0
   }
   private(set) var host = HostState()
   /// The paired Macs, the Macs found in the last look and what each answered, and which of them are one Mac.
   private(set) var directory = MacDirectory()
   private(set) var failure: String?
+  /// What went wrong, else that the Macs paired before must pair again.
+  var problem: String? {
+    failure ?? (preferences.pairAgain ? LinkError.keyMoved.description : nil)
+  }
   private(set) var prompt = PromptChoice()
   /// Whether Echo is opening a new copy of itself, so Reopen isn't asked twice.
   private(set) var reopening = false
@@ -68,7 +82,7 @@ final class EchoController {
       since: personSince,
       macs: directory.listed,
       connection: viewer?.connection ?? .idle,
-      problem: failure,
+      problem: problem,
       looking: isLooking,
       now: .now
     )
@@ -92,7 +106,7 @@ final class EchoController {
       }
       // Unstructured: reads the saved list once, at launch.
       Task {
-        if thisMac.keyMoved {
+        if PairAgain.starts(keyMoved: thisMac.keyMoved, listLost: thisMac.store.startedOver) {
           preferences.pairAgain = true
         } else if thisMac.store.startedOver {
           failure = LinkError.pairedMacsUnreadable.description
@@ -116,7 +130,11 @@ final class EchoController {
         failure = nil
       }
       preferences.shareThisMac = on
-      on ? startSharing() : stopSharing()
+      if on {
+        startSharing()
+      } else {
+        stopSharing()
+      }
     case .letControl(let on):
       prompt.control = on
     case .remember(let on):
@@ -201,8 +219,8 @@ final class EchoController {
   /// open here lets go too, so quitting never leaves a key down on either Mac.
   func prepareToQuit() async {
     async let visit: Void? = viewer?.leave()
-    async let sharing: Void? = service?.stop()
-    _ = await (visit, sharing)
+    async let shared: Void? = service?.stop()
+    _ = await (visit, shared)
   }
 
   /// Reopen was clicked: until it opens or fails, it isn't asked again.
@@ -327,9 +345,9 @@ final class EchoController {
       await ask(then, as: thisMac.identity)
       directory.forgetAnswers(besides: Set(paired + first + then))
       let asked = paired.count + first.count + then.count
-      Log.finding.info(
-        "Found \(self.directory.onTailnet.count) on the tailnet, \(self.directory.onNetwork.count) nearby; asked \(asked)"
-      )
+      let onTailnet = directory.onTailnet.count
+      let nearby = directory.onNetwork.count
+      Log.finding.info("Found \(onTailnet) on the tailnet, \(nearby) nearby; asked \(asked)")
       looking = nil
       isLooking = false
     }
@@ -371,14 +389,10 @@ final class EchoController {
       return
     }
     directory.paired = await thisMac.store.macs
-    // After this Mac's key was made anew, the panel says to pair again until a Mac is paired again, across launches,
-    // so the reason for an empty list is never lost.
-    if preferences.pairAgain {
-      if macs.isEmpty {
-        failure = failure ?? LinkError.keyMoved.description
-      } else {
-        preferences.pairAgain = false
-      }
+    let owed = PairAgain.stays(preferences.pairAgain, paired: macs.count)
+    // Set only when it changes: each set writes the user defaults.
+    if owed != preferences.pairAgain {
+      preferences.pairAgain = owed
     }
   }
 }

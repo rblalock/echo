@@ -95,7 +95,7 @@ final class SetupController: NSObject, NSWindowDelegate {
       tailscaleInstalled: handler.configuration.hasTailscale,
       preferences: handler.preferences.values,
       permissions: handler.permissions.states,
-      problem: handler.echo.failure,
+      problem: handler.echo.problem,
       reopening: handler.echo.reopening
     )
   }

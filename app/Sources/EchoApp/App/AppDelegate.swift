@@ -2,8 +2,10 @@ import AppKit
 
 /// Makes the app's parts once, at launch, and keeps them.
 final class AppDelegate: NSObject, NSApplicationDelegate {
+  /// The longest quitting waits for both sides to end properly; reopening waits as long.
+  static let quitLimit = Duration.seconds(2)
+
   private var container: AppContainer?
-  private static let quitLimit = Duration.seconds(2)
   private var menuBar: MenuBarController?
   private var settings: SettingsController?
   private var approval: ApprovalController?
@@ -31,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       echo: container.echo,
       preferences: container.preferences,
       permissions: container.permissions,
-      loginItem: LoginItemState(),
+      loginItem: LoginItemState(.live),
       configuration: container.configuration
     )
     let settings = SettingsController(handler: handler)

@@ -1,11 +1,11 @@
-/// The colour of the dot before the viewer's state.
+/// What the dot before the viewer's state says, coloured as the palette colours that meaning.
 public enum ViewerDot: Equatable, Sendable {
   /// Watching.
-  case green
+  case live
   /// Controlling.
-  case blue
+  case acting
   /// Waiting or reconnecting.
-  case orange
+  case waiting
   /// Anything else.
-  case gray
+  case resting
 }

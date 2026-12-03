@@ -2,7 +2,7 @@
 public struct SettingsState: Equatable, Sendable {
   /// The panes' names.
   public var paneTitles: [SettingsPane: String]
-  /// Sharing.
+  /// The switch that shares this Mac.
   public var share: SwitchRowState
   /// "Shown to your other Macs as".
   public var nameTitle: String
@@ -20,9 +20,11 @@ public struct SettingsState: Equatable, Sendable {
   public var newMacsControl: Bool
   /// The permissions, with where each stands.
   public var permissions: [PermissionRowState]
-  /// Open at login.
+  /// The switch that opens Echo at login.
   public var openAtLogin: SwitchRowState
-  /// Macs.
+  /// "Allowed to open this Mac".
+  public var rememberedTitle: String
+  /// The Macs allowed to open this one without asking.
   public var remembered: [RememberedMac]
   /// What the list says when no Mac is remembered.
   public var rememberedEmpty: String
@@ -42,13 +44,11 @@ public struct SettingsState: Equatable, Sendable {
   public var others: [RememberedMac]
   /// "Other Macs".
   public var othersTitle: String
-  /// "Allowed to open this Mac".
-  public var rememberedTitle: String
   /// What the list says when no other Mac is found.
   public var othersEmpty: String
-  /// Picture.
+  /// The switch that shows the stats over the picture.
   public var showStats: SwitchRowState
-  /// Keyboard.
+  /// The switch that sends system shortcuts to the other Mac.
   public var systemShortcuts: SwitchRowState
   /// "Take or give back control".
   public var takeControlTitle: String
@@ -56,7 +56,7 @@ public struct SettingsState: Equatable, Sendable {
   public var takeControlKeys: String
   /// Whether system shortcuts can go, as Accessibility here allows.
   public var keyboardFootnote: String
-  /// About.
+  /// The app's name, at the top of About.
   public var appName: String
   /// The app's version.
   public var version: String

@@ -7,7 +7,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
   private let window: NSWindow
   private let hosting: NSHostingView<SettingsView>
   private let handler: SettingsHandler
-  private var watching = false
   private var following: Following?
   private var activation: (any NSObjectProtocol)?
   // Where the window's place is kept between launches: a fixed name, not the title, which a language changes.
@@ -38,8 +37,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
   /// Brings the window to the front.
   func show() {
     handler.echo.lookForMacs()
-    if !watching {
-      watching = true
+    if following == nil {
       following = follow { [handler] in
         Self.state(handler)
       } apply: { [weak self] state in
@@ -64,7 +62,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
-    watching = false
     following?.stop()
     following = nil
     if let activation {
@@ -84,7 +81,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
       permissions: handler.permissions.states,
       openAtLogin: handler.loginItem.isOn,
       openAtLoginFailed: handler.loginItem.failed,
-      problem: handler.echo.failure,
+      problem: handler.echo.problem,
       reopening: handler.echo.reopening,
       version: (handler.configuration.version, handler.configuration.build)
     )

@@ -6,9 +6,6 @@ import Observation
 /// Settings, with nothing polled.
 @Observable
 final class PermissionWatch {
-  // Posted by macOS whenever an app's Accessibility permission changes.
-  private static let accessibilityChanged = Notification.Name("com.apple.accessibility.api")
-
   private(set) var states: [Permission: Bool] = [:]
   @ObservationIgnored private var watchers = 0
   @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -35,7 +32,7 @@ final class PermissionWatch {
       ),
       (
         distributed,
-        distributed.addObserver(forName: Self.accessibilityChanged, object: nil, queue: .main) {
+        distributed.addObserver(forName: .accessibilityChanged, object: nil, queue: .main) {
           [weak self] _ in MainActor.assumeIsolated { self?.refresh() }
         }
       ),

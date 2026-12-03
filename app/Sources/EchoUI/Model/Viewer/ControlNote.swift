@@ -1,4 +1,4 @@
-/// The note for the first moments of control: "Your keys and clicks go to isswork" ⌘ Esc "gives back".
+/// The note for the first moments of control: "Your keys and clicks go to Studio" ⌘ Esc "gives back".
 public struct ControlNote: Equatable, Sendable {
   /// The words before the key.
   public var lead: String

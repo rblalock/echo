@@ -2,9 +2,9 @@
   /// States for previews, in the words the app uses.
   enum PreviewStates {
     static let controlling = ViewerChromeState(
-      name: "isswork",
+      name: "Studio",
       status: "Controlling",
-      dot: .blue,
+      dot: .acting,
       hasPicture: true,
       mode: .controlling,
       canControl: true,
@@ -15,7 +15,8 @@
       actual: "100%",
       scale: .fit,
       modeLabel: "Watch or control",
-      modeKeys: "⌘ Esc",
+      watchHelp: "Watch  ⌘Esc",
+      controlHelp: "Control  ⌘Esc",
       scaleLabel: "Picture size",
       fullScreen: "Full Screen",
       fullScreenSymbol: "arrow.up.left.and.arrow.down.right",
@@ -27,20 +28,26 @@
       reconnecting: nil,
       reconnectingDetail: nil,
       note: nil,
-      controlNote: ControlNote(lead: "Your keys and clicks go to isswork", keys: "⌘ Esc", tail: "gives back"),
+      controlNote: ControlNote(lead: "Your keys and clicks go to Studio", keys: "⌘ Esc", tail: "gives back"),
       statsLines: [
-        StatsLine(label: "Delay", value: "18 ms"),
+        StatsLine(label: "Delay", value: "18ms · 31ms"),
         StatsLine(label: "Frames", value: "60 fps"),
         StatsLine(label: "Picture", value: "2880 × 1800"),
         StatsLine(label: "Data", value: "6.2 MB/s"),
-        StatsLine(label: "Round trip", value: "4 ms"),
+        StatsLine(label: "Round trip", value: "4ms"),
+        StatsLine(label: "Encode", value: "6ms"),
+        StatsLine(label: "Network", value: "5ms"),
+        StatsLine(label: "Decode", value: "2ms"),
+        StatsLine(label: "Draw", value: "8ms"),
+        StatsLine(label: "Quality", value: "Sharp · 22"),
+        StatsLine(label: "Late", value: "0 in 5 s"),
       ]
     )
 
     static let waiting = ViewerMessage(
       symbol: nil,
       isBusy: false,
-      title: "Approve on isswork",
+      title: "Approve on Studio",
       body: "Check that it shows the same code, then click They Match here and Allow there.",
       code: "471905",
       action: ViewerAction(title: "They Match", event: .codesMatch, isDefault: true)
@@ -73,6 +80,14 @@
       status: .allow("Allow…")
     )
 
+    static let accessibilityOn = PermissionRowState(
+      id: "accessibility",
+      symbol: "cursorarrow.click",
+      title: "Accessibility",
+      detail: "So they can click and type here, and ⌘Space reaches them.",
+      status: .on("On")
+    )
+
     static let setup = SetupState(
       title: "Welcome to Echo",
       subtitle: "See and use your other Macs from this one.",
@@ -88,16 +103,16 @@
       tailscale: FinderRowState(
         symbol: "point.3.connected.trianglepath.dotted",
         title: "Tailscale",
-        detail: "Found isswork",
+        detail: "Found Studio and Work MacBook",
         on: "On"
       ),
-      network: FinderRowState(symbol: "wifi", title: "Same network", detail: "Found Studio", on: "On"),
+      network: FinderRowState(symbol: "wifi", title: "Same network", detail: "Found Maya's iMac", on: "On"),
       findingFootnote: "Your screen goes straight from Mac to Mac.",
       newMacsTitle: "New Macs",
       approveTitle: "You approve each Mac once",
       approveSymbol: "checkmark.shield",
       approveDetail: "The first time a Mac connects, this Mac asks you. After that it is remembered.",
-      status: "One thing left: allow Accessibility.",
+      status: "Left to do: allow Accessibility.",
       later: "Later",
       done: "Done"
     )
@@ -106,7 +121,7 @@
       paneTitles: [.sharing: "Sharing", .macs: "Macs", .picture: "Picture", .keyboard: "Keyboard", .about: "About"],
       share: SwitchRowState(title: "Share this Mac", detail: "Your approved Macs can see and use it.", isOn: true),
       nameTitle: "Shown to your other Macs as",
-      name: "issBook",
+      name: "MacBook Pro",
       newMacsTitle: "New Macs can",
       newMacsDetail: "Each new Mac still asks you first.",
       watchAndControl: "Watch and control",
@@ -117,35 +132,37 @@
       remembered: [
         RememberedMac(
           id: "a",
-          name: "issBook",
+          name: "Maya's iMac",
           detail: "Can control",
-          symbol: "laptopcomputer",
-          forgetQuestion: "Forget issBook?",
-          forgetDetail: "It has to ask again before it opens this Mac.",
+          symbol: "display",
+          forgetQuestion: "Forget Maya's iMac?",
+          forgetDetail: "It has to ask again, and be allowed here, before it opens this Mac.",
           forgetEvent: .forget("a")
         )
       ],
-      rememberedEmpty: "No Mac yet.",
-      rememberedFootnote: "These Macs may open this one without asking. Forget one and it has to ask again.",
+      rememberedEmpty: "None yet. A Mac you allow from the prompt is listed here.",
+      rememberedFootnote: "These Macs open this one without asking. Forget one and it has to ask again.",
       forget: "Forget",
       opened: [
         RememberedMac(
           id: "c",
-          name: "isswork",
-          detail: "isswork.tail1234.ts.net",
-          symbol: "laptopcomputer",
-          forgetQuestion: "Forget isswork?",
-          forgetDetail: "Opening it again pairs again, with a code on both Macs.",
+          name: "Studio",
+          detail: "studio.tail1234.ts.net",
+          symbol: "macstudio",
+          forgetQuestion: "Forget Studio?",
+          forgetDetail:
+            "If Echo was installed again there, opening it pairs again with a code. Otherwise forget this Mac there too.",
           forgetEvent: .forgetOpened("c")
         )
       ],
       openedTitle: "Opened from this Mac",
       openedEmpty: "None yet.",
-      openedFootnote: "This Mac opens these as paired. Forget one to pair with it again.",
-      others: [RememberedMac(id: "b", name: "studio", detail: "Sharing", symbol: "desktopcomputer")],
+      openedFootnote:
+        "This Mac opens these as paired. Forget one whose Echo was installed again, then open it to pair again.",
+      others: [RememberedMac(id: "b", name: "Work MacBook", detail: "Sharing", symbol: "laptopcomputer")],
       othersTitle: "Other Macs",
       rememberedTitle: "Allowed to open this Mac",
-      othersEmpty: "No other Mac found.",
+      othersEmpty: "None found. Echo looks on Tailscale and your local network.",
       showStats: SwitchRowState(
         title: "Show stats",
         detail: "Delay, frames, size and data over the picture.",
@@ -165,9 +182,9 @@
     )
 
     static let approval = ApprovalState(
-      title: "isswork wants to use this Mac",
-      message: "It is one of your Macs on Tailscale. Allow it only if you are expecting it.",
-      codeLabel: "Check that isswork shows",
+      title: "Maya's iMac wants to use this Mac",
+      message: "Allow it only if you are expecting it.",
+      codeLabel: "Check that Maya's iMac shows",
       code: "471905",
       control: "Let it control this Mac",
       controls: true,
@@ -179,7 +196,7 @@
     )
 
     static let banner = BannerState(
-      title: "isswork is connected",
+      title: "Maya's iMac is connected",
       detail: "Controlling this Mac · since 10:31",
       stop: "Stop"
     )
@@ -230,7 +247,7 @@
     /// Setup with everything done.
     static let setupReady: SetupState = {
       var ready = setup
-      ready.permissions = [screenRecording, accessibility]
+      ready.permissions = [screenRecording, accessibilityOn]
       ready.status = "Ready. Echo is in the menu bar."
       ready.later = nil
       return ready
@@ -244,7 +261,7 @@
       person: PanelPerson(name: "Maya's iMac", symbol: "display", detail: "Controlling · since 10:31", stop: "Stop"),
       section: "Your Macs",
       macs: macs,
-      empty: "No other Macs found yet.",
+      empty: "No other Mac with Echo found on Tailscale or this network.",
       settings: "Settings…",
       settingsKeys: "⌘,",
       settingsKey: ",",
@@ -261,18 +278,5 @@
       state.macs[0].reach = .opening
       return state
     }
-
-    static let stats = StatsState(lines: [
-      StatsLine(label: "Frames", value: "58 a second"),
-      StatsLine(label: "Glass to glass", value: "41 ms, slowest 63 ms"),
-      StatsLine(label: "Encode", value: "17 ms"),
-      StatsLine(label: "Network", value: "9 ms"),
-      StatsLine(label: "Decode", value: "5 ms"),
-      StatsLine(label: "Present", value: "8 ms"),
-      StatsLine(label: "Received", value: "2.1 MB a second"),
-      StatsLine(label: "Round trip", value: "0.4 ms"),
-      StatsLine(label: "Quality", value: "QP 30"),
-    ])
-
   }
 #endif

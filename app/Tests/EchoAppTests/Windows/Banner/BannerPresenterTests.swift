@@ -12,10 +12,10 @@ struct BannerPresenterTests {
     #expect(BannerPresenter.banner(host, since: .now) == nil)
     let since = Date(timeIntervalSinceReferenceDate: 0)
     let time = since.formatted(date: .omitted, time: .shortened)
-    host.viewer = "isswork"
+    host.viewer = "work"
     host.viewerMayControl = true
     let controls = BannerPresenter.banner(host, since: since)
-    #expect(controls?.title == BannerWords.connected("isswork"))
+    #expect(controls?.title == BannerWords.connected("work"))
     #expect(controls?.detail == BannerWords.controlling(since: time))
     host.viewerMayControl = false
     #expect(BannerPresenter.banner(host, since: since)?.detail == BannerWords.watching(since: time))

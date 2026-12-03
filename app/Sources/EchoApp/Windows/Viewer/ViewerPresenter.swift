@@ -25,12 +25,12 @@ enum ViewerPresenter {
     showsStats: Bool,
     connectingShown: Bool,
     passingNote: String?,
-    fullScreen: Bool = false
+    fullScreen: Bool
   ) -> ViewerChromeState {
     var state = ViewerChromeState(
       name: name,
       status: "",
-      dot: .gray,
+      dot: .resting,
       hasPicture: false,
       mode: .watching,
       canControl: false,
@@ -41,7 +41,8 @@ enum ViewerPresenter {
       actual: ViewerWords.actual,
       scale: scale,
       modeLabel: ViewerWords.modeLabel,
-      modeKeys: ViewerWords.takeBackKeys,
+      watchHelp: ViewerWords.watch,
+      controlHelp: ViewerWords.control,
       scaleLabel: ViewerWords.scaleLabel,
       fullScreen: fullScreen ? ViewerWords.exitFullScreen : ViewerWords.fullScreen,
       fullScreenSymbol: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -55,7 +56,7 @@ enum ViewerPresenter {
       note: nil,
       controlNote: ControlNote(
         lead: ViewerWords.controlNote(name),
-        keys: ViewerWords.takeBackKeys,
+        keys: ViewerWords.controlKeys,
         tail: ViewerWords.givesBack
       ),
       statsLines: []
@@ -69,7 +70,7 @@ enum ViewerPresenter {
         ? message(nil, busy: true, ViewerWords.connecting(name), ViewerWords.connectingBody) : .blank
     case .waiting(let code, let matched):
       state.status = ViewerWords.waitingState
-      state.dot = .orange
+      state.dot = .waiting
       state.trailing = ViewerWords.cancel
       state.message = ViewerMessage(
         symbol: nil,
@@ -84,7 +85,7 @@ enum ViewerPresenter {
       // Paused, as while reconnecting: nothing typed goes until it answers.
       if watching.silent {
         state.status = ViewerWords.notAnsweringState
-        state.dot = .orange
+        state.dot = .waiting
         state.canControl = false
         state.mode = .watching
         state.note = nil
@@ -94,7 +95,7 @@ enum ViewerPresenter {
     case .reconnecting(let watching):
       picture(&state, watching, name: name, mode: .watching, passingNote: nil, connectingShown: connectingShown)
       state.status = ViewerWords.reconnectingState
-      state.dot = .orange
+      state.dot = .waiting
       state.canControl = false
       state.note = nil
       state.reconnecting = ViewerWords.reconnecting
@@ -102,6 +103,11 @@ enum ViewerPresenter {
     case .ended(let ending):
       state.trailing = ViewerWords.close
       state.message = ended(ending, name: name, &state)
+    }
+    // The shortcut is named only while it does something.
+    if state.canControl {
+      state.watchHelp = ViewerWords.modeHelp(state.watch)
+      state.controlHelp = ViewerWords.modeHelp(state.control)
     }
     return state
   }
@@ -207,7 +213,7 @@ enum ViewerPresenter {
       !state.canControl
       ? ViewerWords.watchingOnlyState
       : state.mode == .controlling ? ViewerWords.controlling : ViewerWords.watching
-    state.dot = state.mode == .controlling ? .blue : .green
+    state.dot = state.mode == .controlling ? .acting : .live
     switch watching.control {
     case .needsAccessibility:
       state.note = ViewerWords.needsAccessibility(name)

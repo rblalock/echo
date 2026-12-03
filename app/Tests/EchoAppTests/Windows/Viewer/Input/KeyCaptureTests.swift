@@ -13,7 +13,7 @@ struct KeyCaptureTests {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true))
     event.flags = .maskCommand
     let key = try #require(Key(code: 48, down: true, modifiers: .command))
-    #expect(KeyCapture.decide(.keyDown, event) == .send(key, isPaste: false))
+    #expect(KeyCapture.decide(.keyDown, event, everything: true) == .send(key, isPaste: false))
   }
 
   @Test("⌘V is marked as the paste, so what was copied here goes ahead of it")
@@ -21,17 +21,17 @@ struct KeyCaptureTests {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true))
     event.flags = .maskCommand
     let key = try #require(Key(code: 9, down: true, modifiers: .command))
-    #expect(KeyCapture.decide(.keyDown, event) == .send(key, isPaste: true))
+    #expect(KeyCapture.decide(.keyDown, event, everything: true) == .send(key, isPaste: true))
     event.type = .keyUp
     let up = try #require(Key(code: 9, down: false, modifiers: .command))
-    #expect(KeyCapture.decide(.keyUp, event) == .send(up, isPaste: false))
+    #expect(KeyCapture.decide(.keyUp, event, everything: true) == .send(up, isPaste: false))
   }
 
   @Test("⌘Esc stays this Mac's, to take or give back control, with Caps Lock on too; ⌘⌥Esc and Esc go to the other Mac")
   func takeBack() throws {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
     event.flags = [.maskCommand, .maskAlphaShift]
-    #expect(KeyCapture.decide(.keyDown, event) == .toggle)
+    #expect(KeyCapture.decide(.keyDown, event, everything: true) == .toggle)
     #expect(KeyCapture.isTakeBack(53, [.command, .capsLock]))
     #expect(!KeyCapture.isTakeBack(53, [.command, .option]))
     #expect(!KeyCapture.isTakeBack(53, []))
@@ -41,14 +41,14 @@ struct KeyCaptureTests {
   func ownPost() throws {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
     event.setIntegerValueField(.eventSourceUserData, value: InputTag.value)
-    #expect(KeyCapture.decide(.keyDown, event) == .pass)
+    #expect(KeyCapture.decide(.keyDown, event, everything: true) == .pass)
   }
 
   @Test("a key meant for another app's panel goes to it")
   func otherApp() throws {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true))
     event.setIntegerValueField(.eventTargetUnixProcessID, value: 1)
-    #expect(KeyCapture.decide(.keyDown, event) == .pass)
+    #expect(KeyCapture.decide(.keyDown, event, everything: true) == .pass)
   }
 
   @Test("a modifier key going down is sent as itself, and a tap macOS turned off is turned back on")
@@ -57,8 +57,8 @@ struct KeyCaptureTests {
     // Command, with the device-dependent bit of the left Command key.
     event.flags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x08)
     let key = try #require(Key(code: 55, down: true, modifiers: .command))
-    #expect(KeyCapture.decide(.flagsChanged, event) == .send(key, isPaste: false))
-    #expect(KeyCapture.decide(.tapDisabledByTimeout, event) == .resume)
+    #expect(KeyCapture.decide(.flagsChanged, event, everything: true) == .send(key, isPaste: false))
+    #expect(KeyCapture.decide(.tapDisabledByTimeout, event, everything: true) == .resume)
   }
 
   @Test("⌘Esc switches once as it goes down; its repeats and its key up are swallowed")

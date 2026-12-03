@@ -13,8 +13,8 @@ struct SegmentedCapsule<Value: Hashable>: View {
     let title: String
     var symbol: String?
     var accent = false
-    /// A shortcut for the choice, as it is written, shown with the title when the pointer rests on it.
-    var keys: String?
+    /// What the pointer resting on it shows, when it isn't the title alone.
+    var help: String?
   }
 
   /// What VoiceOver calls the choice, such as "Watch or control".
@@ -27,24 +27,38 @@ struct SegmentedCapsule<Value: Hashable>: View {
   var pulse = 0
   let choose: (Value) -> Void
 
-  // The choice the highlight shows: the selection, changed inside an animation.
-  @State private var shown: Value?
+  // The choice the highlight shows: the selection, changed inside an animation. It starts as the selection, so the
+  // first change glides as later ones do.
+  @State private var shown: Value
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  private var current: Value {
-    shown ?? selected
+  init(
+    label: String,
+    items: [Item],
+    selected: Value,
+    iconsOnly: Bool = false,
+    pulse: Int = 0,
+    choose: @escaping (Value) -> Void
+  ) {
+    self.label = label
+    self.items = items
+    self.selected = selected
+    self.iconsOnly = iconsOnly
+    self.pulse = pulse
+    self.choose = choose
+    _shown = State(initialValue: selected)
   }
 
   var body: some View {
     HStack(spacing: 0) {
       ForEach(items, id: \.value) { item in
         segment(item)
-          .anchorPreference(key: SegmentBounds.self, value: .bounds) { [AnyHashable(item.value): $0] }
+          .anchorPreference(key: SegmentBounds<Value>.self, value: .bounds) { [item.value: $0] }
       }
     }
-    .backgroundPreferenceValue(SegmentBounds.self) { bounds in
+    .backgroundPreferenceValue(SegmentBounds<Value>.self) { bounds in
       GeometryReader { proxy in
-        if let anchor = bounds[AnyHashable(current)] {
+        if let anchor = bounds[shown] {
           let place = proxy[anchor]
           highlight
             .frame(width: place.width, height: place.height)
@@ -71,7 +85,7 @@ struct SegmentedCapsule<Value: Hashable>: View {
   }
 
   private var highlight: some View {
-    let chosen = items.first { $0.value == current }
+    let chosen = items.first { $0.value == shown }
     let accent = chosen?.accent ?? false
     return Capsule()
       .fill(accent ? Color.accentColor : Palette.segment)
@@ -83,7 +97,7 @@ struct SegmentedCapsule<Value: Hashable>: View {
   }
 
   private func segment(_ item: Item) -> some View {
-    let chosen = item.value == current
+    let chosen = item.value == shown
     return Button {
       choose(item.value)
     } label: {
@@ -104,6 +118,28 @@ struct SegmentedCapsule<Value: Hashable>: View {
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
-    .help(item.keys.map { "\(item.title)  \($0)" } ?? item.title)
+    .help(item.help ?? item.title)
   }
 }
+
+#if DEBUG
+  #Preview("Watch or control, chosen by a click") {
+    @Previewable @State var mode = ViewerMode.watching
+    let chrome = PreviewStates.controlling
+    SegmentedCapsule(
+      label: chrome.modeLabel,
+      items: [
+        .init(value: ViewerMode.watching, title: chrome.watch, symbol: "eye", help: chrome.watchHelp),
+        .init(
+          value: ViewerMode.controlling,
+          title: chrome.control,
+          symbol: "cursorarrow",
+          accent: true,
+          help: chrome.controlHelp
+        ),
+      ],
+      selected: mode
+    ) { mode = $0 }
+    .padding()
+  }
+#endif

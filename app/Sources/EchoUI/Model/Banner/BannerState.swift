@@ -1,6 +1,6 @@
 /// The banner on the shared Mac while another Mac is connected.
 public struct BannerState: Equatable, Sendable {
-  /// "isswork is connected".
+  /// "Studio is connected".
   public var title: String
   /// "Controlling this Mac · since 10:31".
   public var detail: String

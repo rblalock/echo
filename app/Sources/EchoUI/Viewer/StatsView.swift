@@ -35,7 +35,7 @@ public struct StatsView: View {
 
 #if DEBUG
   #Preview("Stats over a picture") {
-    StatsView(state: PreviewStates.stats)
+    StatsView(state: StatsState(lines: PreviewStates.controlling.statsLines))
       .padding()
       .background(.teal)
   }

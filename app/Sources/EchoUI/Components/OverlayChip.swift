@@ -16,3 +16,13 @@ struct OverlayChip<Content: View>: View {
     .background(Palette.overlay, in: Capsule())
   }
 }
+
+#if DEBUG
+  #Preview("Over a picture") {
+    OverlayChip {
+      Text(PreviewStates.controlling.controlNote.lead)
+    }
+    .padding()
+    .background(.teal)
+  }
+#endif

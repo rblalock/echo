@@ -7,9 +7,26 @@ import Testing
 
 @MainActor
 struct SettingsPresenterTests {
-  // Read only, never written: registered defaults aren't saved, so no domain is left behind.
-  private func preferences() throws -> Preferences {
-    Preferences(try #require(UserDefaults(suiteName: "echo-tests-\(UUID())")))
+  private let preferences = PreferenceValues(newMacsControl: true, showStats: false, systemShortcuts: true, asked: [])
+
+  private func state(
+    problem: String? = nil,
+    accessibility: Bool = false,
+    openAtLoginFailed: Bool = false
+  ) -> SettingsState {
+    SettingsPresenter.state(
+      sharing: true,
+      name: "Home",
+      macs: [],
+      others: [],
+      preferences: preferences,
+      permissions: [.accessibility: accessibility],
+      openAtLogin: false,
+      openAtLoginFailed: openAtLoginFailed,
+      problem: problem,
+      reopening: false,
+      version: ("1", "1")
+    )
   }
 
   @Test("a permission is On, then Allow… until asked once, then Open Settings, and Reopen too for Screen Recording")
@@ -25,24 +42,48 @@ struct SettingsPresenterTests {
     #expect(reopening.status == .reopening(SettingsWords.reopening))
   }
 
+  @Test("Screen Recording turned down says to reopen Echo once it is on; Accessibility only says it was turned down")
+  func turnedDown() {
+    #expect(SettingsPresenter.row(.screenRecording, on: false, asked: true).detail == SettingsWords.turnedDownReopen)
+    #expect(SettingsPresenter.row(.accessibility, on: false, asked: true).detail == SettingsWords.turnedDown)
+  }
+
+  @Test("what went wrong replaces what sharing means, under the share switch")
+  func problem() {
+    #expect(state().share.detail == SettingsWords.shareDetail)
+    #expect(state(problem: "Couldn't share").share.detail == "Couldn't share")
+  }
+
+  @Test("Open at Login says when macOS didn't take the change")
+  func openAtLoginFailed() {
+    #expect(state().openAtLogin.detail == SettingsWords.openAtLoginDetail)
+    #expect(state(openAtLoginFailed: true).openAtLogin.detail == SettingsWords.openAtLoginFailed)
+  }
+
+  @Test("the keyboard's footnote says whether Accessibility here lets system shortcuts go")
+  func keyboardFootnote() {
+    #expect(state(accessibility: true).keyboardFootnote == SettingsWords.shortcutsOn)
+    #expect(state(accessibility: false).keyboardFootnote == SettingsWords.shortcutsOff)
+  }
+
   @Test("Macs that may open this one and Macs this one opens are listed apart, each with its own Forget")
-  func remembered() throws {
+  func remembered() {
     let key = KeyHash(bytes: Data(repeating: 2, count: 32))
     let macs = [
-      PairedMac(name: "isswork", address: nil, key: key, mayConnectHere: true, mayControl: false),
+      PairedMac(name: "work", address: nil, key: key, mayConnectHere: true, mayControl: false),
       PairedMac(name: "studio", address: "studio", key: key, mayConnectHere: false),
     ]
     let state = SettingsPresenter.state(
       sharing: true,
-      name: "issBook",
+      name: "Home",
       macs: macs,
-      preferences: try preferences().values,
+      preferences: preferences,
       permissions: [:],
       openAtLogin: false,
       problem: nil,
       version: ("1.0", "1")
     )
-    #expect(state.remembered.map(\.name) == ["isswork"])
+    #expect(state.remembered.map(\.name) == ["work"])
     #expect(state.remembered.first?.detail == SettingsWords.canWatch)
     #expect(state.remembered.first?.forgetEvent == .forget(macs[0].rowID))
     #expect(state.opened.map(\.name) == ["studio"])
@@ -50,14 +91,14 @@ struct SettingsPresenterTests {
   }
 
   @Test("a Mac paired both ways is in both lists, under a different row identity in each")
-  func bothWays() throws {
+  func bothWays() {
     let key = KeyHash(bytes: Data(repeating: 2, count: 32))
-    let mac = PairedMac(name: "issBook", address: "issbook.ts.net", key: key, mayConnectHere: true)
+    let mac = PairedMac(name: "Home", address: "home.ts.net", key: key, mayConnectHere: true)
     let state = SettingsPresenter.state(
       sharing: true,
-      name: "isswork",
+      name: "work",
       macs: [mac],
-      preferences: try preferences().values,
+      preferences: preferences,
       permissions: [:],
       openAtLogin: false,
       problem: nil,
@@ -69,9 +110,9 @@ struct SettingsPresenterTests {
   }
 
   @Test("Other Macs lists the Macs found that are shared, in Settings' own words, beside the Macs allowed here")
-  func others() throws {
+  func others() {
     let key = KeyHash(bytes: Data(repeating: 2, count: 32))
-    let allowed = PairedMac(name: "isswork", address: "isswork.local", key: key, mayConnectHere: true)
+    let allowed = PairedMac(name: "work", address: "work.local", key: key, mayConnectHere: true)
     let found = [
       ListedMac(
         id: "studio.tail1234.ts.net",
@@ -84,16 +125,16 @@ struct SettingsPresenterTests {
     ]
     let state = SettingsPresenter.state(
       sharing: true,
-      name: "issBook",
+      name: "Home",
       macs: [allowed],
       others: found,
-      preferences: try preferences().values,
+      preferences: preferences,
       permissions: [:],
       openAtLogin: false,
       problem: nil,
       version: ("1", "1")
     )
-    #expect(state.remembered.map(\.name) == ["isswork"])
+    #expect(state.remembered.map(\.name) == ["work"])
     #expect(state.others.map(\.id) == ["studio.tail1234.ts.net"])
     #expect(state.others.map(\.detail) == [SettingsWords.otherSharing])
     #expect(state.others.map(\.symbol) == ["macstudio"])

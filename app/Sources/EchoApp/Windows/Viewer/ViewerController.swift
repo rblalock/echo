@@ -144,9 +144,10 @@ final class ViewerController {
     )
   }
 
-  /// Takes control, or gives it back.
+  /// Takes control, or gives it back, as the window shows it: one that shows watching takes control.
   func toggleControl() {
-    set(state.mode == .watching ? .controlling : .watching)
+    let shown = chrome(visit?.name ?? "")
+    set(shown.mode == .watching ? .controlling : .watching)
   }
 
   // Control is taken only while the window shows a picture the other Mac lets this one control, so a ⌘Esc refused,
@@ -246,6 +247,8 @@ final class ViewerController {
       set(.watching)
     case .control:
       set(.controlling)
+    case .toggleControl:
+      toggleControl()
     case .toggleStats:
       toggleStats()
     case .scale(let next):
@@ -468,7 +471,7 @@ final class ViewerController {
   private func showNote(_ note: String) {
     state.passingNote = note
     noting?.cancel()
-    // Unstructured: the note shows for six seconds; cancelled with the visit.
+    // Unstructured: the note shows for a few seconds; cancelled with the visit.
     noting = Task { [weak self] in
       guard (try? await Task.sleep(for: Motion.passingNote)) != nil else {
         return
@@ -497,5 +500,4 @@ final class ViewerController {
       fullScreen: state.fullScreen
     )
   }
-
 }

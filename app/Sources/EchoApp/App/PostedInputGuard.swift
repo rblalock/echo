@@ -17,9 +17,6 @@ final class PostedInputGuard {
     case resume
   }
 
-  // Posted by macOS whenever an app's Accessibility permission changes.
-  private static let accessibilityChanged = Notification.Name("com.apple.accessibility.api")
-
   // How often, and how many times, a tap is tried after Accessibility changes: trust can follow the notice by a moment.
   private static let rearmEvery = Duration.milliseconds(250)
   private static let rearmTries = 8
@@ -29,6 +26,10 @@ final class PostedInputGuard {
   private var rearming: Task<Void, Never>?
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
+
+  isolated deinit {
+    set(false)
+  }
 
   /// Starts or stops dropping them; set again while on, it makes the tap if it is still missing.
   ///
@@ -58,7 +59,7 @@ final class PostedInputGuard {
       return
     }
     accessibility = DistributedNotificationCenter.default()
-      .addObserver(forName: Self.accessibilityChanged, object: nil, queue: .main) { [weak self] _ in
+      .addObserver(forName: .accessibilityChanged, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.rearm() }
       }
   }
@@ -112,7 +113,8 @@ final class PostedInputGuard {
     guard tap == nil else {
       return
     }
-    // Unsafe: the tap is handed this object without retaining it; `stopTap()` removes the tap before the object goes.
+    // Unsafe: the tap is handed this object without retaining it; `stopTap()`, which the deinit calls, removes the tap
+    // before the object goes.
     let me = unsafe Unmanaged.passUnretained(self)
       .toOpaque()
     guard

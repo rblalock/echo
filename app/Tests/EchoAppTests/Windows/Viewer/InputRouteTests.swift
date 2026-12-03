@@ -17,7 +17,8 @@ struct InputRouteTests {
       scale: .fit,
       showsStats: false,
       connectingShown: true,
-      passingNote: nil
+      passingNote: nil,
+      fullScreen: false
     )
   }
 
@@ -32,5 +33,37 @@ struct InputRouteTests {
     #expect(!InputRoute.isControlling(isKey: true, chrome(.reconnecting(watching), mode: .controlling)))
     watching.locked = true
     #expect(!InputRoute.isControlling(isKey: true, chrome(.connected(watching), mode: .controlling)))
+  }
+
+  private func shown(_ notice: Notice? = nil) -> Watching {
+    var watching = Watching(name: "a")
+    watching.display = display
+    watching.pictureShown = true
+    if let notice {
+      watching.note(notice)
+    }
+    return watching
+  }
+
+  @Test("while watching a Mac that can be controlled, with the window in front, ⌘Esc alone is caught")
+  func caughtWhileWatching() {
+    let watching = chrome(.connected(shown()), mode: .watching)
+    #expect(InputRoute.caught(isKey: true, watching, systemShortcuts: true) == .toggle)
+  }
+
+  @Test("a watch-only Mac, a window behind or no picture catches nothing")
+  func caughtNothing() {
+    let watchOnly = chrome(.connected(shown(.watchOnly)), mode: .watching)
+    #expect(InputRoute.caught(isKey: true, watchOnly, systemShortcuts: true) == .nothing)
+    let watching = chrome(.connected(shown()), mode: .watching)
+    #expect(InputRoute.caught(isKey: false, watching, systemShortcuts: true) == .nothing)
+    #expect(InputRoute.caught(isKey: true, chrome(.connecting, mode: .watching), systemShortcuts: true) == .nothing)
+  }
+
+  @Test("controlling catches every key only when system shortcuts go to the other Mac")
+  func caughtWhileControlling() {
+    let controlling = chrome(.connected(shown()), mode: .controlling)
+    #expect(InputRoute.caught(isKey: true, controlling, systemShortcuts: true) == .everything)
+    #expect(InputRoute.caught(isKey: true, controlling, systemShortcuts: false) == .toggle)
   }
 }

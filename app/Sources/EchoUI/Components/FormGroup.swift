@@ -42,3 +42,15 @@ struct FormGroup<Content: View>: View {
     }
   }
 }
+
+#if DEBUG
+  #Preview("Two rows, with a title and a footnote") {
+    let settings = PreviewStates.settings
+    FormGroup(title: settings.newMacsTitle, footnote: settings.rememberedFootnote) {
+      FormRow(title: settings.share.title, detail: settings.share.detail) {}
+      FormRow(title: settings.openAtLogin.title, detail: settings.openAtLogin.detail) {}
+    }
+    .padding()
+    .frame(width: SettingsLayout.setupWidth)
+  }
+#endif

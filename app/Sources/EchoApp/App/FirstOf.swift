@@ -5,7 +5,6 @@
 ///   - work: What is waited for; it may go on past the limit.
 ///   - limit: The longest wait.
 ///   - then: What comes after, called once.
-@MainActor
 func firstOf(
   _ work: @escaping @MainActor () async -> Void,
   orAfter limit: Duration,

@@ -4,6 +4,8 @@ public enum ViewerEvent: Equatable, Sendable {
   case watch
   /// Control the other Mac.
   case control
+  /// Takes control, or gives it back.
+  case toggleControl
   /// Shows or hides the stats.
   case toggleStats
   /// Fit or 100%.

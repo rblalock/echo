@@ -15,3 +15,10 @@ struct OnStatus: View {
     }
   }
 }
+
+#if DEBUG
+  #Preview("On") {
+    OnStatus(text: "On")
+      .padding()
+  }
+#endif

@@ -90,7 +90,7 @@ enum SettingsPresenter {
         isOn: preferences.systemShortcuts
       ),
       takeControlTitle: SettingsWords.takeControl,
-      takeControlKeys: ViewerWords.takeBackKeys,
+      takeControlKeys: ViewerWords.controlKeys,
       keyboardFootnote: permissions[.accessibility] == true ? SettingsWords.shortcutsOn : SettingsWords.shortcutsOff,
       appName: MenuWords.title,
       version: SettingsWords.version(version.number, version.build),

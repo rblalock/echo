@@ -31,3 +31,16 @@ struct FormRow<Trailing: View>: View {
     .accessibilityElement(children: .contain)
   }
 }
+
+#if DEBUG
+  #Preview("With a tile and a switch") {
+    @Previewable @State var on = true
+    let share = PreviewStates.setup.share
+    FormRow(symbol: PreviewStates.setup.shareSymbol, title: share.title, detail: share.detail) {
+      Toggle(share.title, isOn: $on)
+        .labelsHidden()
+        .toggleStyle(.switch)
+    }
+    .frame(width: SettingsLayout.setupWidth)
+  }
+#endif

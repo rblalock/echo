@@ -18,7 +18,7 @@ struct VisitLoopTests {
         attempts += 1
         return (.closed, .seconds(30))
       },
-      watched: { Watching(name: "isswork") },
+      watched: { Watching(name: "work") },
       retrying: { _ in retried += 1 }
     )
     #expect(ending == nil)
@@ -34,7 +34,7 @@ struct VisitLoopTests {
       isCurrent: { current },
       attempt: {
         current = false
-        return (.declined("isswork"), nil)
+        return (.declined("work"), nil)
       },
       watched: { nil },
       retrying: { _ in Issue.record("a replaced visit retried") }
@@ -51,9 +51,9 @@ struct VisitLoopTests {
       isCurrent: { true },
       attempt: {
         attempts += 1
-        return (.unreachable("isswork"), attempts == 1 ? .seconds(30) : nil)
+        return (.unreachable("work"), attempts == 1 ? .seconds(30) : nil)
       },
-      watched: { Watching(name: "isswork") },
+      watched: { Watching(name: "work") },
       retrying: { _ in }
     )
     #expect(ending == .cantReach)
@@ -73,7 +73,7 @@ struct VisitLoopTests {
         // In, but for no time at all, as a Mac that keeps ending the session at once.
         return (.garbled, .zero)
       },
-      watched: { Watching(name: "isswork") },
+      watched: { Watching(name: "work") },
       retrying: { _ in }
     )
     #expect(ending == .cantReach)
@@ -95,9 +95,9 @@ struct VisitLoopTests {
           time += .seconds(60)
           return (.closed, .seconds(60))
         }
-        return (.unreachable("isswork"), attempts == 1 ? .seconds(30) : nil)
+        return (.unreachable("work"), attempts == 1 ? .seconds(30) : nil)
       },
-      watched: { Watching(name: "isswork") },
+      watched: { Watching(name: "work") },
       retrying: { _ in }
     )
     #expect(ending == .cantReach)

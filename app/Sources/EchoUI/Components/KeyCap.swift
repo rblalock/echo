@@ -14,3 +14,10 @@ struct KeyCap: View {
       .background(.quaternary, in: RoundedRectangle(cornerRadius: ControlLayout.keyCapRadius))
   }
 }
+
+#if DEBUG
+  #Preview("The control shortcut") {
+    KeyCap(keys: PreviewStates.settings.takeControlKeys)
+      .padding()
+  }
+#endif

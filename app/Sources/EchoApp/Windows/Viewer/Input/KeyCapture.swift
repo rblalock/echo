@@ -12,6 +12,20 @@ import EchoWire
 @MainActor
 @safe
 final class KeyCapture {
+  /// What to do with a key event the tap caught.
+  enum Decision: Equatable {
+    /// Leave it to this Mac.
+    case pass
+    /// Turn the tap back on.
+    case resume
+    /// Send it to the shared Mac.
+    case send(Key, isPaste: Bool)
+    /// Take control or give it back.
+    case toggle
+    /// Drop it.
+    case swallow
+  }
+
   // Esc, by key code.
   private nonisolated static let escape: UInt16 = 53
 
@@ -142,14 +156,6 @@ final class KeyCapture {
     source = nil
   }
 
-  enum Decision: Equatable {
-    case pass
-    case resume
-    case send(Key, isPaste: Bool)
-    case toggle
-    case swallow
-  }
-
   // macOS turns a slow tap off; it is turned back on rather than lose the keys.
   private func resume() {
     if let tap {
@@ -164,7 +170,7 @@ final class KeyCapture {
   ///   - event: The event.
   ///   - everything: Whether every key is caught, or ⌘Esc alone.
   /// - Returns: Whether to pass it to this Mac, send it to the shared Mac, take or give back control, or swallow it.
-  nonisolated static func decide(_ type: CGEventType, _ event: CGEvent, everything: Bool = true) -> Decision {
+  nonisolated static func decide(_ type: CGEventType, _ event: CGEvent, everything: Bool) -> Decision {
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
       return .resume

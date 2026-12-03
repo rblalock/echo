@@ -13,6 +13,10 @@ final class CardWindow: NSPanel {
     case never
   }
 
+  private let keyboard: Keyboard
+  // Whether the person clicked it since it last had the keyboard or showed.
+  private var clicked = false
+
   /// Creates the card.
   ///
   /// - Parameters:
@@ -37,10 +41,6 @@ final class CardWindow: NSPanel {
     isReleasedWhenClosed = false
     contentView = content
   }
-
-  private let keyboard: Keyboard
-  // Whether the person clicked it since it last had the keyboard or showed.
-  private var clicked = false
 
   override var canBecomeKey: Bool {
     switch keyboard {

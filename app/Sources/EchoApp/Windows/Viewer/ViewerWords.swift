@@ -6,8 +6,8 @@ enum ViewerWords {
     localized: "This Mac's graphics can't show the other Mac's screen.",
     comment: "Viewer: why this Mac can't draw the picture"
   )
-  /// The shortcut that takes control and gives it back, as it is written.
-  static let takeBackKeys = String(localized: "⌘ Esc", comment: "The shortcut that takes control and gives it back")
+  /// The shortcut that takes control and gives it back, as a key cap shows it.
+  static let controlKeys = String(localized: "⌘ Esc", comment: "The shortcut that takes control and gives it back")
   static let watch = String(localized: "Watch", comment: "Viewer: watch only")
   static let control = String(localized: "Control", comment: "Viewer: control the other Mac")
   static let stats = String(localized: "Stats", comment: "Viewer: shows the stats")
@@ -33,6 +33,14 @@ enum ViewerWords {
   static let connectingBody = String(localized: "This takes a moment the first time.", comment: "Viewer: connecting")
   static let reconnecting = String(localized: "Reconnecting…", comment: "Viewer: chip over a paused picture")
   static let notAnsweringState = String(localized: "Not answering", comment: "Viewer state")
+
+  /// What the pointer resting on Watch or Control shows: its name and the shortcut that switches between them.
+  static func modeHelp(_ title: String) -> String {
+    String(
+      localized: "\(title)  ⌘Esc",
+      comment: "Viewer: help on Watch or Control, with the shortcut that switches between them"
+    )
+  }
 
   static func oneAtATime(_ name: String) -> String {
     String(

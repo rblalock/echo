@@ -8,15 +8,13 @@ import EchoUI
 final class ApprovalController {
   // The countdown shows whole seconds.
   private static let tick = Duration.seconds(1)
-  private static let settle = Duration.milliseconds(700)
 
   private let echo: EchoController
   private let hosting = CardHostingView(rootView: ApprovalView(state: ApprovalPresenter.placeholder) { _ in })
   private let window: CardWindow
   private let fade: CardFade
   private var ticking: Task<Void, Never>?
-  // When the prompt came up: Allow counts only once it has been seen, so a click meant for what was under it, a
-  // moment before, never lets a Mac in.
+  // Which request the prompt came up with, and when, for whether a click on Allow counts.
   private var shownAt: (code: String, at: ContinuousClock.Instant)?
 
   init(echo: EchoController) {
@@ -106,7 +104,8 @@ final class ApprovalController {
     case .remember(let on):
       echo.send(.remember(on))
     case .allow:
-      guard let shownAt, shownAt.code == request.code.digits, shownAt.at.duration(to: .now) >= Self.settle else {
+      let upFor = shownAt.map { $0.at.duration(to: .now) } ?? .zero
+      guard ApprovalPresenter.counts(code: request.code.digits, shown: shownAt?.code, upFor: upFor) else {
         return
       }
       echo.send(.allow(code: request.code.digits))

@@ -23,3 +23,13 @@ struct Tile: View {
       .accessibilityHidden(true)
   }
 }
+
+#if DEBUG
+  #Preview("Circle and square") {
+    HStack {
+      Tile(symbol: "display")
+      Tile(symbol: "laptopcomputer", shape: .square)
+    }
+    .padding()
+  }
+#endif

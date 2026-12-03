@@ -79,13 +79,13 @@ public struct ViewerToolbar: View {
         SegmentedCapsule(
           label: state.modeLabel,
           items: [
-            .init(value: ViewerMode.watching, title: state.watch, symbol: "eye", keys: state.modeKeys),
+            .init(value: ViewerMode.watching, title: state.watch, symbol: "eye", help: state.watchHelp),
             .init(
               value: ViewerMode.controlling,
               title: state.control,
               symbol: "cursorarrow",
               accent: true,
-              keys: state.modeKeys
+              help: state.controlHelp
             ),
           ],
           selected: state.mode,
@@ -164,10 +164,10 @@ public struct ViewerToolbar: View {
 
   private func color(_ dot: ViewerDot) -> Color {
     switch dot {
-    case .green: Palette.live
-    case .blue: Palette.acting
-    case .orange: Palette.waiting
-    case .gray: Palette.resting
+    case .live: Palette.live
+    case .acting: Palette.acting
+    case .waiting: Palette.waiting
+    case .resting: Palette.resting
     }
   }
 }

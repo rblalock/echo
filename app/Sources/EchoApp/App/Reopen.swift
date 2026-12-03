@@ -2,9 +2,6 @@ import AppKit
 
 /// Opens a new copy of Echo and quits this one, so the new one sees a permission turned on.
 enum Reopen {
-  // As long as quitting waits: the new copy opens then even if letting go hasn't finished.
-  private static let limit = Duration.seconds(2)
-
   /// Opens the copy at `app` once this one has let go of what the new one needs, such as Echo's port, then quits.
   ///
   /// - Parameters:
@@ -16,7 +13,8 @@ enum Reopen {
     after letGo: @escaping @MainActor () async -> Void,
     failed: @escaping @MainActor () -> Void
   ) {
-    firstOf(letGo, orAfter: limit) {
+    // As long as quitting waits: the new copy opens then even if letting go hasn't finished.
+    firstOf(letGo, orAfter: AppDelegate.quitLimit) {
       open(app, failed: failed)
     }
   }

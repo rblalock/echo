@@ -30,6 +30,7 @@ struct ViewerAndSharedMacTests {
       acknowledged: { _, _ in acknowledged.withLock { $0 += 1 } },
       probed: { _, _ in },
       dropped: { _ in },
+      blocked: { _ in },
       keyFrame: { _ in },
       finish: {
         output.finish()
@@ -40,11 +41,11 @@ struct ViewerAndSharedMacTests {
       displayChanges: AsyncStream { $0.finish() }
     )
     let copied = Recorder<ClipboardText>()
-    let text = try #require(ClipboardText("copied on isswork"))
+    let text = try #require(ClipboardText("copied on work"))
     let copies = Mutex<[ClipboardCopy]>([.text(text)])
     let session = ViewerSession(
       identity: try #require(Self.identity()),
-      name: "issBook",
+      name: "Home",
       store: PairedMacsStore(
         file: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString),
         seal: seal
@@ -68,9 +69,10 @@ struct ViewerAndSharedMacTests {
       capturing: capturing,
       posting: posting,
       mayControl: true,
-      pause: ManualClock.never
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
     )
-    async let watching: Void? = try? session.run(viewer, name: "isswork")
+    async let watching: Void? = try? session.run(viewer, name: "work")
     for count in 1...3 {
       output.yield(
         EncodedFrame(
@@ -102,7 +104,7 @@ struct ViewerAndSharedMacTests {
     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
     let hostIdentity = try #require(
       SecKeyCreateRandomKey(attributes as CFDictionary, nil)
-        .flatMap { Identity(privateKey: $0, name: "isswork") }
+        .flatMap { Identity(privateKey: $0, name: "work", counter: .unsaved()) }
     )
     let viewerIdentity = try #require(Self.identity())
     let (viewer, host, close) = Link.memoryPair(viewer: viewerIdentity.keyHash, host: hostIdentity.keyHash)
@@ -118,6 +120,7 @@ struct ViewerAndSharedMacTests {
       acknowledged: { _, _ in },
       probed: { _, _ in },
       dropped: { _ in },
+      blocked: { _ in },
       keyFrame: { _ in },
       finish: {
         output.finish()
@@ -140,7 +143,7 @@ struct ViewerAndSharedMacTests {
     let states = Recorder<HostState>()
     let service = HostService(
       identity: hostIdentity,
-      name: "isswork",
+      name: "work",
       store: hostStore,
       clock: ManualClock(),
       capturing: { _ in capturing },
@@ -150,17 +153,18 @@ struct ViewerAndSharedMacTests {
     async let served: Void = service.serve(host)
     let session = ViewerSession(
       identity: viewerIdentity,
-      name: "issBook",
+      name: "Home",
       store: PairedMacsStore(file: Self.file(), seal: seal),
       clock: ManualClock(),
+      copied: { _ in },
       report: { _ in },
       dial: { _, _, _, _ async throws(LinkError) in viewer }
     )
-    async let visit: Void? = try? session.connect(to: "isswork", called: "isswork", expecting: nil) { _ in true }
+    async let visit: Void? = try? session.connect(to: "work", called: "work", expecting: nil) { _ in true }
     await eventually { states.last?.request != nil }
     let code = try #require(states.last?.request?.code.digits)
     await service.decide(true, code: code, control: true, remember: true)
-    await eventually { states.last?.viewer == "issBook" }
+    await eventually { states.last?.viewer == "Home" }
     let viewport = Viewport(display: 1, width: 1600, height: 1000)
     session.resize(viewport)
     await eventually { started.withLock { $0 } == [viewport] }
@@ -180,6 +184,6 @@ struct ViewerAndSharedMacTests {
   private static func identity() -> Identity? {
     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
     return SecKeyCreateRandomKey(attributes as CFDictionary, nil)
-      .flatMap { Identity(privateKey: $0, name: "issBook") }
+      .flatMap { Identity(privateKey: $0, name: "Home", counter: .unsaved()) }
   }
 }

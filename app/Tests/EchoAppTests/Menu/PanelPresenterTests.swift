@@ -45,8 +45,8 @@ struct PanelPresenterTests {
 
   @Test("the Mac being opened shows Connecting with a spinner until its picture shows")
   func opening() {
-    let mac = listed("isswork", at: "isswork.ts.net")
-    #expect(panel(macs: [mac], connection: .opening("isswork.ts.net")).macs.first?.reach == .opening)
+    let mac = listed("work", at: "work.ts.net")
+    #expect(panel(macs: [mac], connection: .opening("work.ts.net")).macs.first?.reach == .opening)
     #expect(panel(macs: [mac], connection: .idle).macs.first?.reach == .open)
   }
 
@@ -66,7 +66,7 @@ struct PanelPresenterTests {
 
   @Test("a paired Mac that answered with another key says so and can be opened, which explains")
   func otherKey() {
-    let row = panel(macs: [listed("isswork", at: "isswork.ts.net", otherKey: true)]).macs.first
+    let row = panel(macs: [listed("work", at: "work.ts.net", otherKey: true)]).macs.first
     #expect(row?.detail == MenuWords.otherKey)
     #expect(row?.reach == .open)
     #expect(row?.isSharing == false)
@@ -77,7 +77,7 @@ struct PanelPresenterTests {
     let since = Date(timeIntervalSinceReferenceDate: 0)
     let time = since.formatted(date: .omitted, time: .shortened)
     var host = HostState()
-    host.viewer = "isswork"
+    host.viewer = "work"
     host.viewerMayControl = false
     let watching = PanelPresenter.state(
       sharing: true,
@@ -88,7 +88,7 @@ struct PanelPresenterTests {
       problem: nil,
       now: .now
     )
-    #expect(watching.person?.name == "isswork")
+    #expect(watching.person?.name == "work")
     #expect(watching.person?.stop == MenuWords.stop)
     #expect(watching.person?.detail == MenuWords.watching(since: time))
     host.viewerMayControl = true
@@ -123,7 +123,9 @@ struct PanelPresenterTests {
     #expect(PanelPresenter.glyph(sharing: false, host: host, connection: .idle) == .idle)
     #expect(PanelPresenter.glyph(sharing: true, host: host, connection: .idle) == .sharing)
     #expect(PanelPresenter.glyph(sharing: true, host: host, connection: .opening("a")) == .connecting)
-    host.viewer = "isswork"
+    host.request = PairingRequest(name: "work", code: SampleCode.code)
+    #expect(PanelPresenter.glyph(sharing: true, host: host, connection: .idle) == .connecting)
+    host.viewer = "work"
     #expect(PanelPresenter.glyph(sharing: true, host: host, connection: .idle) == .inUse)
   }
 

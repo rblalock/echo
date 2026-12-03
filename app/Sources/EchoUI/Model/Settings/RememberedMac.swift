@@ -8,7 +8,7 @@ public struct RememberedMac: Equatable, Sendable, Identifiable {
   public var detail: String
   /// Its symbol.
   public var symbol: String
-  /// What Forget asks first: "Forget isswork?".
+  /// What Forget asks first: "Forget Studio?".
   public var forgetQuestion: String
   /// Under Forget's question: what forgetting it does.
   public var forgetDetail: String

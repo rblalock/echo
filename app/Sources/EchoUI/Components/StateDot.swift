@@ -12,3 +12,15 @@ struct StateDot: View {
       .accessibilityHidden(true)
   }
 }
+
+#if DEBUG
+  #Preview("Each colour") {
+    HStack {
+      StateDot(color: Palette.live)
+      StateDot(color: Palette.acting)
+      StateDot(color: Palette.waiting)
+      StateDot(color: Palette.resting)
+    }
+    .padding()
+  }
+#endif

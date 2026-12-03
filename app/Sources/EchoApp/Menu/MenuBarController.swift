@@ -1,10 +1,11 @@
 import AppKit
 import EchoUI
-import Observation
 import SwiftUI
 
 /// The menu bar item: the glyph, which follows what Echo is doing, and the panel a click opens.
 final class MenuBarController: NSObject {
+  private static let breathing = "breathe"
+
   private let echo: EchoController
   private let openSettings: () -> Void
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -290,6 +291,4 @@ final class MenuBarController: NSObject {
     breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     button.layer?.add(breathe, forKey: Self.breathing)
   }
-
-  private static let breathing = "breathe"
 }

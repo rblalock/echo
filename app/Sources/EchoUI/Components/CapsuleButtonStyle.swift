@@ -40,7 +40,7 @@ struct CapsuleButtonStyle: ButtonStyle {
       .frame(maxWidth: fills ? .infinity : nil, minHeight: size.height, maxHeight: size.height)
       .background {
         Capsule()
-          .fill(kind == .primary ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Palette.segment))
+          .fill(kind == .primary ? Color.accentColor : Palette.segment)
           // A pressed primary darkens its fill only, as a native prominent button does; its label stays white.
           .brightness(configuration.isPressed && kind == .primary ? ControlLayout.pressedDarken : 0)
           .overlay {
