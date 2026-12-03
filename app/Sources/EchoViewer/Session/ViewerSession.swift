@@ -135,7 +135,7 @@ public actor ViewerSession {
       }
     )
     try await store.remember(PairedMac(name: hostName, address: address, key: link.peer, mayConnectHere: false))
-    Log.viewing.info("Connected")
+    Log.viewing.notice("Connected")
     try await run(link, name: hostName)
   }
 
@@ -257,6 +257,7 @@ public actor ViewerSession {
         group.addTask {
           while (try? await clock.sleep(for: Self.silenceCheck)) != nil {
             guard await self.checkSilence() else {
+              Log.viewing.notice("No reply for five seconds; the link ends, to connect again")
               throw LinkError.closed
             }
           }
@@ -274,8 +275,10 @@ public actor ViewerSession {
         while try await group.next() != nil {}
       }
     } catch let error as LinkError {
+      Log.viewing.notice("Ended: \(String(describing: error), privacy: .public)")
       throw error
     } catch {
+      Log.viewing.notice("Ended")
       throw .closed
     }
   }

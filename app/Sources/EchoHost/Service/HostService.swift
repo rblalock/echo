@@ -203,7 +203,7 @@ public actor HostService {
     } catch {
       endExchange(number)
       choices[number] = nil
-      Log.sharing.info("A Mac wasn't let in: \(String(describing: error), privacy: .public)")
+      Log.sharing.notice("A Mac wasn't let in: \(String(describing: error), privacy: .public)")
       // The refusal was the last thing sent: the viewer is given a moment to read it before the link goes.
       await HostSession.awaitClose(of: link, within: HostSession.goodbye, pause: pause)
       return
@@ -235,7 +235,7 @@ public actor HostService {
     current = Current(number: number, key: link.peer, end: end)
     state.viewer = viewer
     state.viewerMayControl = control
-    Log.sharing.info("A session started")
+    Log.sharing.notice("A session started")
     // A viewer that can only watch, by its leave or because this Mac can't post without Accessibility, sees this Mac's
     // pointer; one that can control draws its own. A viewer that may control but chooses Watch sees none: the
     // pointer is set as the stream starts, for the session.
@@ -260,7 +260,7 @@ public actor HostService {
         ended: ended
       )
     } catch {
-      Log.sharing.info("A session ended: \(String(describing: error), privacy: .public)")
+      Log.sharing.notice("A session ended: \(String(describing: error), privacy: .public)")
     }
     if current?.number == number {
       current = nil
