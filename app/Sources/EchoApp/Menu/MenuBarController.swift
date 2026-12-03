@@ -235,13 +235,12 @@ final class MenuBarController: NSObject {
     if height > panel.frame.height {
       fit(height)
     }
-    // Unstructured: waits for the card's motion, then fits the window and its shadow to it; a newer change cancels it.
+    // Unstructured: waits for the card's motion, then fits the window to it; a newer change cancels it.
     resizing = Task { [weak self] in
       guard (try? await Task.sleep(for: .seconds(Motion.panelChange))) != nil, let self else {
         return
       }
       self.fit(height)
-      self.panel.invalidateShadow()
     }
   }
 

@@ -34,7 +34,9 @@ final class CardWindow: NSPanel {
     )
     isOpaque = false
     backgroundColor = .clear
-    hasShadow = true
+    // No window shadow: on macOS 26 it brings a hairline rim around the window's rectangle, which shows as square
+    // corners outside the card's rounded ones. The card's Liquid Glass draws its own edge.
+    hasShadow = false
     level = .statusBar
     let space: NSWindow.CollectionBehavior = onEverySpace ? .canJoinAllSpaces : .moveToActiveSpace
     collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary, space]
