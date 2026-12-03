@@ -10,7 +10,7 @@ extension PairedMacs {
   /// - Throws: ``LinkError/pairedMacsUnreadable`` when the file is there but isn't a list this Mac signed, or is an
   ///   older one than it last saved.
   public static func load(from url: URL, seal: Seal) throws(LinkError) -> PairedMacs {
-    guard FileManager.default.fileExists(atPath: url.path) else {
+    guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
       return PairedMacs()
     }
     do {

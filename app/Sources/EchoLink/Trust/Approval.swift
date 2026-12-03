@@ -1,5 +1,5 @@
-/// What the shared Mac's person and memory decide while a new Mac pairs, as ``Admission/admit(_:as:paired:approval:)``
-/// asks it.
+/// What the shared Mac's person and memory decide while a new Mac pairs, as
+/// ``Admission/admit(_:as:paired:approval:pause:)`` asks it.
 public struct Approval: Sendable {
   /// Whether a new exchange may start: one at a time, and only a few while pairing is on, so the code can't be
   /// tried again and again until it matches another Mac's.

@@ -1,6 +1,6 @@
 import Synchronization
 
-/// Fires once, when a connection ends; everyone waiting then returns. A class, because its `Mutex` can't be copied.
+/// Fires once, when a connection ends; everyone waiting then returns. A class, as its `Mutex` can't be copied.
 package final class Ending: Sendable {
   private struct State {
     var ended = false

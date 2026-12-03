@@ -7,17 +7,17 @@ import Testing
 
 struct PairedMacsTests {
   private let seal = TestSeal.make()
-  private let isswork = PairedMac(
-    name: "isswork",
-    address: "isswork",
+  private let work = PairedMac(
+    name: "work",
+    address: "work",
     key: KeyHash(bytes: Data(repeating: 1, count: 32)),
     mayConnectHere: false
   )
 
   @Test("pairing a Mac again under a new name replaces it, so one key is one Mac")
   func oneMacPerKey() {
-    var macs = PairedMacs([isswork])
-    var renamed = isswork
+    var macs = PairedMacs([work])
+    var renamed = work
     renamed.name = "Work Mac"
     macs.remember(renamed)
     #expect(macs.macs == [renamed])
@@ -25,11 +25,33 @@ struct PairedMacsTests {
 
   @Test("pairing the other way keeps what was known: the address this Mac reaches it at, and leave to connect here")
   func keepsWhatWasKnown() {
-    var macs = PairedMacs([isswork])
-    macs.remember(PairedMac(name: "isswork", address: nil, key: isswork.key, mayConnectHere: true))
-    macs.remember(PairedMac(name: "isswork", address: "isswork", key: isswork.key, mayConnectHere: false))
-    #expect(macs.macs.first?.address == "isswork")
+    var macs = PairedMacs([work])
+    macs.remember(PairedMac(name: "work", address: nil, key: work.key, mayConnectHere: true))
+    macs.remember(PairedMac(name: "work", address: "work", key: work.key, mayConnectHere: false))
+    #expect(macs.macs.first?.address == "work")
     #expect(macs.macs.first?.mayConnectHere == true)
+  }
+
+  @Test("opening a Mac that may only watch this one doesn't give it leave to control")
+  func openingKeepsWatchOnly() {
+    var macs = PairedMacs([
+      PairedMac(name: "work", address: nil, key: work.key, mayConnectHere: true, mayControl: false)
+    ])
+    macs.remember(PairedMac(name: "work", address: "work", key: work.key, mayConnectHere: false, mayControl: true))
+    #expect(macs.macs.first?.mayControl == false)
+  }
+
+  @Test("a list saved before leave to control existed reads as allowed to control")
+  func olderListMayControl() throws {
+    let saved = PairedMac(name: "work", address: nil, key: work.key, mayConnectHere: true, mayControl: false)
+    let encoder = JSONEncoder()
+    let encoded = try encoder.encode(saved)
+    var fields = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    fields["mayControl"] = nil
+    let older = try JSONSerialization.data(withJSONObject: fields)
+    let decoder = JSONDecoder()
+    let read = try decoder.decode(PairedMac.self, from: older)
+    #expect(read.mayControl)
   }
 
   @Test("the saved list reads back, and no file reads as no Macs")
@@ -39,9 +61,9 @@ struct PairedMacsTests {
       .appending(path: "paired.json")
     defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     #expect(try PairedMacs.load(from: url, seal: seal) == PairedMacs())
-    let macs = PairedMacs([isswork])
+    let macs = PairedMacs([work])
     try macs.save(to: url, seal: seal)
-    #expect(try PairedMacs.load(from: url, seal: seal) == PairedMacs([isswork]))
+    #expect(try PairedMacs.load(from: url, seal: seal) == PairedMacs([work]))
   }
 
   @Test("a damaged file is set aside and the list starts over, so Echo keeps working")
@@ -64,20 +86,21 @@ struct PairedMacsTests {
     defer { try? FileManager.default.removeItem(at: folder) }
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     let store = PairedMacsStore(file: folder.appending(path: "paired.json"), seal: seal)
-    try await store.remember(isswork)
+    try await store.remember(work)
     try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
     await #expect(throws: LinkError.pairedMacsUnsaved) {
-      try await store.stopOpening(isswork.key)
+      try await store.stopOpening(work.key)
     }
-    #expect(await store.macs == [isswork])
+    #expect(await store.macs == [work])
   }
 
   @Test("a list another program wrote, or changed, isn't trusted: it is set aside and the list starts over")
   func unsigned() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
     let url = folder.appending(path: "paired.json")
-    let other = PairedMacs([isswork])
+    let other = PairedMacs([work])
     try other.save(to: url, seal: TestSeal.make())
     #expect(throws: LinkError.pairedMacsUnreadable) {
       try PairedMacs.load(from: url, seal: seal)
@@ -91,8 +114,9 @@ struct PairedMacsTests {
     let url = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString)
       .appending(path: "paired.json")
-    let withIsswork = PairedMacs([isswork])
-    try withIsswork.save(to: url, seal: seal)
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let withWork = PairedMacs([work])
+    try withWork.save(to: url, seal: seal)
     let before = try Data(contentsOf: url)
     let forgotten = PairedMacs()
     try forgotten.save(to: url, seal: seal)
@@ -107,13 +131,14 @@ struct PairedMacsTests {
     let url = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString)
       .appending(path: "paired.json")
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
     let fresh = TestSeal.make()
     let encoder = JSONEncoder()
-    let list = try encoder.encode(PairedMacs([isswork]))
+    let list = try encoder.encode(PairedMacs([work]))
     let old = try encoder.encode(UnnumberedList(list: list, seal: try #require(fresh.sign(list))))
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     try old.write(to: url)
-    #expect(try PairedMacs.load(from: url, seal: fresh) == PairedMacs([isswork]))
+    #expect(try PairedMacs.load(from: url, seal: fresh) == PairedMacs([work]))
     try old.write(to: url)
     #expect(throws: LinkError.pairedMacsUnreadable) {
       try PairedMacs.load(from: url, seal: fresh)
@@ -129,7 +154,8 @@ struct PairedMacsTests {
     let url = FileManager.default.temporaryDirectory
       .appending(path: UUID().uuidString)
       .appending(path: "paired.json")
-    let saved = PairedMacs([isswork])
+    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+    let saved = PairedMacs([work])
     try saved.save(to: url, seal: working)
     #expect(try PairedMacs.load(from: url, seal: unreadable) == saved)
     let emptied = PairedMacs()
@@ -141,13 +167,13 @@ struct PairedMacsTests {
   @Test("forgetting one direction of a two-way pair keeps the other; a Mac with nothing left goes")
   func oneDirection() {
     let key = KeyHash(bytes: Data(repeating: 7, count: 32))
-    var list = PairedMacs([PairedMac(name: "isswork", address: "isswork.ts.net", key: key, mayConnectHere: true)])
+    var list = PairedMacs([PairedMac(name: "work", address: "work.ts.net", key: key, mayConnectHere: true)])
     list.stopAllowing(key)
-    #expect(list.macs.first?.address == "isswork.ts.net")
+    #expect(list.macs.first?.address == "work.ts.net")
     #expect(list.macs.first?.mayConnectHere == false)
     list.stopOpening(key)
     #expect(list.macs.isEmpty)
-    var visitor = PairedMacs([PairedMac(name: "issBook", address: "issbook.ts.net", key: key, mayConnectHere: true)])
+    var visitor = PairedMacs([PairedMac(name: "Home", address: "home.ts.net", key: key, mayConnectHere: true)])
     visitor.stopOpening(key)
     #expect(visitor.macs.first?.address == nil)
     #expect(visitor.macs.first?.mayConnectHere == true)
@@ -158,11 +184,11 @@ struct PairedMacsTests {
     let first = KeyHash(bytes: Data(repeating: 7, count: 32))
     let second = KeyHash(bytes: Data(repeating: 8, count: 32))
     var list = PairedMacs([
-      PairedMac(name: "old", address: "isswork.local", key: first, mayConnectHere: true)
+      PairedMac(name: "old", address: "work.local", key: first, mayConnectHere: true)
     ])
-    list.remember(PairedMac(name: "new", address: "isswork.local", key: second, mayConnectHere: false))
+    list.remember(PairedMac(name: "new", address: "work.local", key: second, mayConnectHere: false))
     #expect(list.macs.first { $0.key == first }?.address == nil)
     #expect(list.macs.first { $0.key == first }?.mayConnectHere == true)
-    #expect(list.macs.first { $0.key == second }?.address == "isswork.local")
+    #expect(list.macs.first { $0.key == second }?.address == "work.local")
   }
 }

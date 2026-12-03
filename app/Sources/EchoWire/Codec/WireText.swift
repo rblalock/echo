@@ -7,7 +7,7 @@ public enum WireText {
   ///
   /// - Parameter text: The text.
   /// - Returns: Whether it holds nothing that can't be shown.
-  public static func isReadable(_ text: String) -> Bool {
+  static func isReadable(_ text: String) -> Bool {
     text.unicodeScalars.allSatisfy(isAllowed)
   }
 

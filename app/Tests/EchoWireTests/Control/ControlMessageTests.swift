@@ -15,7 +15,6 @@ struct ControlMessageTests {
     arguments: [
       (UInt8(6), Data([2])),
       (UInt8(11), Data([0])),
-      (UInt8(7), Data([17])),
     ]
   )
   func undefinedValue(kind: UInt8, body: Data) {

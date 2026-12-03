@@ -60,7 +60,7 @@ public struct MacDirectory: Equatable, Sendable {
     answers[address] ?? nil
   }
 
-  /// The Macs found, each once. The same Mac on both lists, as "isswork.tail1234.ts.net" and "isswork.local", is
+  /// The Macs found, each once. The same Mac on both lists, as "work.tail1234.ts.net" and "work.local", is
   /// listed once, by the tailnet, which reaches it anywhere, unless the tailnet can't reach it now (offline there, or
   /// not answering as sharing while its local address does): then by the local network, where it is. Two that share a
   /// name but answered with different keys are two Macs; two addresses that answered with one key are one Mac, listed
@@ -113,7 +113,9 @@ public struct MacDirectory: Equatable, Sendable {
       add(mac.address)
     }
     for mac in paired where !everyFound.contains(where: { Self.sameByName(mac, $0) }) {
-      add(mac.address ?? "")
+      if let address = mac.address {
+        add(address)
+      }
     }
     for mac in online.filter({ !isPaired($0) })
       .prefix(Self.othersAsked)
@@ -139,7 +141,7 @@ public struct MacDirectory: Equatable, Sendable {
   ///
   /// - Parameter address: The address being opened.
   /// - Returns: The paired Mac, or nil for one never paired.
-  public func pairedMac(at address: String) -> PairedMac? {
+  private func pairedMac(at address: String) -> PairedMac? {
     if let answered = key(at: address), let mac = paired.first(where: { $0.key == answered }) {
       return mac
     }
@@ -164,7 +166,7 @@ public struct MacDirectory: Equatable, Sendable {
     return Self.sameByName(paired, found)
   }
 
-  // By the host's first label, so a Mac paired at "isswork.local" is the one found as "isswork.tail1234.ts.net".
+  // By the host's first label, so a Mac paired at "work.local" is the one found as "work.tail1234.ts.net".
   private static func sameByName(_ paired: PairedMac, _ found: FoundMac) -> Bool {
     guard let address = paired.address else {
       return false
@@ -172,7 +174,7 @@ public struct MacDirectory: Equatable, Sendable {
     return address == found.name || host(address) == host(found.address)
   }
 
-  // A host name's first label, lowercased: "IssWork.local" and "isswork.tail1234.ts.net" are both "isswork".
+  // A host name's first label, lowercased: "Work.local" and "work.tail1234.ts.net" are both "work".
   static func host(_ address: String) -> String {
     let labels = address.split(separator: ".")
     let label = labels.first.map(String.init) ?? address

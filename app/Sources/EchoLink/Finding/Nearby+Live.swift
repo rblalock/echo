@@ -19,12 +19,19 @@ extension Nearby {
       // Unstructured: the browse is stopped after a moment and not waited for, as a browse that hasn't started,
       // such as one waiting on Local Network consent, can be slow to stop.
       let browsing = Task {
-        try? await browser.run { endpoints in
-          let macs = endpoints.compactMap { endpoint in
-            endpoint.txtRecord.dictionary[Advert.hostKey]
-              .flatMap { FoundMac(advertised: endpoint.name, host: $0) }
+        do {
+          try await browser.run { endpoints in
+            let macs = endpoints.compactMap { endpoint in
+              endpoint.txtRecord.dictionary[Advert.hostKey]
+                .flatMap { FoundMac(advertised: endpoint.name, host: $0) }
+            }
+            latest.withLock { $0 = macs }
           }
-          latest.withLock { $0 = macs }
+        } catch {
+          // Stopping the browse after its moment ends it with an error too.
+          if !Task.isCancelled {
+            Log.link.error("The local network wasn't browsed: \(String(describing: error), privacy: .public)")
+          }
         }
       }
       try? await Task.sleep(for: listening)
@@ -38,7 +45,7 @@ extension Nearby {
   ///
   /// - Parameters:
   ///   - macs: The Macs found.
-  ///   - own: This Mac's own host name, such as `issBook.local`.
+  ///   - own: This Mac's own host name, such as `Home.local`.
   /// - Returns: The other Macs.
   static func others(_ macs: [FoundMac], skipping own: String?) -> [FoundMac] {
     let own = own?.lowercased()

@@ -40,7 +40,7 @@ struct LaneStreamTests {
     waiting.cancel()
     _ = try? await waiting.value
     await #expect(throws: LinkError.closed) {
-      try await viewer.send(.hello(Hello(name: "issBook")))
+      try await viewer.send(.hello(Hello(name: "Home")))
     }
   }
 }

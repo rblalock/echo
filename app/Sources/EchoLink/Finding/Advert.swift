@@ -7,7 +7,7 @@ public struct Advert: Equatable, Sendable {
 
   /// The Mac's name, as people call it.
   public var name: String
-  /// Its local host name, such as "issbook.local".
+  /// Its local host name, such as "home.local".
   public var host: String
 
   /// Creates the advert.

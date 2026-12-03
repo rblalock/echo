@@ -14,12 +14,6 @@ public struct PairingBytes: Equatable, Sendable {
     data = Data(bytes.indices.map { bytes[$0] })
   }
 
-  /// 32 fresh random bytes, for one pairing.
-  public static func random() -> PairingBytes {
-    var generator = SystemRandomNumberGenerator()
-    return PairingBytes(InlineArray { _ in UInt8.random(in: .min ... .max, using: &generator) })
-  }
-
   init(from reader: inout ByteReader) throws(WireError) {
     data = try reader.bytes(Self.size)
   }

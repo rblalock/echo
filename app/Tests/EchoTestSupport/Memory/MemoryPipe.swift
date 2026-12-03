@@ -30,7 +30,7 @@ final class MemoryPipe: Sendable {
     reader?.resume(returning: message)
   }
 
-  /// The next message, or nil once closed.
+  /// The next message.
   ///
   /// - Parameter cancelled: Called if the take is cancelled while waiting; the lane ends.
   /// - Returns: The message.

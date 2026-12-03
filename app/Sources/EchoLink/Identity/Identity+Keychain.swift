@@ -21,7 +21,8 @@ extension Identity {
   // The same, in a keychain chosen by the caller.
   static func keychain(name: String, in place: KeychainPlace) throws(LinkError) -> (identity: Identity, moved: Bool) {
     let stored = try storedKey(in: place)
-    // A key left in a login keychain that can't be read now is left alone: it is only deleted, never used.
+    // A key in the login keychain that can't be read now doesn't stop the launch or count as moved: it is only ever
+    // deleted, never used.
     let left = place == .dataProtection ? try? storedKey(in: .login) : nil
     guard let key = stored ?? newKey(in: place),
       let identity = Identity(privateKey: key, name: name, counter: .keychain(in: place))

@@ -15,11 +15,11 @@ public enum LinkDialer {
   ///   - identity: This Mac's certificate.
   ///   - expecting: The key it was paired with, or nil to accept any key while pairing.
   ///   - limit: How long to try, five seconds unless said: enough for a handshake across the world and back on a slow
-  ///     link, short enough that a Mac that isn't there is reported while the person still waits. A Mac presenting
-  ///     another key never answers, so this is also how that shows.
+  ///     link, short enough that a Mac that isn't there is reported while the person still waits.
   /// - Returns: The link.
   /// - Throws: ``LinkError/otherKey(_:)`` when it answers with another key than `expecting`;
-  ///   ``LinkError/unreachable(_:)`` when it doesn't answer in time.
+  ///   ``LinkError/unreachable(_:)`` when it doesn't answer in time; ``LinkError/closed`` when the connection ends
+  ///   before its lanes are open.
   public static func dial(
     _ address: String,
     name: String,

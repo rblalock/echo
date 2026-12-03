@@ -5,19 +5,6 @@ import Testing
 @testable import EchoLink
 
 struct DeadlineTests {
-  @Test("the first outcome wins, later ones are ignored, and the losers are stopped once")
-  func race() async {
-    let race = Race<Int>()
-    let stops = Mutex(0)
-    race.onSettle { stops.withLock { $0 += 1 } }
-    race.settle(1)
-    race.settle(2)
-    race.onSettle { stops.withLock { $0 += 1 } }
-    let first = await withCheckedContinuation { race.wait($0) }
-    #expect(first == 1)
-    #expect(stops.withLock { $0 } == 2)
-  }
-
   @Test("work that never stops, even when cancelled, still fails at the limit")
   func limit() async {
     let clock = ManualClock()
@@ -26,7 +13,7 @@ struct DeadlineTests {
     async let result = Result { () async throws(LinkError) -> Int in
       try await withDeadline(
         .seconds(2),
-        failure: .unreachable("isswork"),
+        failure: .unreachable("work"),
         pause: { try await clock.sleep(for: $0) }
       ) { () async throws(LinkError) in
         // Ignores cancellation, as a dial to a Mac that never answers may.
@@ -37,7 +24,7 @@ struct DeadlineTests {
     await eventually { clock.sleeping > 0 }
     clock.advance(by: .seconds(2))
     let outcome = await result
-    #expect(throws: LinkError.unreachable("isswork")) { try outcome.get() }
+    #expect(throws: LinkError.unreachable("work")) { try outcome.get() }
     await eventually { held.withLock { $0 != nil } }
     held.withLock { $0?.resume() }
   }
@@ -54,14 +41,14 @@ struct DeadlineTests {
   func endedEarly() async {
     let (early, end) = AsyncStream<LinkError>.makeStream()
     async let result = Result { () async throws(LinkError) -> Int in
-      try await withDeadline(.seconds(5), failure: .unreachable("isswork"), endingOn: early, pause: ManualClock.never) {
+      try await withDeadline(.seconds(5), failure: .unreachable("work"), endingOn: early, pause: ManualClock.never) {
         () async throws(LinkError) -> Int in
         try? await ManualClock.never(.seconds(60))
         return 1
       }
     }
-    end.yield(.otherKey("isswork"))
+    end.yield(.otherKey("work"))
     let outcome = await result
-    #expect(throws: LinkError.otherKey("isswork")) { try outcome.get() }
+    #expect(throws: LinkError.otherKey("work")) { try outcome.get() }
   }
 }

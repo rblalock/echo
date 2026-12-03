@@ -18,13 +18,6 @@ extension LaneStream {
     )
   }
 
-  package static func unframe(_ header: Data, longest: Int) throws(LinkError) -> (length: Int, kind: UInt8) {
-    guard let (length, kind) = try? Framing.header(header, on: Message.lane), length <= longest else {
-      throw .garbled
-    }
-    return (length, kind)
-  }
-
   private static func read(_ count: Int, from stream: QUIC.Stream<QUICStream>) async throws(LinkError) -> Data {
     let content: Data
     do {

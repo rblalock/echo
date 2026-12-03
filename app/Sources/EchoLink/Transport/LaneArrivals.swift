@@ -15,11 +15,12 @@ actor LaneArrivals {
 
   /// Adds a lane's stream.
   ///
-  /// - Returns: The three lanes once this one completes them; nil before that, or for a lane that came twice.
+  /// - Returns: The three lanes once this one completes them; nil before that, for a lane that came twice, or for one
+  ///   that came after the connection was given up.
   func add(_ stream: QUIC.Stream<QUICStream>, as lane: Lane)
     -> (LaneStream<ControlMessage>, LaneStream<InputMessage>, LaneStream<Frame>)?
   {
-    guard streams[lane] == nil else {
+    guard !finished, streams[lane] == nil else {
       return nil
     }
     streams[lane] = stream

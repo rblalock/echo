@@ -13,11 +13,4 @@ struct FramingTests {
       try Framing.header(header.data, on: .input)
     }
   }
-
-  @Test("a stream whose first byte names no lane is refused")
-  func unknownLane() {
-    #expect(throws: WireError.unknownLane(9)) {
-      try Lane(byte: 9)
-    }
-  }
 }

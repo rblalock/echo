@@ -44,7 +44,7 @@ final class ClipboardTests {
   }
 
   @Test("a copy marked concealed, such as a password, or too long for the wire stays on this Mac")
-  func private_() {
+  func concealedOrTooLong() {
     let clipboard = clipboard()
     copy("hunter2", as: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
     #expect(clipboard.copied(asking: false) == nil)

@@ -18,7 +18,7 @@ public struct Identity: @unchecked Sendable {
   ///   - privateKey: This Mac's P-256 private key.
   ///   - name: The name the certificate carries.
   ///   - counter: Where the seal keeps its newest serial: the Keychain for the app, memory elsewhere.
-  public init?(privateKey: SecKey, name: String, counter: SealCounter = .unsaved()) {
+  public init?(privateKey: SecKey, name: String, counter: SealCounter) {
     guard let certificate = SelfSignedCertificate.make(privateKey: privateKey, name: name),
       let hash = KeyHash(of: certificate),
       let identity = SecIdentityCreate(nil, certificate, privateKey),

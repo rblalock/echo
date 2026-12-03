@@ -52,10 +52,14 @@ struct InputMessageTests {
     #expect(letGo.sent == nil)
   }
 
-  @Test("only a key or a button going up lets go of something")
+  @Test("only a key or a button going up, or a scroll or its coasting ending, lets go of something")
   func releases() throws {
     #expect(InputMessage.key(try #require(Key(code: 0x31, down: false, modifiers: []))).releases)
     #expect(InputMessage.click(try #require(Click(button: 0, down: false, count: 1, x: 0, y: 0))).releases)
+    #expect(InputMessage.scroll(Scroll(dx: 0, dy: 0, lines: false, phase: .ended, momentum: .none)).releases)
+    #expect(InputMessage.scroll(Scroll(dx: 0, dy: 0, lines: false, phase: .cancelled, momentum: .none)).releases)
+    #expect(InputMessage.scroll(Scroll(dx: 0, dy: 0, lines: false, phase: .none, momentum: .ended)).releases)
+    #expect(!InputMessage.scroll(Scroll(dx: 0, dy: 1, lines: false, phase: .changed, momentum: .none)).releases)
     #expect(!InputMessage.key(try #require(Key(code: 0x31, down: true, modifiers: []))).releases)
     #expect(!InputMessage.pointer(try #require(Pointer(x: 0, y: 0, buttons: .left))).releases)
   }

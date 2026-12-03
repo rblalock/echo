@@ -45,4 +45,12 @@ public struct LaneStream<Message: LaneMessage>: Sendable {
       throw .garbled
     }
   }
+
+  /// A header's length and kind, refused when it isn't this lane's or is longer than `longest`.
+  package static func unframe(_ header: Data, longest: Int) throws(LinkError) -> (length: Int, kind: UInt8) {
+    guard let (length, kind) = try? Framing.header(header, on: Message.lane), length <= longest else {
+      throw .garbled
+    }
+    return (length, kind)
+  }
 }

@@ -12,6 +12,10 @@ extension Tailnet {
   /// Asks the Tailscale app once, when the list is opened; never polled. No Tailscale, or no answer within two
   /// seconds, is an empty list.
   public static let live = Tailnet {
+    // Without Tailscale there is no list, and nothing went wrong.
+    guard isInstalled else {
+      return []
+    }
     let process = Process()
     let output = Pipe()
     process.executableURL = tailscale
@@ -24,6 +28,7 @@ extension Tailnet {
     do {
       try process.run()
     } catch {
+      Log.link.error("Tailscale wasn't asked: \(String(describing: error), privacy: .public)")
       return []
     }
     let status = await withTaskGroup(of: Data?.self) { group in

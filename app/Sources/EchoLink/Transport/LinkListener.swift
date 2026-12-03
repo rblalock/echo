@@ -39,12 +39,17 @@ public struct LinkListener: Sendable {
         await Self.serve(connection, local: identity.keyHash, session)
       }
     } catch {
-      throw Task.isCancelled ? .closed : .cantListen
+      guard !Task.isCancelled else {
+        throw .closed
+      }
+      Log.link.error("Can't listen: \(String(describing: error), privacy: .public)")
+      throw .cantListen
     }
   }
 
-  // A connection that hasn't opened all three lanes in time is dropped, so a half-open one holds nothing. Every way
-  // out ends in an error that only means the connection is over, which is the normal end of a session.
+  // A connection that hasn't opened all three lanes in time is dropped, so a half-open one holds nothing, and one whose
+  // session ended is let go at once, not when the time is up. Every way out ends in an error that only means the
+  // connection is over, which is the normal end of a session.
   private static func serve(
     _ connection: NetworkConnection<QUIC>,
     local: KeyHash,
@@ -55,28 +60,25 @@ public struct LinkListener: Sendable {
     _ = connection.onStateUpdate { _, state in
       LinkParameters.report(state, to: ending)
     }
-    do {
-      try await withThrowingTaskGroup(of: Void.self) { group in
-        group.addTask {
-          try await Self.lanes(of: connection, local: local, ending: ending, into: arrivals, session)
-        }
-        group.addTask {
-          try await Task.sleep(for: LinkParameters.laneLimit)
-          guard await arrivals.isComplete else {
-            await arrivals.finish()
-            throw LinkError.closed
-          }
-        }
-        do {
-          try await group.waitForAll()
-        } catch {
-          // Lanes parked waiting for the session must be let go before the group can end.
+    try? await withThrowingTaskGroup(of: Void.self) { group in
+      group.addTask {
+        try await Self.lanes(of: connection, local: local, ending: ending, into: arrivals, session)
+      }
+      group.addTask {
+        try await Task.sleep(for: LinkParameters.laneLimit)
+        guard await arrivals.isComplete else {
           await arrivals.finish()
-          throw error
+          throw LinkError.closed
         }
       }
-    } catch {
-      await arrivals.finish()
+      do {
+        // The first to fail ends both, as the body throwing cancels the other; waitForAll() would wait it out first.
+        while try await group.next() != nil {}
+      } catch {
+        // Lanes parked waiting for the session must be let go before the group can end.
+        await arrivals.finish()
+        throw error
+      }
     }
   }
 

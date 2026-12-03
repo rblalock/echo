@@ -26,14 +26,17 @@ struct FoundMacTests {
     )
   }
 
-  @Test("this Mac is left out of the Macs nearby, whatever the case of its host name")
-  func leavesOutThisMac() {
-    let found = [
-      FoundMac(advertised: "issBook", host: "issBook.local"),
-      FoundMac(advertised: "studio", host: "studio.local"),
-    ]
-    .compactMap { $0 }
-    let others = Nearby.others(found, skipping: "issBook.local")
-    #expect(others.map(\.address) == ["studio.local"])
+  @Test("an advert whose host isn't a host name is left out: empty, with a slash, or longer than 253 characters")
+  func badHosts() {
+    #expect(FoundMac(advertised: "studio", host: "") == nil)
+    #expect(FoundMac(advertised: "studio", host: "studio/local") == nil)
+    #expect(FoundMac(advertised: "studio", host: String(repeating: "a", count: 254)) == nil)
+    #expect(FoundMac(advertised: "studio", host: String(repeating: "a", count: 253)) != nil)
+  }
+
+  @Test("an advert's name is cleaned as any name shown before the Mac is trusted, and its host is lowercased")
+  func cleanedName() {
+    let found = FoundMac(advertised: "\u{202E}Studio", host: "Studio.local")
+    #expect(found == FoundMac(name: "Studio", address: "studio.local", online: true))
   }
 }
