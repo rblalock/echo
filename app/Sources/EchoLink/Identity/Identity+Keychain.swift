@@ -22,16 +22,18 @@ extension Identity {
   static func keychain(name: String, in place: KeychainPlace) throws(LinkError) -> (identity: Identity, moved: Bool) {
     let stored = try storedKey(in: place)
     // A key left in a login keychain that can't be read now is left alone: it is only deleted, never used.
-    let left = place == .dataProtection && stored == nil ? try? storedKey(in: .login) : nil
+    let left = place == .dataProtection ? try? storedKey(in: .login) : nil
     guard let key = stored ?? newKey(in: place),
       let identity = Identity(privateKey: key, name: name, counter: .keychain(in: place))
     else {
       throw .identityUnavailable
     }
-    if left != nil {
+    // Every launch in the data protection keychain clears what the login keychain still holds, so an old key or
+    // serial a failed delete left behind never stays under Echo's name.
+    if place == .dataProtection {
       forgetLogin()
     }
-    return (identity, left != nil)
+    return (identity, stored == nil && left != nil)
   }
 
   private static func storedKey(in place: KeychainPlace) throws(LinkError) -> SecKey? {
@@ -96,7 +98,7 @@ extension Identity {
       kSecUseDataProtectionKeychain: false,
     ]
     let status = SecItemDelete(key as CFDictionary)
-    if status != errSecSuccess {
+    if status != errSecSuccess, status != errSecItemNotFound {
       Log.trust.error("The login keychain's old key wasn't deleted: \(status, privacy: .public)")
     }
     SealCounter.forget(in: .login)
