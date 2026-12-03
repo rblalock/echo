@@ -5,7 +5,10 @@ import EchoWire
 
 /// While on, every key goes to the shared Mac, the ones macOS would take for itself too (⌘Tab, ⌘Space, Mission
 /// Control): an event tap catches keys before macOS acts on them, and symbolic hot key mode pauses macOS's own
-/// shortcuts. Both need Accessibility on this Mac. ⌘Esc stays this Mac's: it gives control back.
+/// shortcuts. Both need Accessibility on this Mac. ⌘Esc stays this Mac's: it takes control or gives it back.
+///
+/// It can also catch ⌘Esc alone, while watching, so another app's shortcut on the same keys can't take it first and
+/// leave control one-way; every other key goes on as usual.
 @MainActor
 @safe
 final class KeyCapture {
@@ -13,15 +16,21 @@ final class KeyCapture {
   private nonisolated static let escape: UInt16 = 53
 
   private let onKey: (Key, _ isPaste: Bool) -> Void
+  private let onToggle: () -> Void
+  // Whether every key is caught, or ⌘Esc alone.
+  private var everything = false
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
   @unsafe private var hotKeys: UnsafeMutableRawPointer?
 
   /// Creates the capture, off.
   ///
-  /// - Parameter onKey: Receives each key, and whether it is the ⌘V that pastes.
-  init(onKey: @escaping (Key, _ isPaste: Bool) -> Void) {
+  /// - Parameters:
+  ///   - onKey: Receives each key, and whether it is the ⌘V that pastes.
+  ///   - onToggle: Called for ⌘Esc, to take control or give it back.
+  init(onKey: @escaping (Key, _ isPaste: Bool) -> Void, onToggle: @escaping () -> Void) {
     self.onKey = onKey
+    self.onToggle = onToggle
   }
 
   /// Whether this Mac lets Echo catch keys.
@@ -45,11 +54,30 @@ final class KeyCapture {
         .subtracting([.capsLock, .function]) == .command
   }
 
-  /// Starts catching keys; does nothing without Accessibility.
-  func start() {
-    guard tap == nil, Self.isAllowed else {
+  /// Starts catching keys, or changes which; does nothing without Accessibility.
+  ///
+  /// - Parameter everything: Whether every key is caught, or ⌘Esc alone.
+  func start(everything: Bool) {
+    guard Self.isAllowed else {
       return
     }
+    if tap == nil {
+      addTap()
+    }
+    guard tap != nil else {
+      return
+    }
+    self.everything = everything
+    // macOS's own shortcuts are paused only while every key goes to the shared Mac.
+    if everything, unsafe hotKeys == nil {
+      unsafe hotKeys = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
+    } else if !everything, let hotKeys = unsafe hotKeys {
+      unsafe PopSymbolicHotKeyMode(hotKeys)
+      unsafe self.hotKeys = nil
+    }
+  }
+
+  private func addTap() {
     let mask = [CGEventType.keyDown, .keyUp, .flagsChanged]
       .reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
     // Unsafe: the tap is handed this object without retaining it; `stop()` removes the tap before the object goes.
@@ -68,7 +96,8 @@ final class KeyCapture {
           }
           let capture = unsafe Unmanaged<KeyCapture>.fromOpaque(info)
             .takeUnretainedValue()
-          switch KeyCapture.decide(type, event) {
+          let everything = MainActor.assumeIsolated { capture.everything }
+          switch KeyCapture.decide(type, event, everything: everything) {
           case .pass:
             return unsafe Unmanaged.passUnretained(event)
           case .resume:
@@ -76,6 +105,10 @@ final class KeyCapture {
             return unsafe Unmanaged.passUnretained(event)
           case .send(let key, let isPaste):
             MainActor.assumeIsolated { capture.onKey(key, isPaste) }
+            return nil
+          case .toggle:
+            // Unstructured: the switch runs once the tap has returned, as it changes what the tap catches.
+            Task { @MainActor in capture.onToggle() }
             return nil
           case .swallow:
             return nil
@@ -90,7 +123,6 @@ final class KeyCapture {
     CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     self.tap = tap
     self.source = source
-    unsafe hotKeys = PushSymbolicHotKeyMode(OptionBits(kHIHotKeyModeAllDisabled))
   }
 
   /// Stops catching keys and gives macOS its shortcuts back.
@@ -114,6 +146,7 @@ final class KeyCapture {
     case pass
     case resume
     case send(Key, isPaste: Bool)
+    case toggle
     case swallow
   }
 
@@ -129,8 +162,9 @@ final class KeyCapture {
   /// - Parameters:
   ///   - type: Its type.
   ///   - event: The event.
-  /// - Returns: Whether to pass it to this Mac, send it to the shared Mac, or swallow it.
-  nonisolated static func decide(_ type: CGEventType, _ event: CGEvent) -> Decision {
+  ///   - everything: Whether every key is caught, or ⌘Esc alone.
+  /// - Returns: Whether to pass it to this Mac, send it to the shared Mac, take or give back control, or swallow it.
+  nonisolated static func decide(_ type: CGEventType, _ event: CGEvent, everything: Bool = true) -> Decision {
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
       return .resume
@@ -150,7 +184,12 @@ final class KeyCapture {
     }
     let code = UInt16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeycode))
     let flags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
-    if isTakeBack(code, flags) {
+    // ⌘Esc goes down once to switch; its repeats and its key up are swallowed, so nothing else sees half of it.
+    if type != .flagsChanged, isTakeBack(code, flags) {
+      let repeated = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+      return type == .keyDown && !repeated ? .toggle : .swallow
+    }
+    guard everything else {
       return .pass
     }
     // Characters are read only for a key down with ⌘, the only kind that can be the paste.

@@ -27,11 +27,11 @@ struct KeyCaptureTests {
     #expect(KeyCapture.decide(.keyUp, event) == .send(up, isPaste: false))
   }
 
-  @Test("⌘Esc stays this Mac's, to give control back, with Caps Lock on too; ⌘⌥Esc and Esc go to the other Mac")
+  @Test("⌘Esc stays this Mac's, to take or give back control, with Caps Lock on too; ⌘⌥Esc and Esc go to the other Mac")
   func takeBack() throws {
     let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
     event.flags = [.maskCommand, .maskAlphaShift]
-    #expect(KeyCapture.decide(.keyDown, event) == .pass)
+    #expect(KeyCapture.decide(.keyDown, event) == .toggle)
     #expect(KeyCapture.isTakeBack(53, [.command, .capsLock]))
     #expect(!KeyCapture.isTakeBack(53, [.command, .option]))
     #expect(!KeyCapture.isTakeBack(53, []))
@@ -59,5 +59,22 @@ struct KeyCaptureTests {
     let key = try #require(Key(code: 55, down: true, modifiers: .command))
     #expect(KeyCapture.decide(.flagsChanged, event) == .send(key, isPaste: false))
     #expect(KeyCapture.decide(.tapDisabledByTimeout, event) == .resume)
+  }
+
+  @Test("⌘Esc switches once as it goes down; its repeats and its key up are swallowed")
+  func toggleOnce() throws {
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
+    event.flags = .maskCommand
+    #expect(KeyCapture.decide(.keyDown, event, everything: false) == .toggle)
+    event.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+    #expect(KeyCapture.decide(.keyDown, event, everything: false) == .swallow)
+    #expect(KeyCapture.decide(.keyUp, event, everything: false) == .swallow)
+  }
+
+  @Test("while watching, every key but ⌘Esc goes on as usual")
+  func watchingPassesTheRest() throws {
+    let event = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 48, keyDown: true))
+    event.flags = .maskCommand
+    #expect(KeyCapture.decide(.keyDown, event, everything: false) == .pass)
   }
 }

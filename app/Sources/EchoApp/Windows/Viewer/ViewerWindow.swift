@@ -57,6 +57,11 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     } else {
       input.input(.key(key))
     }
+  } onToggle: { [weak self] in
+    guard let self else {
+      return
+    }
+    onEvent(chrome.mode == .watching ? .control : .watch)
   }
 
   /// Creates the window, not yet shown.
@@ -444,6 +449,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   // shortcuts are on, and the key ups AppKit holds back while ⌘ is down. Anything held is let go when that ends.
   private func route() {
     let wanted = InputRoute.isControlling(isKey: window.isKeyWindow, chrome)
+    defer { catchKeys() }
     guard wanted != controlling else {
       return
     }
@@ -452,9 +458,6 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
       window.makeFirstResponder(picture)
       picture.isTakingInput = true
       input.arrive()
-      if preferences.systemShortcuts {
-        keys.start()
-      }
       keyUps = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
         guard let self, event.window === self.window, event.modifierFlags.contains(.command) else {
           return event
@@ -465,6 +468,19 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     } else {
       stopInput()
       input.input(.letGo(LetGo()))
+    }
+  }
+
+  // While this window is in front with a Mac that can be controlled, ⌘Esc is caught before any other app's shortcut on
+  // the same keys, watching or controlling; while controlling, every key is, when the person lets Echo take macOS's
+  // shortcuts too.
+  private func catchKeys() {
+    if controlling {
+      keys.start(everything: preferences.systemShortcuts)
+    } else if window.isKeyWindow, chrome.hasPicture, chrome.canControl {
+      keys.start(everything: false)
+    } else {
+      keys.stop()
     }
   }
 
