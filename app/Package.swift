@@ -51,6 +51,11 @@ let package = Package(
       dependencies: ["EchoViewer", "EchoLink", "EchoTestSupport"],
       swiftSettings: tests
     ),
+    .testTarget(
+      name: "EchoSessionTests",
+      dependencies: ["EchoHost", "EchoViewer", "EchoLink", "EchoTestSupport"],
+      swiftSettings: tests
+    ),
   ],
   swiftLanguageModes: [.v6]
 )
