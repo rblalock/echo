@@ -33,6 +33,7 @@ public actor ViewerSession {
   // Time since the session was made, on its clock: when the last clock reply came, and so silence, are told by it.
   private let elapsed: @Sendable () -> Duration
   private let playback = Playback()
+  private let arrivals = ArrivalTally()
   private let viewports: AsyncStream<Viewport>
   private let resizing: AsyncStream<Viewport>.Continuation
   // What the window shows now, set from the app without waiting: stats are summarised, and the picture drawn, only
@@ -215,6 +216,7 @@ public actor ViewerSession {
     let viewports = viewports
     let returns = returns
     let playback = playback
+    let arrivals = arrivals
     let clock = clock
     do {
       try await withThrowingTaskGroup(of: Void.self) { group in
@@ -222,6 +224,7 @@ public actor ViewerSession {
         group.addTask { try await Self.probe(link, every: clock) }
         group.addTask {
           try await Self.receive(link, acknowledge: { outbox.put(.frameAck($0)) }) { frame in
+            arrivals.arrived(at: HostTime.now())
             backlog.arrived()
             decode.yield(frame)
           }
@@ -233,7 +236,11 @@ public actor ViewerSession {
         }
         group.addTask {
           for await (frame, record) in frames {
-            try await self.show(frame, record, newest: backlog.take(), on: link) { decoded, presented in
+            let newest = backlog.take()
+            if !newest {
+              arrivals.skipped()
+            }
+            try await self.show(frame, record, newest: newest, on: link) { decoded, presented in
               show.yield((record, decoded, presented))
             }
           }
@@ -420,6 +427,9 @@ public actor ViewerSession {
     let summary = stats.summary(at: HostTime.now())
     if let summary, summary.framesPerSecond > 0 {
       Log.picture.notice("Shown: \(summary.logLine, privacy: .public)")
+    }
+    if let line = arrivals.line() {
+      Log.picture.notice("Arrived: \(line, privacy: .public)")
     }
     guard showing.withLock({ $0.stats }) else {
       return
