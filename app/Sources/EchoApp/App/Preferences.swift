@@ -10,6 +10,7 @@ final class Preferences {
     static let showStats = "showStats"
     static let systemShortcuts = "systemShortcuts"
     static let setupDone = "setupDone"
+    static let pairAgain = "pairAgain"
     static let asked = "askedFor."
   }
 
@@ -43,6 +44,11 @@ final class Preferences {
     didSet { defaults.set(setupDone, forKey: Key.setupDone) }
   }
 
+  /// Whether this Mac's key was made anew, so the Macs paired before must pair again: said until one is paired.
+  var pairAgain: Bool {
+    didSet { defaults.set(pairAgain, forKey: Key.pairAgain) }
+  }
+
   /// Reads the choices; the first time, control and system shortcuts are on and the stats off.
   ///
   /// - Parameter defaults: Where they are kept.
@@ -54,6 +60,7 @@ final class Preferences {
     showStats = defaults.bool(forKey: Key.showStats)
     systemShortcuts = defaults.bool(forKey: Key.systemShortcuts)
     setupDone = defaults.bool(forKey: Key.setupDone)
+    pairAgain = defaults.bool(forKey: Key.pairAgain)
     asked = Set(Permission.allCases.filter { defaults.bool(forKey: Key.asked + $0.rawValue) })
   }
 

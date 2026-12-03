@@ -23,10 +23,13 @@ struct PreferencesTests {
     #expect(first.newMacsControl)
     #expect(first.systemShortcuts)
     #expect(!first.showStats)
+    #expect(!first.pairAgain)
     first.showStats = true
+    first.pairAgain = true
     first.noteAsked(.accessibility)
     let again = Preferences(defaults)
     #expect(again.showStats)
+    #expect(again.pairAgain)
     #expect(again.asked == [.accessibility])
   }
 }

@@ -92,8 +92,10 @@ final class EchoController {
       }
       // Unstructured: reads the saved list once, at launch.
       Task {
-        if thisMac.store.startedOver {
-          failure = (thisMac.keyMoved ? LinkError.keyMoved : .pairedMacsUnreadable).description
+        if thisMac.keyMoved {
+          preferences.pairAgain = true
+        } else if thisMac.store.startedOver {
+          failure = LinkError.pairedMacsUnreadable.description
         }
         await refreshMacs()
       }
@@ -369,5 +371,14 @@ final class EchoController {
       return
     }
     directory.paired = await thisMac.store.macs
+    // After this Mac's key was made anew, the panel says to pair again until a Mac is paired again, across launches,
+    // so the reason for an empty list is never lost.
+    if preferences.pairAgain {
+      if macs.isEmpty {
+        failure = failure ?? LinkError.keyMoved.description
+      } else {
+        preferences.pairAgain = false
+      }
+    }
   }
 }

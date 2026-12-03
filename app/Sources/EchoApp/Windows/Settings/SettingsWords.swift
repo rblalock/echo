@@ -33,11 +33,17 @@ enum SettingsWords {
     comment: "What Accessibility is for"
   )
   static let turnedDown = String(
-    localized: "Turn on Echo in Privacy & Security.",
+    localized: """
+      Turn on Echo in Privacy & Security. If it already shows as on, remove it with −, then turn it on again.
+      """,
+    // An entry left by an Echo signed differently looks on, but no longer counts.
     comment: "A permission asked for and still off"
   )
   static let turnedDownReopen = String(
-    localized: "Turn on Echo in Privacy & Security, then reopen Echo.",
+    localized: """
+      Turn on Echo in Privacy & Security, then reopen Echo. If it already shows as on, remove it with −, then turn it \
+      on again.
+      """,
     comment: "Screen Recording asked for and not yet seen as on"
   )
   static let reopen = String(localized: "Reopen", comment: "Reopens Echo")
