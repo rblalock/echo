@@ -6,11 +6,9 @@ Echo shows one of your Macs on another and lets you control it, straight between
 
 The shared Mac captures its screen only when something changes and encodes it in hardware as HEVC with full 4:4:4 colour, so small text stays as sharp as on the screen itself. It learns how fast the link is from every frame and sends only what the link can carry right now, so a slow link lowers the frame rate instead of building a lag, and a still screen sharpens until text is crisp. Picture, input and control travel as separate streams on one encrypted QUIC connection, so your keys never wait behind video.
 
-![Echo showing and controlling another Mac](assets/screenshot.png)
-
 ## Install
 
-Requires macOS 26 or later on both Macs. Download the disk image from [Releases](https://github.com/theiskaa/echo/releases) and drag Echo to Applications on each. Echo lives in the menu bar and walks you through its permissions the first time.
+Requires a Mac with Apple silicon and macOS 26 or later, on both sides. Download the disk image from [Releases](https://github.com/theiskaa/echo/releases) and drag Echo to Applications on each. Echo lives in the menu bar and walks you through its permissions the first time.
 
 ## Use
 

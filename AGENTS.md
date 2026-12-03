@@ -154,7 +154,9 @@ after.
 The maintainers' scripts, in `internal/scripts/`:
 
 - `internal/scripts/check.sh`: the gate above.
-- `internal/scripts/build-app.sh`: builds and signs `dist/Echo.app` with the pinned Apple Development
-  certificate the shared Mac's consent was given to (`ECHO_SIGN_IDENTITY`, a SHA-1, picks another).
+- `internal/scripts/build-app.sh`: builds and signs `dist/Echo.app`, with the provisioning profile in
+  `internal/signing/` (or `ECHO_PROFILE`) and the certificate it names; without one (or `ECHO_PROFILE=none`), with
+  the pinned Apple Development certificate the shared Mac's consent was first given to (`ECHO_SIGN_IDENTITY`, a SHA-1,
+  picks another).
 - `internal/scripts/install.sh`: quits the running copy and installs the build into `/Applications`.
 - `internal/scripts/make-icon.sh`: draws `AppIcon.icns` from `AppIconArt`.
