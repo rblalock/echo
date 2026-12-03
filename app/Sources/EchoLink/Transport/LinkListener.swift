@@ -113,6 +113,11 @@ public struct LinkListener: Sendable {
   ) async throws(LinkError) {
     do {
       try await connection.inboundStreams { stream in
+        // Every stream a viewer opens is kept, never let go, as `EndedConnections` says: on this side Network cancels
+        // the handlers itself when the viewer goes, so nothing here can tell who ended a connection, and a probe from a
+        // viewer's panel that hangs up at once trapped on macOS 26.2 as its streams went. With no pings from this end,
+        // a connection the viewer left times out by itself.
+        EndedConnections.keep(stream)
         // A lane this version doesn't know ends that stream only, so a later viewer's extra lanes don't end the link.
         guard let lane = try? Lane(byte: try await stream.receive(as: UInt8.self).content) else {
           return
@@ -133,12 +138,6 @@ public struct LinkListener: Sendable {
               cleared: cleared
             )
           )
-          // The streams are held by `arrivals`: unless this Mac stopped listening, the viewer ended the session (it
-          // left, quit, crashed or dropped off the network), and they are kept, never let go, as `EndedConnections`
-          // says. With no pings from this end, the connection times out by itself.
-          if !Task.isCancelled {
-            EndedConnections.keep(arrivals)
-          }
         }
         await arrivals.finish()
         throw LinkError.closed
