@@ -39,6 +39,9 @@ public enum Motion {
   static let noteIn = strong(0.15)
   /// How long a passing note in the viewer holds, such as one Mac at a time.
   public static let passingNote = Duration.seconds(6)
+  /// How long the banner holds after a session starts or changes, before it fades: long enough to read and reach Stop;
+  /// the glyph goes on showing the session, and the panel has Stop.
+  public static let bannerHold = Duration.seconds(5)
   /// How long the control note holds.
   public static let noteHold = Duration.milliseconds(2400)
   /// The control note going out.
