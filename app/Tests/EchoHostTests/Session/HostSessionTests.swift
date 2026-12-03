@@ -1,0 +1,515 @@
+import CryptoKit
+import EchoLink
+import EchoTestSupport
+import EchoWire
+import Foundation
+import Synchronization
+import Testing
+
+@testable import EchoHost
+
+struct HostSessionTests {
+  private let keys = (
+    viewer: KeyHash(bytes: Data(SHA256.hash(data: Data("viewer".utf8)))),
+    host: KeyHash(bytes: Data(SHA256.hash(data: Data("host".utf8))))
+  )
+
+  // A key as a viewer sends it now: stamped, so it arrives fresh whatever the clock reads.
+  private static func fresh(_ key: Key) -> InputMessage {
+    let message = InputMessage.key(key)
+    return message.stamped(HostTime.now())
+  }
+
+  @Test("a clock probe is answered with its id and send time, and times from this Mac's clock")
+  func clockReply() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    try await viewer.control.send(.clockProbe(ClockProbe(id: 7, sent: 42)))
+    var reply: ClockReply?
+    while reply == nil {
+      if case .clockReply(let answer) = try await viewer.control.receive() {
+        reply = answer
+      }
+    }
+    #expect(reply?.id == 7)
+    #expect(reply?.sent == 42)
+    close()
+    _ = await session
+  }
+
+  @Test("the displays go first, and again whenever they change")
+  func displaysAgain() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    var described = 0
+    while described < 2 {
+      if case .displays = try await viewer.control.receive() {
+        described += 1
+        if described == 1 {
+          screen.displaysChanged()
+        }
+      }
+    }
+    #expect(described == 2)
+    close()
+    _ = await session
+  }
+
+  @Test("ended from here, the viewer is told on open lanes, and a viewport sent during the goodbye starts nothing")
+  func endedHere() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    let (ended, end) = AsyncStream<Void>.makeStream()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: ended
+    )
+    end.finish()
+    var told = false
+    while !told {
+      guard case .notice(let notice) = try await viewer.control.receive() else {
+        continue
+      }
+      told = notice == .ended
+    }
+    try? await viewer.control.send(.viewport(Viewport(display: 1, width: 800, height: 500)))
+    close()
+    _ = await session
+    #expect(told)
+    #expect(screen.starts.withLock { $0 } == 0)
+  }
+
+  @Test("a key frame the viewer asks for reaches the picture, for the stream it names")
+  func keyFrameAsked() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    try await viewer.control.send(.keyFrameRequest(KeyFrameRequest(generation: 3)))
+    await eventually { screen.keyFrames.withLock { $0 } == [3] }
+    #expect(screen.keyFrames.withLock { $0 } == [3])
+    close()
+    _ = await session
+  }
+
+  @Test("a viewer that sends what only the shared Mac may ends its session, and the picture stops")
+  func wrongSender() async throws {
+    let (viewer, host, _) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    try await viewer.control.send(.notice(.locked))
+    await #expect(throws: LinkError.garbled) {
+      try await HostSession.run(
+        host,
+        capturing: screen.capturing,
+        posting: FakeHands().posting,
+        mayControl: true,
+        pause: ManualClock.never
+      )
+    }
+    #expect(screen.finished.withLock { $0 })
+  }
+
+  @Test("this Mac probes the viewer four times a second, and each round trip reaches the picture's pacing")
+  func probes() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    let clock = ManualClock()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: { try await clock.sleep(for: $0) }
+    )
+    // The probes and the Accessibility check wait on the clock.
+    await eventually { clock.sleeping == 2 }
+    clock.advance(by: .milliseconds(250))
+    var probe: ClockProbe?
+    while probe == nil {
+      if case .clockProbe(let sent) = try await viewer.control.receive() {
+        probe = sent
+      }
+    }
+    let sent = try #require(probe)
+    try await viewer.control.send(.clockReply(ClockReply(id: sent.id, sent: sent.sent, received: 7, replied: 7)))
+    await eventually { screen.probes.withLock { $0.count } == 1 }
+    #expect(try #require(screen.probes.withLock { $0.first }) <= HostTime.now() - sent.sent)
+    close()
+    _ = await session
+  }
+
+  @Test("the viewport starts the picture, frames go out in order, and every acknowledgement reaches the picture")
+  func picture() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    guard case .displays = try await viewer.control.receive() else {
+      Issue.record("no displays")
+      return
+    }
+    try await viewer.control.send(.viewport(Viewport(display: 1, width: 1728, height: 1117)))
+    guard case .streamStarted(let started) = try await viewer.control.receive() else {
+      Issue.record("no stream")
+      return
+    }
+    #expect(started.width == 1728)
+    screen.send(isKey: true)
+    screen.send(isKey: false)
+    let first = try await viewer.video.receive()
+    let second = try await viewer.video.receive()
+    #expect(first.flags == .keyFrame)
+    #expect(second.id == first.id + 1)
+    try await viewer.input.send(.frameAck(FrameAck(id: first.id, received: 1)))
+    await eventually { screen.acknowledged.withLock { $0 } == 1 }
+    close()
+    _ = await session
+  }
+
+  @Test("a frame too large for the wire is dropped and the picture is told, so it never waits for it")
+  func tooLarge() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    screen.send(isKey: true, units: Data(count: Lane.video.longest + 1))
+    screen.send(isKey: true)
+    let next = try await viewer.video.receive()
+    #expect(screen.dropped.withLock { $0 } == [next.id - 1])
+    close()
+    _ = await session
+  }
+
+  @Test("a picture that stops after it started is reported to the viewer")
+  func stopped() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    screen.stop(with: .pictureFailed)
+    var notice: Notice?
+    while notice == nil {
+      if case .notice(let sent) = try await viewer.control.receive() {
+        notice = sent
+      }
+    }
+    #expect(notice == .pictureFailed)
+    close()
+    _ = await session
+  }
+
+  @Test("the viewer's input is posted in order, and the poster is finished, letting go, when the session ends")
+  func input() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    // Stamped as a viewer stamps them, so they arrive fresh whatever the clock reads.
+    let key = InputMessage.key(try #require(Key(code: 1, down: true, modifiers: .command)))
+      .stamped(HostTime.now())
+    try await viewer.input.send(key)
+    let click = InputMessage.click(try #require(Click(button: 0, down: true, count: 1, x: 1, y: 2)))
+      .stamped(HostTime.now())
+    try await viewer.input.send(click)
+    await eventually { hands.posted.withLock { $0.count } == 2 }
+    #expect(hands.posted.withLock { $0 } == [key, click])
+    close()
+    _ = await session
+    #expect(hands.finished.withLock { $0 })
+  }
+
+  @Test("input that waited out a stall isn't posted, but the key going up is, so nothing stays down")
+  func stalled() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    let now = HostTime.now()
+    let fresh = InputMessage.key(try #require(Key(code: 1, down: true, modifiers: [])))
+      .stamped(now)
+    let late = InputMessage.key(try #require(Key(code: 2, down: true, modifiers: [])))
+      .stamped(now &- 5_000_000_000)
+    let up = InputMessage.key(try #require(Key(code: 2, down: false, modifiers: [])))
+      .stamped(now &- 5_000_000_000)
+    for message in [fresh, late, up] {
+      try await viewer.input.send(message)
+    }
+    await eventually { hands.posted.withLock { $0.count } == 2 }
+    #expect(hands.posted.withLock { $0 } == [fresh, up])
+    close()
+    _ = await session
+  }
+
+  @Test("without leave to control this Mac, input is dropped and the viewer is told once")
+  func notAllowed() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands(allowed: false)
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    let key = try #require(Key(code: 1, down: true, modifiers: []))
+    try await viewer.input.send(Self.fresh(key))
+    try await viewer.input.send(Self.fresh(key))
+    var notices: [Notice] = []
+    while notices.isEmpty {
+      if case .notice(let notice) = try await viewer.control.receive() {
+        notices.append(notice)
+      }
+    }
+    #expect(notices == [.accessibilityOff])
+    #expect(
+      hands.posted.withLock { $0 }
+        .isEmpty
+    )
+    close()
+    _ = await session
+  }
+
+  @Test("a viewer let to watch only has its input dropped, and is told so once")
+  func watchOnly() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: false,
+      pause: ManualClock.never
+    )
+    let key = try #require(Key(code: 1, down: true, modifiers: []))
+    try await viewer.input.send(Self.fresh(key))
+    try await viewer.input.send(Self.fresh(key))
+    var notices: [Notice] = []
+    while notices.isEmpty {
+      if case .notice(let notice) = try await viewer.control.receive() {
+        notices.append(notice)
+      }
+    }
+    #expect(notices == [.watchOnly])
+    #expect(
+      hands.posted.withLock { $0 }
+        .isEmpty
+    )
+    close()
+    _ = await session
+  }
+
+  @Test("control that comes back is reported without waiting for input, so the viewer can take control again")
+  func controlBack() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands(allowed: false)
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: { _ in await Task.yield() }
+    )
+    let key = try #require(Key(code: 1, down: true, modifiers: []))
+    try await viewer.input.send(Self.fresh(key))
+    var notices: [Notice] = []
+    while notices.count < 1 {
+      if case .notice(let notice) = try await viewer.control.receive() {
+        notices.append(notice)
+      }
+    }
+    hands.allowed.withLock { $0 = true }
+    while notices.count < 2 {
+      if case .notice(let notice) = try await viewer.control.receive() {
+        notices.append(notice)
+      }
+    }
+    #expect(notices == [.accessibilityOff, .controlBack])
+    close()
+    _ = await session
+  }
+
+  @Test("a screen locked at the start, and its unlocking, are reported; an unlocked start says nothing")
+  func locks() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    hands.lock(true)
+    hands.lock(false)
+    var notices: [Notice] = []
+    while notices.count < 2 {
+      if case .notice(let notice) = try await viewer.control.receive() {
+        notices.append(notice)
+      }
+    }
+    #expect(notices == [.locked, .unlocked])
+    close()
+    _ = await session
+  }
+
+  @Test("what was copied here goes to a viewer that lets go; when macOS would ask first, the viewer hears so once")
+  func clipboard() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    let text = try #require(ClipboardText("from the shared Mac"))
+    hands.copies.withLock { $0 = [.text(text), .notAllowed, .notAllowed] }
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never
+    )
+    var received: [ControlMessage] = []
+    for _ in 0..<3 {
+      let left = hands.copies.withLock { $0.count }
+      try await viewer.input.send(.letGo(LetGo()))
+      await eventually { hands.copies.withLock { $0.count } < left }
+    }
+    try await viewer.control.send(.clockProbe(ClockProbe(id: 7, sent: 1)))
+    while true {
+      let message = try await viewer.control.receive()
+      if case .clockReply = message {
+        break
+      }
+      if case .clipboard = message {
+        received.append(message)
+      } else if case .notice = message {
+        received.append(message)
+      }
+    }
+    #expect(received == [.clipboard(text), .notice(.clipboardNotAllowed)])
+    close()
+    _ = await session
+  }
+
+  @Test("a viewer let to watch only never gets what was copied here")
+  func clipboardWatchOnly() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    let text = try #require(ClipboardText("secret"))
+    hands.copies.withLock { $0 = [.text(text)] }
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: false,
+      pause: ManualClock.never
+    )
+    try await viewer.input.send(.letGo(LetGo()))
+    var message = try await viewer.control.receive()
+    while case .displays = message {
+      message = try await viewer.control.receive()
+    }
+    #expect(message == .notice(.watchOnly))
+    #expect(hands.copies.withLock { $0.count } == 1)
+    close()
+    _ = await session
+  }
+
+  @Test("a viewer let to watch only hears so at once, before it sends anything")
+  func watchOnlyAtStart() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: FakeHands().posting,
+      mayControl: false,
+      pause: ManualClock.never
+    )
+    var notice: Notice?
+    while notice == nil {
+      if case .notice(let received) = try await viewer.control.receive() {
+        notice = received
+      }
+    }
+    #expect(notice == .watchOnly)
+    close()
+    _ = await session
+  }
+
+  @Test("a first listing of the displays that fails is tried again, so the viewer gets them once it works")
+  func listedAgain() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    screen.failedListings.withLock { $0 = 1 }
+    let clock = ManualClock()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: { try await clock.sleep(for: $0) }
+    )
+    var failed = false
+    while !failed {
+      if case .notice(.pictureFailed) = try await viewer.control.receive() {
+        failed = true
+      }
+    }
+    await eventually { clock.sleeping >= 2 }
+    clock.advance(by: .seconds(1))
+    var listed = false
+    while !listed {
+      if case .displays = try await viewer.control.receive() {
+        listed = true
+      }
+    }
+    close()
+    _ = await session
+    #expect(listed)
+  }
+}

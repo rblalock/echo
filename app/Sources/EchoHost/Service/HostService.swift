@@ -1,0 +1,361 @@
+import EchoLink
+import Foundation
+
+/// Sharing this Mac: listens while sharing is on, lets in the Macs the person here allowed, and asks the person about
+/// a Mac it doesn't know, one at a time and a few times a minute at most. It runs one viewer's session at a time; a
+/// new one replaces it once let in.
+public actor HostService {
+  private struct Waiting {
+    let number: Int
+    let request: PairingRequest
+    let answer: CheckedContinuation<Bool, Never>
+    let expiry: Task<Void, Never>
+  }
+
+  private struct Current {
+    let number: Int
+    let key: KeyHash
+    let end: AsyncStream<Void>.Continuation
+  }
+
+  /// What the person chose beyond allowing a Mac.
+  private struct Choice {
+    let control: Bool
+    let remember: Bool
+  }
+
+  // Enough for a mistyped name or a second try, too few to keep trying until the code matches another Mac's, or to
+  // keep a prompt in the person's face.
+  private static let triesPerMinute = 3
+  private static let minute = Duration.seconds(60)
+
+  private let identity: Identity
+  private let name: String
+  private let store: PairedMacsStore
+  private let advert: Advert?
+  private let pause: @Sendable (Duration) async throws -> Void
+  private let elapsed: @Sendable () -> Duration
+  private let capturing: @Sendable (_ showingPointer: Bool) -> Capturing
+  private let posting: @Sendable () async -> Posting
+  private let report: @Sendable (HostState) -> Void
+  private var state = HostState() {
+    didSet {
+      if state != oldValue {
+        report(state)
+      }
+    }
+  }
+  private var connections = 0
+  private var tries: [Duration] = []
+  private var exchanging: Int?
+  private var waiting: Waiting?
+  private var choices: [Int: Choice] = [:]
+  private var current: Current?
+  private var stopping: [CheckedContinuation<Void, Never>] = []
+  // Set once sharing is being turned off: a service is used once, so a Mac let in from then on is told it ended.
+  private var closing = false
+  // Macs past admission whose serve hasn't finished: stop() waits for them too, so each is told before the task ends.
+  private var letIn = 0
+  // Macs the person here stopped, and when: Stop holds through a viewer's whole retry window even if its notice was
+  // lost on a stalled link, so the Mac is turned away rather than let back in.
+  private var stopped: [KeyHash: Duration] = [:]
+  private static let stopHolds = Duration.seconds(120)
+
+  /// Creates the service, not yet listening.
+  ///
+  /// - Parameters:
+  ///   - identity: This Mac's certificate.
+  ///   - name: This Mac's name, as viewers show it.
+  ///   - store: The paired Macs.
+  ///   - advert: How this Mac shows itself on the local network, if at all.
+  ///   - hidden: Echo's windows the picture leaves out: those showing another Mac.
+  ///   - report: Called with every change, on no particular thread.
+  public init(
+    identity: Identity,
+    name: String,
+    store: PairedMacsStore,
+    advert: Advert?,
+    hidden: HiddenWindows,
+    report: @escaping @Sendable (HostState) -> Void
+  ) {
+    self.init(
+      identity: identity,
+      name: name,
+      store: store,
+      advert: advert,
+      clock: ContinuousClock(),
+      capturing: { pointer in Capturing.live(hiding: hidden, showingPointer: pointer) },
+      posting: Posting.live,
+      report: report
+    )
+  }
+
+  init<C: Clock>(
+    identity: Identity,
+    name: String,
+    store: PairedMacsStore,
+    advert: Advert? = nil,
+    clock: C,
+    capturing: @escaping @Sendable (_ showingPointer: Bool) -> Capturing,
+    posting: @escaping @Sendable () async -> Posting,
+    report: @escaping @Sendable (HostState) -> Void
+  ) where C.Duration == Duration {
+    self.identity = identity
+    self.name = name
+    self.store = store
+    self.advert = advert
+    let origin = clock.now
+    pause = { try await clock.sleep(for: $0) }
+    elapsed = { origin.duration(to: clock.now) }
+    self.capturing = capturing
+    self.posting = posting
+    self.report = report
+  }
+
+  /// Listens until cancelled; cancelling ends the session and a request still waiting.
+  ///
+  /// - Throws: ``LinkError/cantListen`` when the port can't be listened on, ``LinkError/closed`` once cancelled.
+  public func run() async throws(LinkError) {
+    defer {
+      answer(false)
+      endSession()
+    }
+    // Any Mac may reach the hello: an unknown one is asked about, within the limit on tries.
+    let listener = LinkListener(identity: identity, advert: advert)
+    try await listener.run { [weak self] link in
+      await self?.serve(link)
+    }
+  }
+
+  /// The person's answer to the request showing `code`; an answer to any other request is ignored.
+  ///
+  /// - Parameters:
+  ///   - allowed: Whether they allowed it.
+  ///   - code: The code the person compared.
+  ///   - control: Whether it may control this Mac too, or only watch.
+  ///   - remember: Whether it connects without asking from now on.
+  public func decide(_ allowed: Bool, code: String, control: Bool, remember: Bool) {
+    guard let waiting, waiting.request.code.digits == code else {
+      return
+    }
+    choices[waiting.number] = Choice(control: control, remember: remember)
+    answer(allowed)
+  }
+
+  /// The person here clicked Stop: the session ends, and its Mac is turned away for a while, in case the notice
+  /// never reached it.
+  public func stopSession() {
+    if let key = current?.key {
+      stopped[key] = elapsed()
+    }
+    endSession()
+  }
+
+  /// Ends the current session: the person here sees it end at once, as the viewer is told.
+  public func endSession() {
+    current?.end.finish()
+    state.viewer = nil
+    state.viewerMayControl = false
+  }
+
+  /// Ends the current session, telling the viewer, and returns once it is over: what turning sharing off does before
+  /// it stops listening, so the viewer hears the session ended instead of trying to reconnect.
+  public func stop() async {
+    closing = true
+    guard current != nil || letIn > 0 else {
+      return
+    }
+    await withCheckedContinuation { finished in
+      stopping.append(finished)
+      endSession()
+    }
+  }
+
+  /// A Mac may no longer open this one without asking, and its session ends if it is the one connected; one being let
+  /// in as it is forgotten is turned away once in.
+  ///
+  /// - Parameter key: Its key's hash.
+  /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved.
+  public func stopAllowing(_ key: KeyHash) async throws(LinkError) {
+    try await store.stopAllowing(key)
+    if current?.key == key {
+      endSession()
+    }
+  }
+
+  /// Lets one connected Mac in, then runs its session until it ends.
+  ///
+  /// - Parameter link: The new link.
+  func serve(_ link: Link) async {
+    connections += 1
+    let number = connections
+    let known = await store.mac(with: link.peer)
+      .flatMap { $0.mayConnectHere ? $0 : nil }
+    let viewer: String
+    do {
+      viewer = try await Admission.admit(
+        link,
+        as: name,
+        paired: known != nil,
+        approval: approval(for: link, number),
+        pause: pause
+      )
+    } catch {
+      endExchange(number)
+      choices[number] = nil
+      Log.sharing.info("A Mac wasn't let in: \(String(describing: error), privacy: .public)")
+      // The refusal was the last thing sent: the viewer is given a moment to read it before the link goes.
+      await HostSession.awaitClose(of: link, within: HostSession.goodbye, pause: pause)
+      return
+    }
+    endExchange(number)
+    letIn += 1
+    defer {
+      letIn -= 1
+      settle()
+    }
+    // Allowed at the prompt just now: the person here chose to let it in, whatever Stop said before.
+    if choices[number] != nil {
+      stopped[link.peer] = nil
+    }
+    let control = known?.mayControl ?? choices.removeValue(forKey: number)?.control ?? false
+    // Sharing turned off, or the Mac forgotten, while it was being let in.
+    let still = await store.mac(with: link.peer)
+    let forgotten = known != nil && still?.mayConnectHere != true
+    let now = elapsed()
+    stopped = stopped.filter { now - $0.value < Self.stopHolds }
+    let isStopped = stopped[link.peer] != nil
+    guard !closing, !forgotten, !isStopped else {
+      choices[number] = nil
+      await HostSession.sayGoodbye(on: link, pause: pause)
+      return
+    }
+    endSession()
+    let (ended, end) = AsyncStream<Void>.makeStream()
+    current = Current(number: number, key: link.peer, end: end)
+    state.viewer = viewer
+    state.viewerMayControl = control
+    Log.sharing.info("A session started")
+    // A viewer that can only watch, by its leave or because this Mac can't post without Accessibility, sees this Mac's
+    // pointer; one that can control draws its own. A viewer that may control but chooses Watch sees none: the
+    // pointer is set as the stream starts, for the session.
+    let posting = await posting()
+    let capturing = capturing(!(control && posting.mayControl()))
+    let pause = pause
+    // While a Mac watches, this one stays awake with its display on, or the picture would stop as it idled.
+    let awake = ProcessInfo.processInfo.beginActivity(
+      options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled],
+      reason: "Another Mac is watching this one"
+    )
+    defer { ProcessInfo.processInfo.endActivity(awake) }
+    // Stop, Forget, a newer session or sharing turned off ends it from here, through `ended`: the session stops
+    // posting and showing at once and tells the viewer, so it ends the visit rather than connecting again.
+    do throws(LinkError) {
+      try await HostSession.run(
+        link,
+        capturing: capturing,
+        posting: posting,
+        mayControl: control,
+        pause: pause,
+        ended: ended
+      )
+    } catch {
+      Log.sharing.info("A session ended: \(String(describing: error), privacy: .public)")
+    }
+    if current?.number == number {
+      current = nil
+      state.viewer = nil
+      state.viewerMayControl = false
+    }
+  }
+
+  // Once no session runs and no Mac is still being let in or told goodbye, stop() returns.
+  private func settle() {
+    guard current == nil, letIn == 0 else {
+      return
+    }
+    for finished in stopping {
+      finished.resume()
+    }
+    stopping = []
+  }
+
+  private func approval(for link: Link, _ number: Int) -> Approval {
+    Approval(
+      begin: { [weak self] in await self?.begin(number) ?? false },
+      ask: { [weak self] request in await self?.ask(request, number) ?? false },
+      remember: { [weak self] name async throws(LinkError) in
+        guard let self else {
+          throw .closed
+        }
+        try await self.remember(name, key: link.peer, number)
+      }
+    )
+  }
+
+  private func begin(_ number: Int) -> Bool {
+    let now = elapsed()
+    tries.removeAll { $0 + Self.minute <= now }
+    guard exchanging == nil, tries.count < Self.triesPerMinute else {
+      return false
+    }
+    tries.append(now)
+    exchanging = number
+    return true
+  }
+
+  private func endExchange(_ number: Int) {
+    if exchanging == number {
+      exchanging = nil
+    }
+  }
+
+  private func remember(_ viewer: String, key: KeyHash, _ number: Int) async throws(LinkError) {
+    guard let choice = choices[number], choice.remember else {
+      return
+    }
+    do {
+      let mac = PairedMac(name: viewer, address: nil, key: key, mayConnectHere: true, mayControl: choice.control)
+      try await store.remember(mac)
+    } catch {
+      state.problem = error
+      throw error
+    }
+  }
+
+  private func ask(_ request: PairingRequest, _ number: Int) async -> Bool {
+    guard waiting == nil else {
+      return false
+    }
+    state.problem = nil
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { answer in
+        // Unstructured: the request outlives this call; answering it cancels its expiry.
+        let expiry = Task { [pause] in
+          guard (try? await pause(Admission.decisionWindow)) != nil, !Task.isCancelled else {
+            return
+          }
+          self.withdraw(request.code)
+        }
+        waiting = Waiting(number: number, request: request, answer: answer, expiry: expiry)
+        state.request = request
+      }
+    } onCancel: {
+      // Unstructured: cancellation arrives off the actor. The viewer left, so its own request is declined.
+      Task { await self.withdraw(request.code) }
+    }
+  }
+
+  private func withdraw(_ code: PairingCode) {
+    if waiting?.request.code == code {
+      answer(false)
+    }
+  }
+
+  private func answer(_ allowed: Bool) {
+    waiting?.expiry.cancel()
+    waiting?.answer.resume(returning: allowed)
+    waiting = nil
+    state.request = nil
+  }
+}
