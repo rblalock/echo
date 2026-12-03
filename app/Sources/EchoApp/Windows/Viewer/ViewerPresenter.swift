@@ -41,6 +41,7 @@ enum ViewerPresenter {
       actual: ViewerWords.actual,
       scale: scale,
       modeLabel: ViewerWords.modeLabel,
+      modeKeys: ViewerWords.takeBackKeys,
       scaleLabel: ViewerWords.scaleLabel,
       fullScreen: fullScreen ? ViewerWords.exitFullScreen : ViewerWords.fullScreen,
       fullScreenSymbol: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",

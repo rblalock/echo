@@ -79,8 +79,14 @@ public struct ViewerToolbar: View {
         SegmentedCapsule(
           label: state.modeLabel,
           items: [
-            .init(value: ViewerMode.watching, title: state.watch, symbol: "eye"),
-            .init(value: ViewerMode.controlling, title: state.control, symbol: "cursorarrow", accent: true),
+            .init(value: ViewerMode.watching, title: state.watch, symbol: "eye", keys: state.modeKeys),
+            .init(
+              value: ViewerMode.controlling,
+              title: state.control,
+              symbol: "cursorarrow",
+              accent: true,
+              keys: state.modeKeys
+            ),
           ],
           selected: state.mode,
           iconsOnly: iconsOnly,

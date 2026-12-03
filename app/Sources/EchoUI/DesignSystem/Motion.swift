@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Motion: at once, or a short fade on one strong ease-out curve. No zoom, bounce or slide on the picture. Keyboard
-/// toggles answer at once; a segmented choice's highlight slides to show where the choice went.
+/// toggles answer at once; a segmented choice's highlight glides on a spring to show where the choice went.
 public enum Motion {
   /// The strong ease-out every fade uses: fast to start, gentle to land.
   public static let curve = (0.23, 1.0, 0.32, 1.0)
@@ -30,9 +30,9 @@ public enum Motion {
   public static let breatheLow = 0.35
   /// The glyph held still with Reduce Motion on.
   public static let breatheStill = 0.6
-  /// A segmented choice's highlight sliding to the chosen segment, as Watch to Control or Fit to 100%: the input
-  /// itself changes at once, only the highlight travels.
-  static let segmentSlide = strong(0.22)
+  /// A segmented choice's highlight gliding to the chosen segment, as Watch to Control or Fit to 100%: a spring with a
+  /// touch of give, long enough to see it travel. The input itself changes at once, only the highlight moves.
+  static let segmentSlide = Animation.spring(duration: 0.35, bounce: 0.12)
   /// The control ring going out; it comes in at once, with the control it shows.
   static let ringOut = strong(0.12)
   /// The control note coming in.

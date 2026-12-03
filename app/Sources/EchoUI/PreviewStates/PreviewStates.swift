@@ -15,6 +15,7 @@
       actual: "100%",
       scale: .fit,
       modeLabel: "Watch or control",
+      modeKeys: "⌘ Esc",
       scaleLabel: "Picture size",
       fullScreen: "Full Screen",
       fullScreenSymbol: "arrow.up.left.and.arrow.down.right",

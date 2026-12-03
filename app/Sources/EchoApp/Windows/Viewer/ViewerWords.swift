@@ -6,8 +6,8 @@ enum ViewerWords {
     localized: "This Mac's graphics can't show the other Mac's screen.",
     comment: "Viewer: why this Mac can't draw the picture"
   )
-  /// The shortcut that gives control back, as it is written.
-  static let takeBackKeys = String(localized: "⌘ Esc", comment: "The shortcut that gives control back")
+  /// The shortcut that takes control and gives it back, as it is written.
+  static let takeBackKeys = String(localized: "⌘ Esc", comment: "The shortcut that takes control and gives it back")
   static let watch = String(localized: "Watch", comment: "Viewer: watch only")
   static let control = String(localized: "Control", comment: "Viewer: control the other Mac")
   static let stats = String(localized: "Stats", comment: "Viewer: shows the stats")

@@ -26,6 +26,8 @@ public struct ViewerChromeState: Equatable, Sendable {
   public var scale: ViewerScale
   /// What VoiceOver calls Watch · Control.
   public var modeLabel: String
+  /// The shortcut that switches between Watch and Control, as it is written: shown when the pointer rests on either.
+  public var modeKeys: String
   /// What VoiceOver calls Fit · 100%.
   public var scaleLabel: String
   /// The full-screen button's name: "Full Screen", or "Exit Full Screen" while in it.
@@ -70,6 +72,7 @@ public struct ViewerChromeState: Equatable, Sendable {
     actual: String,
     scale: ViewerScale,
     modeLabel: String,
+    modeKeys: String,
     scaleLabel: String,
     fullScreen: String,
     fullScreenSymbol: String,
@@ -97,6 +100,7 @@ public struct ViewerChromeState: Equatable, Sendable {
     self.actual = actual
     self.scale = scale
     self.modeLabel = modeLabel
+    self.modeKeys = modeKeys
     self.scaleLabel = scaleLabel
     self.fullScreen = fullScreen
     self.fullScreenSymbol = fullScreenSymbol
