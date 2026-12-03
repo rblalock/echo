@@ -133,21 +133,23 @@ final class ViewerController {
 
   /// What the View menu shows of this visit.
   var menu: ViewerMenuState {
-    // As the window shows it: reconnecting, paused or watch-only is watching, whatever was chosen before.
+    // As the window shows it: watch-only is watching, and a paused picture is controlling only while control comes
+    // back with it.
     let shown = chrome(visit?.name ?? "")
     return ViewerMenuState(
       connected: shown.hasPicture,
-      canControl: shown.canControl,
-      controlling: shown.canControl && shown.mode == .controlling,
+      canControl: shown.canControl || shown.controlReturns,
+      controlling: shown.chosen == .controlling,
       showsStats: state.showsStats,
       scale: state.scale
     )
   }
 
-  /// Takes control, or gives it back, as the window shows it: one that shows watching takes control.
+  /// Takes control, or gives it back, as Watch · Control shows it: one that shows watching takes control, and one
+  /// that shows control coming back with a paused picture gives it back.
   func toggleControl() {
     let shown = chrome(visit?.name ?? "")
-    set(shown.mode == .watching ? .controlling : .watching)
+    set(shown.chosen == .watching ? .controlling : .watching)
   }
 
   // Control is taken only while the window shows a picture the other Mac lets this one control, so a ⌘Esc refused,
@@ -157,10 +159,7 @@ final class ViewerController {
     guard shown.hasPicture, next == .watching || shown.canControl else {
       return
     }
-    state.mode = next
-    if next == .controlling {
-      state.tookControl = true
-    }
+    state.choose(next)
     redraw()
   }
 
@@ -256,14 +255,8 @@ final class ViewerController {
     case .toggleFullScreen:
       toggleFullScreen()
     case .showDisplay(let index):
-      guard let displays = watched?.displays, displays.indices.contains(index) else {
-        return
-      }
-      state.chosenDisplay = displays[index].id
-      state.requested = displays[index].id
-      window?.show(display: displays[index])
-      if state.scale == .actual {
-        window?.show(scale: .actual)
+      if let ask = state.choose(display: index) {
+        show(ask)
       }
     case .leave:
       disconnect()
@@ -325,16 +318,9 @@ final class ViewerController {
       let ending = await loop.run(
         isCurrent: { self?.visit?.serial == visit.serial },
         attempt: { await self?.attempt(visit) },
-        watched: { self?.watched },
+        watched: { self?.state.watched },
         retrying: { wasIn in
-          if let self {
-            // A reconnect that got in and dropped before drawing keeps the picture paused before it, not its own
-            // empty one: `paused` is set exactly while nothing has drawn since the drop.
-            let picture = self.state.paused?.picture ?? wasIn
-            self.state.paused = (picture, self.state.paused?.mode ?? self.state.mode)
-            self.state.phase = .reconnecting(picture)
-          }
-          self?.state.mode = .watching
+          self?.state.retry(from: wasIn)
           self?.connection = .opening(visit.address)
           self?.redraw()
         }
@@ -358,7 +344,7 @@ final class ViewerController {
     self.session = session
     session.showStats(state.showsStats)
     session.showPicture(state.pictureVisible)
-    state.requested = nil
+    state.startSession()
     guard let renderer else {
       end(.cantDraw)
       return nil
@@ -378,10 +364,7 @@ final class ViewerController {
         }
         apply(reported, visit)
       case .copied(let text):
-        // Only from a visit in which the person controlled the Mac, this one or the one just left: one only watched
-        // never writes here.
-        let current = self.visit?.serial == visit.serial && state.tookControl
-        guard current || leaving == visit.serial else {
+        guard state.writesCopy(current: self.visit?.serial == visit.serial, justLeft: leaving == visit.serial) else {
           continue
         }
         input?.write(text)
@@ -406,13 +389,6 @@ final class ViewerController {
     }
   }
 
-  private var watched: Watching? {
-    switch state.phase {
-    case .connected(let watching), .reconnecting(let watching): watching
-    default: nil
-    }
-  }
-
   private func apply(_ update: ViewerState, _ visit: Visit) {
     switch update {
     case .connecting:
@@ -425,44 +401,30 @@ final class ViewerController {
       state.phase = .waiting(code, matched: false)
       connection = .opening(visit.address)
     case .connected(let watching):
-      if let chosen = state.chosenDisplay, watching.display?.id != chosen, state.requested != chosen,
-        let display = watching.displays.first(where: { $0.id == chosen })
-      {
-        // The display the person chose, asked for once by this session, which starts on the Mac's first.
-        state.requested = chosen
-        window?.newSession()
-        window?.show(display: display)
-      } else if let display = watching.display, display != watched?.display || watched == nil {
-        // A new session, as after a reconnect, needs the size even when the window's is unchanged.
-        if watched?.display == nil {
-          window?.newSession()
-        }
-        state.requested = display.id
-        window?.show(display: display)
-        if state.scale == .actual {
-          window?.show(scale: .actual)
-        }
+      let (ask, clipboardNote) = state.connected(watching)
+      if let ask {
+        show(ask)
       }
-      if watching.clipboardNotAllowed, watched?.clipboardNotAllowed != true {
+      if clipboardNote {
         showNote(ViewerWords.clipboardNotAllowed(visit.name))
-      }
-      state.phase = .connected(watching)
-      if watching.pictureShown, let paused = state.paused {
-        state.mode = paused.mode
-        state.paused = nil
-      }
-      if watching.control != .allowed {
-        state.mode = .watching
       }
       connection = watching.display == nil ? .opening(visit.address) : .idle
     }
     redraw()
   }
 
+  private func show(_ ask: DisplayAsk) {
+    if ask.newSession {
+      window?.newSession()
+    }
+    window?.show(display: ask.display)
+    if ask.actualSize {
+      window?.show(scale: .actual)
+    }
+  }
+
   private func end(_ ending: ViewerEnding) {
-    state.paused = nil
-    state.phase = .ended(ending)
-    state.mode = .watching
+    state.end(ending)
     connection = .idle
     redraw()
     onChange()
@@ -492,7 +454,7 @@ final class ViewerController {
     ViewerPresenter.chrome(
       name: name,
       phase: ViewerPresenter.shown(state.phase, paused: state.paused?.picture),
-      mode: state.mode,
+      mode: state.chosen,
       scale: state.scale,
       showsStats: state.showsStats,
       connectingShown: state.connectingShown,

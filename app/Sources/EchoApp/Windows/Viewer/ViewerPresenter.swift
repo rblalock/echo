@@ -10,7 +10,7 @@ enum ViewerPresenter {
   /// - Parameters:
   ///   - name: The other Mac's name.
   ///   - phase: Where the visit has got to.
-  ///   - mode: Watching or controlling.
+  ///   - mode: Watching or controlling, as the person chose; while the picture is paused, what comes back with it.
   ///   - scale: Fit or 100%.
   ///   - showsStats: Whether the stats show.
   ///   - connectingShown: Whether connecting has lasted long enough to show.
@@ -84,6 +84,7 @@ enum ViewerPresenter {
       picture(&state, watching, name: name, mode: mode, passingNote: passingNote, connectingShown: connectingShown)
       // Paused, as while reconnecting: nothing typed goes until it answers.
       if watching.silent {
+        state.controlReturns = state.canControl && mode == .controlling
         state.status = ViewerWords.notAnsweringState
         state.dot = .waiting
         state.canControl = false
@@ -94,6 +95,7 @@ enum ViewerPresenter {
       }
     case .reconnecting(let watching):
       picture(&state, watching, name: name, mode: .watching, passingNote: nil, connectingShown: connectingShown)
+      state.controlReturns = state.canControl && mode == .controlling
       state.status = ViewerWords.reconnectingState
       state.dot = .waiting
       state.canControl = false
@@ -148,9 +150,12 @@ enum ViewerPresenter {
     case .stopped:
       state.status = ViewerWords.stoppedState
       return message("stop.circle", ViewerWords.stopped(name), ViewerWords.stoppedBody)
-    case .otherVersion:
+    case .otherVersion(newer: true):
       state.status = ViewerWords.otherVersionState
-      return message("arrow.triangle.2.circlepath", ViewerWords.otherVersion(name), ViewerWords.otherVersionBody)
+      return message("arrow.triangle.2.circlepath", ViewerWords.newerVersion(name), ViewerWords.updateThisMac(name))
+    case .otherVersion(newer: false):
+      state.status = ViewerWords.otherVersionState
+      return message("arrow.triangle.2.circlepath", ViewerWords.olderVersion(name), ViewerWords.updateOtherMac(name))
     case .cantDraw:
       state.status = ViewerWords.noPictureState
       return message("display.trianglebadge.exclamationmark", ViewerWords.cantDrawTitle, ViewerWords.cantDraw)

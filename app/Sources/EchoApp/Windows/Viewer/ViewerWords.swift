@@ -175,14 +175,27 @@ enum ViewerWords {
     String(localized: "\(name) ended the session", comment: "Viewer: the other Mac ended the session")
   }
 
-  static func otherVersion(_ name: String) -> String {
-    String(localized: "\(name) runs another version of Echo", comment: "Viewer: the two Macs run different versions")
+  static func newerVersion(_ name: String) -> String {
+    String(localized: "\(name) runs a newer version of Echo", comment: "Viewer: the other Mac's Echo is newer")
   }
 
-  static let otherVersionBody = String(
-    localized: "The two Macs run different versions of Echo. Install the same one on both, then open it again.",
-    comment: "Viewer: under the other-version title"
-  )
+  static func olderVersion(_ name: String) -> String {
+    String(localized: "\(name) runs an older version of Echo", comment: "Viewer: the other Mac's Echo is older")
+  }
+
+  static func updateThisMac(_ name: String) -> String {
+    String(
+      localized: "Update Echo on this Mac to match \(name), then open it again.",
+      comment: "Viewer: under the newer-version title"
+    )
+  }
+
+  static func updateOtherMac(_ name: String) -> String {
+    String(
+      localized: "Update Echo on \(name) to match this Mac, then open it again.",
+      comment: "Viewer: under the older-version title"
+    )
+  }
   static let otherVersionState = String(localized: "Other version", comment: "Viewer state")
   static let lostPairingState = String(localized: "Not paired", comment: "Viewer state")
   static let otherKeyState = String(localized: "Not the paired Mac", comment: "Viewer state")

@@ -66,4 +66,13 @@ struct InputRouteTests {
     #expect(InputRoute.caught(isKey: true, controlling, systemShortcuts: true) == .everything)
     #expect(InputRoute.caught(isKey: true, controlling, systemShortcuts: false) == .toggle)
   }
+
+  @Test("while a paused picture would bring control back, ⌘Esc alone is caught, so it can be given back")
+  func caughtWhilePaused() {
+    let returning = chrome(.reconnecting(shown()), mode: .controlling)
+    #expect(InputRoute.caught(isKey: true, returning, systemShortcuts: true) == .toggle)
+    #expect(!InputRoute.isControlling(isKey: true, returning))
+    let watching = chrome(.reconnecting(shown()), mode: .watching)
+    #expect(InputRoute.caught(isKey: true, watching, systemShortcuts: true) == .nothing)
+  }
 }

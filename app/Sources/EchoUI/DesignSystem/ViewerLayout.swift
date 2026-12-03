@@ -10,6 +10,9 @@ public enum ViewerLayout {
   public static let fullScreenInset: CGFloat = 20
   static let control: CGFloat = 32
   static let ring: CGFloat = 2
+  /// The viewer window's own corner radius on macOS 26, measured: the ring's bottom corners follow it, as SwiftUI
+  /// can't learn the corners of an AppKit window it is hosted in.
+  static let windowCorner: CGFloat = 16
   static let noteTop: CGFloat = 44
   static let statsWidth: CGFloat = 196
   static let statsTop: CGFloat = 36

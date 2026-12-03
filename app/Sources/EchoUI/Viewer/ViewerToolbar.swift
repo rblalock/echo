@@ -88,7 +88,7 @@ public struct ViewerToolbar: View {
               help: state.controlHelp
             ),
           ],
-          selected: state.mode,
+          selected: state.chosen,
           iconsOnly: iconsOnly,
           pulse: pulse
         ) { mode in

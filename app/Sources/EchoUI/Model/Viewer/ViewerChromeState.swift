@@ -12,6 +12,14 @@ public struct ViewerChromeState: Equatable, Sendable {
   public var mode: ViewerMode
   /// Whether Control can be chosen: not while the other Mac lets this one only watch.
   public var canControl: Bool
+  /// Whether control comes back by itself with the paused picture, as the person was controlling when it paused;
+  /// ⌘Esc then gives it back for good.
+  public var controlReturns = false
+  /// What the person chose, which Watch · Control shows: Control while control comes back with the paused picture,
+  /// though nothing goes until it does.
+  public var chosen: ViewerMode {
+    controlReturns ? .controlling : mode
+  }
   /// "Watch".
   public var watch: String
   /// "Control".

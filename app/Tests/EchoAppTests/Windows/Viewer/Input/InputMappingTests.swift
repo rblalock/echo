@@ -51,6 +51,30 @@ struct InputMappingTests {
     #expect(InputMapping.modifierKey(code: 0, flags: [.command]) == nil)
   }
 
+  @Test("as input starts, each modifier key held goes down by its own side, and Caps Lock and Fn never do")
+  func held() {
+    // Left ⇧ and right ⌘ held, Caps Lock on, Fn held: right Command (54) and left Shift (56) go down, by code, each
+    // with ⇧, ⌘ and Caps Lock as held, never Fn.
+    let flags = NSEvent.ModifierFlags(
+      rawValue: NSEvent.ModifierFlags([.shift, .command, .capsLock, .function]).rawValue | 0x02 | 0x10
+    )
+    let keys = InputMapping.held(flags)
+    #expect(keys.map(\.code) == [54, 56])
+    #expect(keys.allSatisfy { $0.down })
+    #expect(keys.allSatisfy { $0.modifiers == [.shift, .command, .capsLock] })
+    #expect(InputMapping.held([.capsLock, .function]).isEmpty)
+    #expect(InputMapping.held([]).isEmpty)
+  }
+
+  @Test("a modifier held with neither side's bit goes down as its left key")
+  func heldWithoutSide() {
+    let option = InputMapping.held([.option])
+    #expect(option.map(\.code) == [58])
+    let rightShiftAndOption = NSEvent.ModifierFlags(rawValue: NSEvent.ModifierFlags([.shift, .option]).rawValue | 0x04)
+    let both = InputMapping.held(rightShiftAndOption)
+    #expect(both.map(\.code) == [58, 60])
+  }
+
   @Test("only ⌘V is the paste, with Caps Lock on too; ⌘⇧V and plain V aren't")
   func paste() {
     #expect(InputMapping.isPaste("v", .command))

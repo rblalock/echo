@@ -13,8 +13,8 @@ enum ViewerEnding: Equatable {
   case stopped
   /// The Mac at that address isn't the one paired: a clean install there, or another Mac.
   case otherKey
-  /// It runs another version of Echo.
-  case otherVersion
+  /// It runs another version of Echo: a newer one than this Mac's, or an older one.
+  case otherVersion(newer: Bool)
   /// This Mac can't draw the picture.
   case cantDraw
 
@@ -27,8 +27,8 @@ enum ViewerEnding: Equatable {
       self = .lostPairing
     case .otherKey:
       self = .otherKey
-    case .otherVersion:
-      self = .otherVersion
+    case .otherVersion(let newer):
+      self = .otherVersion(newer: newer)
     default:
       self = .cantReach
     }

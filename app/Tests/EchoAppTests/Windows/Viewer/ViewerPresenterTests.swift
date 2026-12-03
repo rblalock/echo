@@ -151,6 +151,24 @@ struct ViewerPresenterTests {
     #expect(state.reconnecting == ViewerWords.reconnecting)
   }
 
+  @Test("control comes back only to a picture that paused while controlling a Mac that allows it, and shows so")
+  func controlReturns() {
+    let returning = chrome(.reconnecting(watching()), mode: .controlling)
+    #expect(returning.controlReturns)
+    #expect(returning.chosen == .controlling)
+    #expect(returning.mode == .watching)
+    #expect(!chrome(.reconnecting(watching()), mode: .watching).controlReturns)
+    #expect(!chrome(.reconnecting(watching(.watchOnly)), mode: .controlling).controlReturns)
+    #expect(!chrome(.reconnecting(watching(drawn: false)), mode: .controlling).controlReturns)
+    var silent = watching()
+    silent.silent = true
+    #expect(chrome(.connected(silent), mode: .controlling).controlReturns)
+    #expect(!chrome(.connected(silent), mode: .watching).controlReturns)
+    let live = chrome(.connected(watching()), mode: .controlling)
+    #expect(!live.controlReturns)
+    #expect(live.chosen == .controlling)
+  }
+
   @Test("an ending reads Close; a no offers to ask again")
   func endings() {
     let unreachable = chrome(.ended(.cantReach))
@@ -240,9 +258,22 @@ struct ViewerPresenterTests {
     #expect(chrome(.ended(.lostPairing)).message?.action == nil)
     #expect(ViewerEnding(.declined("work")) == .notApproved)
     #expect(ViewerEnding(.refused("work")) == .notApproved)
-    #expect(ViewerEnding(.otherVersion) == .otherVersion)
+    #expect(ViewerEnding(.otherVersion(newer: true)) == .otherVersion(newer: true))
+    #expect(ViewerEnding(.otherVersion(newer: false)) == .otherVersion(newer: false))
     #expect(ViewerEnding(.unreachable("work")) == .cantReach)
     #expect(ViewerEnding(.closed) == .cantReach)
+  }
+
+  @Test("a Mac on another version says which of the two Macs to update")
+  func otherVersion() {
+    let newer = chrome(.ended(.otherVersion(newer: true))).message
+    #expect(newer?.title == ViewerWords.newerVersion("work"))
+    #expect(newer?.body == ViewerWords.updateThisMac("work"))
+    #expect(newer?.action == nil)
+    let older = chrome(.ended(.otherVersion(newer: false))).message
+    #expect(older?.title == ViewerWords.olderVersion("work"))
+    #expect(older?.body == ViewerWords.updateOtherMac("work"))
+    #expect(older?.action == nil)
   }
 
   @Test("the display menu shows only for a Mac with more than one display, with the shown one picked")

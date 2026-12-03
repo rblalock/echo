@@ -17,10 +17,6 @@ final class PostedInputGuard {
     case resume
   }
 
-  // How often, and how many times, a tap is tried after Accessibility changes: trust can follow the notice by a moment.
-  private static let rearmEvery = Duration.milliseconds(250)
-  private static let rearmTries = 8
-
   private var monitor: Any?
   private var accessibility: (any NSObjectProtocol)?
   private var rearming: Task<Void, Never>?
@@ -68,7 +64,7 @@ final class PostedInputGuard {
     rearming?.cancel()
     // Unstructured: a few tries a moment apart, cancelled when the guard goes off or the next change comes.
     rearming = Task { [weak self] in
-      for _ in 0..<Self.rearmTries {
+      for _ in 0..<AccessibilityNotice.tries {
         guard let self, !Task.isCancelled else {
           return
         }
@@ -79,7 +75,7 @@ final class PostedInputGuard {
         if self.tap != nil {
           return
         }
-        try? await Task.sleep(for: Self.rearmEvery)
+        try? await Task.sleep(for: AccessibilityNotice.every)
       }
     }
   }

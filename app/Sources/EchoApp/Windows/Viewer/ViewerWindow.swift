@@ -7,7 +7,8 @@ import SwiftUI
 
 /// The window that shows the other Mac: a toolbar band, then the picture in the other Mac's shape, as large as
 /// the screen allows up to one point per point. Over the picture sit only the solid overlays; while there is no
-/// picture, a message fills its place. Input goes to the other Mac only while controlling and the window is key.
+/// picture, a message fills its place. Input goes to the other Mac only while controlling and the window is key, with
+/// this Mac at its screen: not locked, asleep or switched to another user.
 final class ViewerWindow: NSObject, NSWindowDelegate {
   private static let startingSize = NSSize(width: 960, height: 600)
   private static let smallest: CGFloat = 480
@@ -21,6 +22,8 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   private var windowed: [NSLayoutConstraint] = []
   private var full: [NSLayoutConstraint] = []
   private var leading: Double = 0
+  // Whether the picture is in the window, not full screen: set as the layout changes, before macOS says so.
+  private var inWindow = true
   // The other display changed shape while in full screen: the window takes the new shape on the way out.
   private var reshapedInFullScreen = false
   // What was drawn last, so an update that changes nothing draws nothing.
@@ -42,8 +45,12 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   private var reported: Viewport?
   // Whether the picture was asked for while a fit was under way, so it is asked for once the fit ends.
   private var askAfterFit = false
-  // While the window animates to the other display's shape: the target was reported, the steps are not.
-  private var fitting = false
+  // While the window animates to the other display's shape: the target was reported, the steps are not. Counted, as a
+  // second fit can start while the first still animates, and the first's end must not let the second's steps out.
+  private var fits = 0
+  private var fitting: Bool {
+    fits > 0
+  }
   // Whether the stage is showing a message, or on its way to: what a fade aims at, not where it is.
   private var stageShown = true
   private var keyUps: Any?
@@ -51,6 +58,10 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   private var noteShown = false
   private var noteTimer: Task<Void, Never>?
   private var controlling = false
+  // This Mac locked, asleep or switched to another user counts as the window not being key.
+  private lazy var away = AwayWatch { [weak self] in
+    self?.route()
+  }
   private lazy var keys = KeyCapture { [input] key, isPaste in
     if isPaste {
       input.paste(key)
@@ -94,7 +105,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     self.onEvent = onEvent
     self.onClose = onClose
     toolbar = NSHostingView(rootView: ViewerToolbar(state: chrome, leading: leading, pulse: 0) { _ in })
-    overlay = PassThroughHostingView(rootView: ViewerOverlay(state: chrome, showsControlNote: false))
+    overlay = PassThroughHostingView(rootView: ViewerOverlay(state: chrome, showsControlNote: false, inWindow: true))
     stage = NSHostingView(
       rootView: ViewerMessageView(message: .blank) { _ in }
     )
@@ -262,6 +273,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     window.addTitlebarAccessoryViewController(fullScreenBar)
     NSLayoutConstraint.activate(full)
     leading = ViewerLayout.fullScreenInset
+    inWindow = false
     onFullScreen(true)
     // An opaque title bar, so the toolbar reads on its own background when macOS shows it over the picture.
     window.titlebarAppearsTransparent = false
@@ -293,6 +305,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     window.toolbarStyle = .unified
     window.titlebarAppearsTransparent = true
     leading = Self.afterButtons(window)
+    inWindow = true
     onFullScreen(false)
   }
 
@@ -337,7 +350,11 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
       [weak self] in self?.onEvent($0)
     }
     showStage(chrome.message)
-    overlay.rootView = ViewerOverlay(state: chrome, showsControlNote: note)
+    overlay.rootView = ViewerOverlay(
+      state: chrome,
+      showsControlNote: note,
+      inWindow: inWindow
+    )
   }
 
   // A message cross-fades with the picture: one going keeps its words while it fades, and once hidden the stage holds
@@ -404,7 +421,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     let x = min(max(window.frame.midX - frame.width / 2, visible.minX), visible.maxX - frame.width)
     let y = min(max(window.frame.midY - frame.height / 2, visible.minY), visible.maxY - frame.height)
     report(size)
-    fitting = true
+    fits += 1
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Motion.windowFit
       context.timingFunction = .strong
@@ -412,7 +429,10 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
       animator.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: frame.size), display: true)
     } completionHandler: {
       MainActor.assumeIsolated {
-        self.fitting = false
+        self.fits -= 1
+        guard !self.fitting else {
+          return
+        }
         if self.askAfterFit {
           self.askAfterFit = false
           self.reported = nil
@@ -427,6 +447,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     // Another Mac's screen never goes on to a Mac watching this one: left out before it is first on screen, as the
     // window was made with its number.
     hidden.hide(window.windowNumber)
+    away.start()
     NSApplication.shared.setActivationPolicy(.regular)
     NSApplication.shared.activate()
     window.makeKeyAndOrderFront(nil)
@@ -436,6 +457,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   func dismiss() {
     stopInput()
     keys.stop()
+    away.stop()
     noteTimer?.cancel()
     window.delegate = nil
     window.close()
@@ -445,9 +467,10 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   }
 
   // Input goes to the other Mac only while controlling with the window key: keys through the tap when system
-  // shortcuts are on, and the key ups AppKit holds back while ⌘ is down. Anything held is let go when that ends.
+  // shortcuts are on, and the key ups AppKit holds back while ⌘ is down. The modifier keys held as it starts go
+  // first, as the other Mac never saw them go down. Anything held is let go when it ends.
   private func route() {
-    let wanted = InputRoute.isControlling(isKey: window.isKeyWindow, chrome)
+    let wanted = InputRoute.isControlling(isKey: isKey, chrome)
     defer { catchKeys() }
     guard wanted != controlling else {
       return
@@ -457,6 +480,10 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
       window.makeFirstResponder(picture)
       picture.isTakingInput = true
       input.arrive()
+      let flags = CGEventSource.flagsState(.combinedSessionState)
+      for key in InputMapping.held(NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue))) {
+        input.input(.key(key))
+      }
       keyUps = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
         guard let self, event.window === self.window, event.modifierFlags.contains(.command) else {
           return event
@@ -472,7 +499,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
 
   // Changing what the tap catches keeps the tap; it goes only when nothing is caught, or the window goes.
   private func catchKeys() {
-    switch InputRoute.caught(isKey: window.isKeyWindow, chrome, systemShortcuts: preferences.systemShortcuts) {
+    switch InputRoute.caught(isKey: isKey, chrome, systemShortcuts: preferences.systemShortcuts) {
     case .everything:
       keys.start(everything: true)
     case .toggle:
@@ -480,6 +507,11 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     case .nothing:
       keys.stop()
     }
+  }
+
+  // Key, with this Mac at its screen.
+  private var isKey: Bool {
+    window.isKeyWindow && !away.isAway
   }
 
   private func stopInput() {
@@ -554,8 +586,8 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
 
   func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
     let size = shaped(newFrame.size, from: .zero)
-    let fitting = size.height > newFrame.height ? shaped(NSSize(width: 0, height: newFrame.height), from: .zero) : size
-    return NSRect(origin: NSPoint(x: newFrame.minX, y: newFrame.maxY - fitting.height), size: fitting)
+    let fitted = size.height > newFrame.height ? shaped(NSSize(width: 0, height: newFrame.height), from: .zero) : size
+    return NSRect(origin: NSPoint(x: newFrame.minX, y: newFrame.maxY - fitted.height), size: fitted)
   }
 
   private func shaped(_ proposed: NSSize, from current: NSSize) -> NSSize {
@@ -588,6 +620,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     hidden.unhide(window.windowNumber)
     stopInput()
     keys.stop()
+    away.stop()
     noteTimer?.cancel()
     input.input(.letGo(LetGo()))
     window.delegate = nil

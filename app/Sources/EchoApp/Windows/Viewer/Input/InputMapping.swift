@@ -24,6 +24,10 @@ nonisolated enum InputMapping {
     rightControl: (.control, 0x2000), leftOption: (.option, 0x20), rightOption: (.option, 0x40),
     leftCommand: (.command, 0x08), rightCommand: (.command, 0x10),
   ]
+  // The left key of each pair, for a modifier held with neither side's bit.
+  private static let lefts: [Modifiers: UInt16] = [
+    .shift: leftShift, .control: leftControl, .option: leftOption, .command: leftCommand,
+  ]
   private static let toggles: [UInt16: Modifiers] = [capsLock: .capsLock, functionKey: .function]
   // `pressedMouseButtons`' bits for the primary and secondary buttons; any other bit is another button.
   private static let primaryAndSecondary = 0b11
@@ -144,6 +148,24 @@ nonisolated enum InputMapping {
       return nil
     }
     return key(code: code, down: down, flags: flags)
+  }
+
+  /// The modifier keys held now, each going down by its own side, for input that starts while they are held: the
+  /// other Mac never saw them go down. Not Caps Lock, which a key down would toggle there, nor Fn.
+  ///
+  /// - Parameter flags: The modifier flags held, with their device-dependent bits; a modifier held with neither
+  ///   side's bit goes down as its left key.
+  /// - Returns: A key down for each, by code.
+  static func held(_ flags: NSEvent.ModifierFlags) -> [Key] {
+    let held = modifiers(flags)
+    let sided = sides.filter { flags.rawValue & $0.value.bit != 0 }
+    let unsided = lefts.filter { modifier, _ in
+      held.contains(modifier) && !sided.values.contains { $0.modifier == modifier }
+    }
+    let codes = Set(sided.keys)
+      .union(unsided.values)
+    return codes.sorted()
+      .compactMap { key(code: $0, down: true, flags: flags) }
   }
 
   /// The pointer buttons held.

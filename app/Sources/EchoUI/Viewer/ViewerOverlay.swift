@@ -7,11 +7,26 @@ public struct ViewerOverlay: View {
   let state: ViewerChromeState
   /// Whether the control note shows now.
   let showsControlNote: Bool
+  /// Whether the picture is in a window, whose rounded bottom corners the ring follows; in full screen it is square.
+  let inWindow: Bool
 
   /// Creates the overlay.
-  public init(state: ViewerChromeState, showsControlNote: Bool) {
+  ///
+  /// - Parameters:
+  ///   - state: What the window shows.
+  ///   - showsControlNote: Whether the control note shows now.
+  ///   - inWindow: Whether the picture is in a window rather than full screen.
+  public init(state: ViewerChromeState, showsControlNote: Bool, inWindow: Bool) {
     self.state = state
     self.showsControlNote = showsControlNote
+    self.inWindow = inWindow
+  }
+
+  // The picture's edge: square where it meets the toolbar, and at the bottom rounded as the window is, so the window
+  // never cuts the ring's corners away; square all round in full screen.
+  private var ring: UnevenRoundedRectangle {
+    let corner = inWindow ? ViewerLayout.windowCorner : 0
+    return UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner)
   }
 
   /// The view's content.
@@ -34,10 +49,11 @@ public struct ViewerOverlay: View {
         }
         .transition(.opacity)
       }
-      // Stroked on its edge at twice the width: the half outside the window is cut, so the ring is drawn inside it,
-      // following the window's corners.
-      ConcentricRectangle()
+      // Stroked on its edge at twice the width and clipped to the same shape, so only the inner half shows: the ring is
+      // the same width on every side, where the window's edge is and where it meets the toolbar.
+      ring
         .stroke(Color.accentColor, lineWidth: ViewerLayout.ring * 2)
+        .clipShape(ring)
         .opacity(state.mode == .controlling ? 1 : 0)
         .animation(state.mode == .controlling ? nil : Motion.ringOut, value: state.mode)
       VStack {
@@ -82,7 +98,7 @@ public struct ViewerOverlay: View {
 
 #if DEBUG
   #Preview("Control begins, stats on") {
-    ViewerOverlay(state: PreviewStates.controlling, showsControlNote: true)
+    ViewerOverlay(state: PreviewStates.controlling, showsControlNote: true, inWindow: true)
       .frame(width: 900, height: 560)
       .background(.gray)
   }

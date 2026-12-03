@@ -23,7 +23,8 @@ enum InputRoute {
   }
 
   /// Which keys the tap catches: ⌘Esc while the window is in front with a Mac that can be controlled, watching or
-  /// controlling, and every key while controlling when the person lets Echo take macOS's shortcuts too.
+  /// controlling, and every key while controlling when the person lets Echo take macOS's shortcuts too. ⌘Esc is caught
+  /// too while a paused picture would bring control back, so it can be given back.
   ///
   /// - Parameters:
   ///   - isKey: Whether the viewer window is key.
@@ -34,6 +35,6 @@ enum InputRoute {
     if isControlling(isKey: isKey, chrome) {
       return systemShortcuts ? .everything : .toggle
     }
-    return isKey && chrome.hasPicture && chrome.canControl ? .toggle : .nothing
+    return isKey && chrome.hasPicture && (chrome.canControl || chrome.controlReturns) ? .toggle : .nothing
   }
 }
