@@ -39,8 +39,10 @@ public actor ViewerSession {
   // What the window shows now, set from the app without waiting: stats are summarised, and the picture drawn, only
   // while they show.
   private let showing = Mutex((stats: false, picture: true))
-  private let returns: AsyncStream<Void>
-  private let returned: AsyncStream<Void>.Continuation
+  // Every change in whether the window can be seen, the newest kept: the display is held awake only while it can, and a
+  // picture that comes back is drawn again.
+  private let sights: AsyncStream<Bool>
+  private let sighted: AsyncStream<Bool>.Continuation
   private let outbox = InputOutbox()
   private var watching: Watching?
   private var published: Watching?
@@ -48,6 +50,8 @@ public actor ViewerSession {
   private var stats = Stats()
   private var tries = KeyFrameTries()
   private var lastReply: Duration = .zero
+  private var wakefulness = Wakefulness(pictureVisible: true)
+  private var awake: (any NSObjectProtocol)?
 
   /// Creates a session, not yet connected.
   ///
@@ -98,7 +102,7 @@ public actor ViewerSession {
     self.copied = copied
     self.dial = dial
     (viewports, resizing) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
-    (returns, returned) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    (sights, sighted) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
   /// Connects and stays connected until cancelled or the link ends.
@@ -119,6 +123,22 @@ public actor ViewerSession {
     report(.connecting)
     let pinned = if let key { key } else { await store.key(at: address) }
     let link = try await dial(address, macName, identity, pinned)
+    let visited = await Result { () async throws(LinkError) in
+      try await visit(link, at: address, called: macName, confirm: confirm)
+    }
+    // Every lane has stopped. The link goes as this returns if this Mac ended the session; one the other Mac ended is
+    // kept.
+    link.letGo(endedHere: Task.isCancelled)
+    try visited.get()
+  }
+
+  // Gets in on the link, pairing the first time, and shows the Mac until the link ends.
+  private func visit(
+    _ link: Link,
+    at address: String,
+    called macName: String,
+    confirm: @escaping @Sendable (PairingCode) async -> Bool
+  ) async throws(LinkError) {
     // A key paired either way was checked by the person with a code, so a Mac that says it is paired with this one is
     // taken at its word only for a key this one knows, whichever Mac opened which.
     let known = await store.mac(with: link.peer) != nil
@@ -177,8 +197,8 @@ public actor ViewerSession {
     showing.withLock { $0.stats = shown }
   }
 
-  /// Whether the window can be seen: while it is minimised or covered, frames are decoded but not drawn, and once it
-  /// is back the newest one is drawn.
+  /// Whether the window can be seen: while it is minimised or covered, frames are decoded but not drawn and this Mac's
+  /// display may sleep, and once it is back the newest one is drawn.
   ///
   /// - Parameter visible: Whether it can be seen.
   public nonisolated func showPicture(_ visible: Bool) {
@@ -186,8 +206,8 @@ public actor ViewerSession {
       defer { showing.picture = visible }
       return showing.picture
     }
-    if visible, !was {
-      returned.yield()
+    if visible != was {
+      sighted.yield(visible)
     }
   }
 
@@ -199,12 +219,8 @@ public actor ViewerSession {
   /// - Throws: ``LinkError/closed`` when the link ends, ``LinkError/garbled`` when the shared Mac sends what only a
   ///   viewer may.
   func run(_ link: Link, name: String) async throws(LinkError) {
-    // While the other Mac shows here, this one stays awake with its display on, as a person watching may not touch it.
-    let awake = ProcessInfo.processInfo.beginActivity(
-      options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled],
-      reason: "Showing another Mac"
-    )
-    defer { ProcessInfo.processInfo.endActivity(awake) }
+    stayAwake()
+    defer { letSleep() }
     // Silence counts from here, not from pairing, which may take the person a while.
     lastReply = elapsed()
     watching = Watching(name: name)
@@ -214,7 +230,7 @@ public actor ViewerSession {
     let backlog = FrameBacklog()
     let outbox = outbox
     let viewports = viewports
-    let returns = returns
+    let sights = sights
     let playback = playback
     let arrivals = arrivals
     let clock = clock
@@ -270,10 +286,11 @@ public actor ViewerSession {
           }
         }
         group.addTask {
-          // Frames go on being decoded while hidden, so the newest is here: drawing it again is enough.
-          for await _ in returns {
-            // A session whose first frames came while the window was hidden shows its picture now it is drawn.
-            if await playback.redraw() {
+          for await visible in sights {
+            await self.pictureSeen(visible)
+            // Frames go on being decoded while hidden, so the newest is here: drawing it again is enough. A session
+            // whose first frames came while the window was hidden shows its picture now it is drawn.
+            if visible, await playback.redraw() {
               await self.pictureDrawn()
             }
           }
@@ -398,6 +415,34 @@ public actor ViewerSession {
     if let offset = clocks.offset {
       stats.add(FrameTiming(record, decoded: decoded, presented: presented, offset: offset))
     }
+  }
+
+  // While the other Mac shows here, this one stays awake as `Wakefulness` says for whether the picture can be seen. A
+  // change of sight that comes before the task that follows them waits in their stream, newest kept, and is applied
+  // then; one applied twice changes nothing.
+  private func stayAwake() {
+    wakefulness = Wakefulness(pictureVisible: showing.withLock { $0.picture })
+    awake = Self.hold(wakefulness.options)
+  }
+
+  // The new activity begins before the old one ends, so this Mac is never let go between them.
+  private func pictureSeen(_ visible: Bool) {
+    guard let held = awake, let options = wakefulness.picture(visible: visible) else {
+      return
+    }
+    awake = Self.hold(options)
+    ProcessInfo.processInfo.endActivity(held)
+  }
+
+  private func letSleep() {
+    if let awake {
+      ProcessInfo.processInfo.endActivity(awake)
+    }
+    awake = nil
+  }
+
+  private static func hold(_ options: ProcessInfo.ActivityOptions) -> any NSObjectProtocol {
+    ProcessInfo.processInfo.beginActivity(options: options, reason: "Showing another Mac")
   }
 
   // A frame of this session reached the window: from now on it shows the picture rather than Connecting.

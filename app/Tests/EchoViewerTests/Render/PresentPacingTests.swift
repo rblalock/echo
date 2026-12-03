@@ -42,6 +42,41 @@ struct PresentPacingTests {
     #expect(pacing.wakeAt == nil)
   }
 
+  @Test("a wake-up that comes before the waiting picture's time is set again for it, so no picture is left waiting")
+  func wakesAgain() {
+    var pacing = PresentPacing<Int>()
+    #expect(pacing.ready(1, at: 0) == 1)
+    #expect(pacing.ready(2, at: 3 * Self.millisecond) == nil)
+    #expect(pacing.wakeToSet() == Self.refresh)
+    #expect(pacing.wakeToSet() == nil)
+    #expect(pacing.presented(at: 5 * Self.millisecond, landed: nil) == 2)
+    #expect(pacing.ready(3, at: 7 * Self.millisecond) == nil)
+    #expect(pacing.wakeToSet() == nil)
+    #expect(pacing.due(at: Self.refresh) == nil)
+    #expect(pacing.wakeToSet() == 5 * Self.millisecond + Self.refresh)
+    #expect(pacing.due(at: 5 * Self.millisecond + Self.refresh) == 3)
+    #expect(pacing.wakeToSet() == nil)
+  }
+
+  @Test("a picture whose time is earlier than the wake-up already set gets its own, so it isn't drawn late")
+  func wakesSooner() {
+    var pacing = PresentPacing<Int>()
+    let sixty: UInt64 = 16_666_667
+    var landed: UInt64 = 0
+    for step: UInt64 in 0..<4 {
+      _ = pacing.ready(Int(step), at: landed)
+      landed += sixty
+      _ = pacing.presented(at: landed, landed: landed)
+    }
+    #expect(pacing.ready(10, at: landed + 5 * Self.millisecond) == 10)
+    #expect(pacing.ready(11, at: landed + 6 * Self.millisecond) == nil)
+    #expect(pacing.wakeToSet() == landed + 5 * Self.millisecond + sixty)
+    // The first 120 Hz gap teaches a shorter refresh, so the next picture's time comes before the wake-up set.
+    #expect(pacing.presented(at: landed + Self.refresh, landed: landed + Self.refresh) == 11)
+    #expect(pacing.ready(12, at: landed + 9 * Self.millisecond) == nil)
+    #expect(pacing.wakeToSet() == landed + 2 * Self.refresh)
+  }
+
   @Test("a picture that couldn't be drawn holds nothing back")
   func notDrawn() {
     var pacing = PresentPacing<Int>()

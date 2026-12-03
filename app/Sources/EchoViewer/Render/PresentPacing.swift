@@ -28,6 +28,8 @@ struct PresentPacing<Picture> {
   private var pending = false
   private var lastDraw: UInt64?
   private var waiting: Picture?
+  // When the wake-up handed out by `wakeToSet()` comes, until a wake-up comes.
+  private var wakeSet: UInt64?
 
   /// When a picture that waits may go, so a wake-up then draws it even if nothing else happens.
   var wakeAt: UInt64? {
@@ -35,6 +37,18 @@ struct PresentPacing<Picture> {
       return nil
     }
     return lastDraw + interval
+  }
+
+  /// When to set a wake-up, asked after every picture and every wake-up: ``wakeAt``, unless one is already set for
+  /// then or sooner, so a picture that waits always has a wake-up coming by its time.
+  ///
+  /// - Returns: The host time to wake at, or nil when no wake-up is needed.
+  mutating func wakeToSet() -> UInt64? {
+    guard let wakeAt, wakeAt < wakeSet ?? .max else {
+      return nil
+    }
+    wakeSet = wakeAt
+    return wakeAt
   }
 
   /// A picture is ready to draw.
@@ -65,11 +79,12 @@ struct PresentPacing<Picture> {
     return waiting.map { draw($0, at: now) }
   }
 
-  /// A wake-up came at ``wakeAt``.
+  /// A wake-up came: the one set is spent, so ``wakeToSet()`` sets another while a picture still waits.
   ///
   /// - Parameter now: Host time.
   /// - Returns: The picture that waited, once a refresh has passed since the last went.
   mutating func due(at now: UInt64) -> Picture? {
+    wakeSet = nil
     guard let waiting, let wakeAt, now >= wakeAt else {
       return nil
     }

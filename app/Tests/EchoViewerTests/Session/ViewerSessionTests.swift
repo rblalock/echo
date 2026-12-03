@@ -158,6 +158,24 @@ struct ViewerSessionTests {
     #expect(await store.macs.isEmpty)
   }
 
+  @Test("a session the other Mac ended keeps its link, with its pings stopped, rather than letting it go")
+  func keepsALinkEndedThere() async throws {
+    let quieted = Mutex(0)
+    let (viewer, host, close) = Link.memoryPair(
+      viewer: viewerKey,
+      host: hostKey,
+      quiet: { quieted.withLock { $0 += 1 } }
+    )
+    let session = try makeSession(dial: { _, _, _, _ in viewer }, report: { _ in })
+    async let leave: Void = {
+      _ = try? await host.control.receive()
+      close()
+    }()
+    _ = try? await session.connect(to: "work", called: "work", expecting: nil) { _ in true }
+    await leave
+    #expect(quieted.withLock { $0 } == 1)
+  }
+
   @Test("a Mac paired under one address is known under another, by the key its handshake proved")
   func knownByKey() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)

@@ -22,8 +22,6 @@ actor Playback {
   private var renderer: PictureSink?
   private var last: Decoded?
   private var pacing = PresentPacing<Drawing>()
-  // Whether a wake-up for a waiting picture is already set.
-  private var waking = false
 
   // Unsafe: the queue lives as long as this actor, which holds it.
   nonisolated var unownedExecutor: UnownedSerialExecutor {
@@ -81,22 +79,29 @@ actor Playback {
   private func show(_ drawing: Drawing) {
     if let now = pacing.ready(drawing, at: HostTime.now()) {
       draw(now)
-    } else if !waking, let at = pacing.wakeAt {
-      waking = true
-      let now = HostTime.now()
-      let wait = at > now ? at - now : 0
-      // Unstructured: a picture that waits is drawn at its time even if no present lands and no newer frame comes.
-      Task { [weak self] in
-        try? await Task.sleep(for: .nanoseconds(Int64(wait)))
-        await self?.wake()
-      }
     }
+    setWake()
   }
 
+  // A wake-up that comes before the waiting picture's time, as when a landing drew the one it was set for and a newer
+  // one waits, is set again for it.
   private func wake() {
-    waking = false
     if let next = pacing.due(at: HostTime.now()) {
       draw(next)
+    }
+    setWake()
+  }
+
+  private func setWake() {
+    guard let at = pacing.wakeToSet() else {
+      return
+    }
+    let now = HostTime.now()
+    let wait = at > now ? at - now : 0
+    // Unstructured: a picture that waits is drawn at its time even if no present lands and no newer frame comes.
+    Task { [weak self] in
+      try? await Task.sleep(for: .nanoseconds(Int64(wait)))
+      await self?.wake()
     }
   }
 
