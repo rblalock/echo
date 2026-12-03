@@ -11,6 +11,9 @@ enum HostSession {
   private static let recheck = Duration.seconds(1)
   // Four probes a second: enough to follow a path that changes within a second, a few dozen bytes each.
   private static let probeEvery = Duration.milliseconds(250)
+  // A frame the link took only after this long found its queue full: handing one over takes 0–3 ms while the link
+  // keeps up (isswork to this Mac, 2.4 GHz Wi-Fi), and 60–310 ms in the seconds its delay spiked.
+  private static let blockedAfter: UInt64 = 20_000_000
   // How long the viewer is given to close after it is told the session ended, so the notice isn't cut off.
   static let goodbye = Duration.milliseconds(500)
 
@@ -301,6 +304,7 @@ enum HostSession {
   }
 
   private static func send(_ capturing: Capturing, on link: Link) async throws(LinkError) {
+    var departures = DepartureTally()
     for await encoded in capturing.frames {
       var flags: FrameFlags = encoded.isKey ? .keyFrame : []
       if encoded.isSharpening {
@@ -322,7 +326,16 @@ enum HostSession {
         capturing.dropped(encoded.id)
         continue
       }
+      let handing = HostTime.now()
       try await link.video.send(frame)
+      let handed = HostTime.now()
+      if handed - handing >= Self.blockedAfter {
+        capturing.blocked(handed)
+      }
+      departures.left(encodedAt: encoded.encodedAt, handing: handing, handed: handed)
+      if let line = departures.line(at: handed) {
+        Log.picture.notice("Left: \(line, privacy: .public)")
+      }
     }
   }
 

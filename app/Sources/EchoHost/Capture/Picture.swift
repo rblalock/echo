@@ -20,6 +20,7 @@ actor Picture {
     case acknowledged(FrameAck, at: UInt64)
     case probed(UInt64, at: UInt64)
     case dropped(UInt32)
+    case blocked(at: UInt64)
     case keyFrame(UInt32)
   }
 
@@ -109,6 +110,13 @@ actor Picture {
   /// - Parameter id: Its ID.
   nonisolated func dropped(_ id: UInt32) {
     send.yield(.dropped(id))
+  }
+
+  /// The link took a frame only after a wait: its own queue is full, so the rate comes down at once.
+  ///
+  /// - Parameter at: When, in host time.
+  nonisolated func blocked(at: UInt64) {
+    send.yield(.blocked(at: at))
   }
 
   /// Starts the picture for what the viewer shows, replacing a running one; its first frame is a key frame.
@@ -405,6 +413,8 @@ actor Picture {
       schedule.probed(roundTrip, at: at)
     case .dropped(let id):
       schedule.dropped(id)
+    case .blocked(let at):
+      schedule.blocked(at: at)
     case .keyFrame(let generation):
       guard generation == self.generation else {
         return

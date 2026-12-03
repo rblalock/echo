@@ -23,7 +23,8 @@ extension Capturing {
       },
       frames: picture.frames,
       notices: picture.notices,
-      displayChanges: watch.changes
+      displayChanges: watch.changes,
+      blocked: { picture.blocked(at: $0) }
     )
   }
 }

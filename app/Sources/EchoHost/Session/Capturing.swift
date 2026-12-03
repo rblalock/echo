@@ -23,4 +23,6 @@ struct Capturing: Sendable {
   var notices: AsyncStream<Notice>
   /// One element whenever the displays change, so the viewer is told again.
   var displayChanges: AsyncStream<Void>
+  /// The link took a frame only after a wait, at this host time: its own queue is full.
+  var blocked: @Sendable (_ at: UInt64) -> Void = { _ in }
 }

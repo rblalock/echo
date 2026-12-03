@@ -193,14 +193,25 @@ struct LinkEstimate {
   // slower than they left show the link's real rate, so a link whose rate fell, as Wi-Fi's does, is followed at once
   // rather than over a second of cuts that let a queue seconds long build. A link that keeps up delivers only what was
   // sent, which says nothing of what it could carry, so then the cut is a quarter.
-  private mutating func queue(at: UInt64) {
+  /// The link took a frame only after a wait: bytes go in faster than they leave, and its own queue is full. Cut by a
+  /// quarter at once, without waiting for the frames behind it to come back late. Only by a quarter: a wait says the
+  /// rate is too high, not what the link gives, and what was delivered meanwhile is the stall's, near nothing (a
+  /// 0.5 s wait cut isswork's 3 MB/s to 250 KB/s, and the picture went blurry for six seconds).
+  ///
+  /// - Parameter at: When, in host time.
+  mutating func blocked(at: UInt64) {
+    queue(at: at, toDelivered: false)
+  }
+
+  private mutating func queue(at: UInt64, toDelivered: Bool = true) {
     guard at >= lastChange + Self.cutEvery else {
       return
     }
     lastChange = at
     let cut = Double(bytesPerSecond) * Self.cut
+    let delivered = toDelivered ? delivered(at: at) : nil
     // Never below the floor, so recovery starts from what the link is believed to give at least.
-    cap = max(Double(Self.rates.lowerBound), min(cut, delivered(at: at) ?? cut))
+    cap = max(Double(Self.rates.lowerBound), min(cut, delivered ?? cut))
   }
 
   // Bytes a second the viewer acknowledged over the last half second, when the link is behind: they arrived at most

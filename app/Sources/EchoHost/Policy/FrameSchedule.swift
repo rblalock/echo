@@ -164,6 +164,13 @@ struct FrameSchedule {
     keyNext = true
   }
 
+  /// The link took a frame only after a wait: its own queue is full.
+  ///
+  /// - Parameter at: When, in host time.
+  mutating func blocked(at: UInt64) {
+    pacer.blocked(at: at)
+  }
+
   /// The viewer received a frame.
   ///
   /// - Parameters:

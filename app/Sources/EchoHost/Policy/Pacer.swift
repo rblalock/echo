@@ -111,6 +111,13 @@ struct Pacer {
     out.removeAll { $0.id == id }
   }
 
+  /// The link took a frame only after a wait: its own queue is full, so the rate is cut.
+  ///
+  /// - Parameter at: When, in host time.
+  mutating func blocked(at: UInt64) {
+    link.blocked(at: at)
+  }
+
   /// The viewer received a frame.
   ///
   /// - Parameters:

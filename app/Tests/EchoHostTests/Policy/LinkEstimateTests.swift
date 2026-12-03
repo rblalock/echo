@@ -41,6 +41,34 @@ struct LinkEstimateTests {
     #expect(link.bytesPerSecond == LinkEstimate.starting)
   }
 
+  @Test("a frame the link took only after a wait cuts the rate at once, and again only after a round trip")
+  func blockedCuts() {
+    var link = LinkEstimate()
+    link.add(Self.frame(300_000, delay: 10 * Self.millisecond, gap: 100 * Self.millisecond), base: nil, at: 1_000)
+    let learned = link.bytesPerSecond
+    link.blocked(at: 200 * Self.millisecond)
+    let cut = link.bytesPerSecond
+    #expect(cut == learned * 3 / 4)
+    link.blocked(at: 250 * Self.millisecond)
+    #expect(link.bytesPerSecond == cut)
+    link.blocked(at: 300 * Self.millisecond)
+    #expect(link.bytesPerSecond < cut)
+  }
+
+  @Test("a wait cuts by a quarter only, even when little was delivered while the link stalled")
+  func blockedNotToStall() {
+    var link = LinkEstimate()
+    let ms = Self.millisecond
+    link.add(Self.frame(300_000, delay: 10 * ms, gap: 100 * ms), base: nil, at: 1_000)
+    let learned = link.bytesPerSecond
+    // Four frames left 10 ms apart and were acknowledged 100 ms apart: what was delivered is far below what left.
+    for step: UInt64 in 0..<4 {
+      link.add(Self.frame(1_000, delay: 10 * ms, trip: (step * 90 + 400) * ms), base: nil, at: (step * 100 + 500) * ms)
+    }
+    link.blocked(at: 900 * ms)
+    #expect(link.bytesPerSecond == learned * 3 / 4)
+  }
+
   @Test("frames waiting in a queue, four in a row, cut the rate once a round trip, never below the floor")
   func queueCuts() {
     var link = LinkEstimate()
