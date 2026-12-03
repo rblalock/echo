@@ -20,6 +20,13 @@ let package = Package(
   targets: [
     .target(name: "EchoWire", swiftSettings: nonisolated),
     .target(name: "EchoUI", swiftSettings: nonisolated),
+    .target(name: "EchoLink", dependencies: ["EchoWire"], swiftSettings: nonisolated),
+    .target(
+      name: "EchoTestSupport",
+      dependencies: ["EchoLink"],
+      path: "Tests/EchoTestSupport",
+      swiftSettings: tests
+    ),
     .testTarget(
       name: "EchoWireTests",
       dependencies: ["EchoWire"],
@@ -27,6 +34,11 @@ let package = Package(
       swiftSettings: tests
     ),
     .testTarget(name: "EchoUITests", dependencies: ["EchoUI"], swiftSettings: tests),
+    .testTarget(
+      name: "EchoLinkTests",
+      dependencies: ["EchoLink", "EchoWire", "EchoTestSupport"],
+      swiftSettings: tests
+    ),
   ],
   swiftLanguageModes: [.v6]
 )

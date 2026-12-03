@@ -1,0 +1,110 @@
+import EchoWire
+import Network
+
+/// The shared Mac's side: listens on Echo's port and hands each connection on as a ``Link`` once its three lanes are
+/// open. Any key may reach the hello; `Admission` decides who gets in.
+public struct LinkListener: Sendable {
+  private let identity: Identity
+  private let advert: Advert?
+
+  /// Creates a listener.
+  ///
+  /// - Parameters:
+  ///   - identity: This Mac's certificate.
+  ///   - advert: How it shows itself on the local network, if at all.
+  public init(identity: Identity, advert: Advert?) {
+    self.identity = identity
+    self.advert = advert
+  }
+
+  /// Listens until cancelled, running `session` for each connection; the connection ends when `session` returns.
+  ///
+  /// - Parameter session: The work for one connected Mac.
+  /// - Throws: ``LinkError/cantListen`` when the port can't be listened on, ``LinkError/closed`` once cancelled.
+  public func run(_ session: @escaping @Sendable (Link) async -> Void) async throws(LinkError) {
+    do {
+      let bonjour = advert.map { advert in
+        BonjourListenerProvider(
+          name: advert.name,
+          type: Advert.type,
+          txtRecord: NWTXTRecord([Advert.hostKey: advert.host])
+        )
+      }
+      let listener = try NetworkListener<QUIC>(
+        for: bonjour,
+        using: LinkParameters.parameters(identity) { _ in true }
+          .localPort(NWEndpoint.Port(integerLiteral: LinkParameters.port))
+      )
+      try await listener.run { connection in
+        await Self.serve(connection, local: identity.keyHash, session)
+      }
+    } catch {
+      throw Task.isCancelled ? .closed : .cantListen
+    }
+  }
+
+  // A connection that hasn't opened all three lanes in time is dropped, so a half-open one holds nothing. Every way
+  // out ends in an error that only means the connection is over, which is the normal end of a session.
+  private static func serve(
+    _ connection: NetworkConnection<QUIC>,
+    local: KeyHash,
+    _ session: @escaping @Sendable (Link) async -> Void
+  ) async {
+    let arrivals = LaneArrivals()
+    let ending = Ending()
+    _ = connection.onStateUpdate { _, state in
+      LinkParameters.report(state, to: ending)
+    }
+    do {
+      try await withThrowingTaskGroup(of: Void.self) { group in
+        group.addTask {
+          try await Self.lanes(of: connection, local: local, ending: ending, into: arrivals, session)
+        }
+        group.addTask {
+          try await Task.sleep(for: LinkParameters.laneLimit)
+          guard await arrivals.isComplete else {
+            await arrivals.finish()
+            throw LinkError.closed
+          }
+        }
+        do {
+          try await group.waitForAll()
+        } catch {
+          // Lanes parked waiting for the session must be let go before the group can end.
+          await arrivals.finish()
+          throw error
+        }
+      }
+    } catch {
+      await arrivals.finish()
+    }
+  }
+
+  private static func lanes(
+    of connection: NetworkConnection<QUIC>,
+    local: KeyHash,
+    ending: Ending,
+    into arrivals: LaneArrivals,
+    _ session: @escaping @Sendable (Link) async -> Void
+  ) async throws(LinkError) {
+    do {
+      try await connection.inboundStreams { stream in
+        // A lane this version doesn't know ends that stream only, so a later viewer's extra lanes don't end the link.
+        guard let lane = try? Lane(byte: try await stream.receive(as: UInt8.self).content) else {
+          return
+        }
+        guard let (control, input, video) = await arrivals.add(stream, as: lane) else {
+          await arrivals.untilFinished()
+          return
+        }
+        if let peer = LinkParameters.peer(of: connection) {
+          await session(Link(local: local, peer: peer, control: control, input: input, video: video, ending: ending))
+        }
+        await arrivals.finish()
+        throw LinkError.closed
+      }
+    } catch {
+      throw .closed
+    }
+  }
+}
