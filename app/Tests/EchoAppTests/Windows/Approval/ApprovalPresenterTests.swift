@@ -35,6 +35,29 @@ struct ApprovalPresenterTests {
     #expect(!ApprovalPresenter.counts(code: "599397", shown: nil, upFor: .seconds(5)))
   }
 
+  @Test("Allow lets a Mac in at once only when the person pressed it and made every choice themselves")
+  func confirms() {
+    #expect(!ApprovalPresenter.confirms(.person, choicesByPerson: true))
+    #expect(ApprovalPresenter.confirms(.elsewhere, choicesByPerson: true))
+    #expect(ApprovalPresenter.confirms(.person, choicesByPerson: false))
+  }
+
+  @Test("a confirmed Allow counts only while the same request asks, with the choices it was confirmed for")
+  func confirmedCounts() {
+    let asked = PromptChoice(control: false, remember: false)
+    #expect(ApprovalPresenter.counts(code: "599397", asking: "599397", choice: asked, confirmedFor: asked))
+    #expect(!ApprovalPresenter.counts(code: "599397", asking: nil, choice: asked, confirmedFor: asked))
+    #expect(!ApprovalPresenter.counts(code: "599397", asking: "123456", choice: asked, confirmedFor: asked))
+    let changed = PromptChoice(control: false, remember: true)
+    #expect(!ApprovalPresenter.counts(code: "599397", asking: "599397", choice: changed, confirmedFor: asked))
+  }
+
+  @Test("macOS's confirmation names the Mac asking, cut like the prompt's")
+  func confirmation() {
+    let long = PairingRequest(name: String(repeating: "x", count: 255), code: SampleCode.code)
+    #expect(ApprovalPresenter.confirmation(long) == ApprovalWords.confirm(String(repeating: "x", count: 40) + "…"))
+  }
+
   @Test("a name the asking Mac chose is cut to what the prompt can show")
   func longName() {
     let long = String(repeating: "x", count: 255)

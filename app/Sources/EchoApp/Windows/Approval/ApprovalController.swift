@@ -16,6 +16,11 @@ final class ApprovalController {
   private var ticking: Task<Void, Never>?
   // Which request the prompt came up with, and when, for whether a click on Allow counts.
   private var shownAt: (code: String, at: ContinuousClock.Instant)?
+  // Whether a choice on the prompt was changed other than by the person's own click or key, for the request it shows;
+  // Allow then needs the owner confirmed.
+  private var choicesElsewhere = false
+  // macOS asking the owner to confirm an Allow; a second press waits for that answer rather than asking again.
+  private var confirming: Task<Void, Never>?
 
   init(echo: EchoController) {
     self.echo = echo
@@ -34,6 +39,7 @@ final class ApprovalController {
     guard let request else {
       ticking?.cancel()
       ticking = nil
+      stopConfirming()
       // A prompt the person clicked goes at once, so a request that comes during a fade can't find it holding the
       // keyboard.
       if window.isKeyWindow {
@@ -51,6 +57,8 @@ final class ApprovalController {
     // inherits the keyboard from the last: Return allows only a request the person clicked.
     if shownAt?.code != request.code.digits {
       shownAt = (request.code.digits, .now)
+      choicesElsewhere = false
+      stopConfirming()
       if window.isKeyWindow {
         fade.drop()
       }
@@ -98,19 +106,56 @@ final class ApprovalController {
   }
 
   private func handle(_ event: ApprovalEvent, _ request: PairingRequest) {
+    // Read first, while AppKit is still handling the click or key that ran the action, if one did.
+    let origin = PressOrigin.now(in: window)
     switch event {
     case .letControl(let on):
+      choicesElsewhere = choicesElsewhere || origin != .person
       echo.send(.letControl(on))
     case .remember(let on):
+      choicesElsewhere = choicesElsewhere || origin != .person
       echo.send(.remember(on))
     case .allow:
       let upFor = shownAt.map { $0.at.duration(to: .now) } ?? .zero
       guard ApprovalPresenter.counts(code: request.code.digits, shown: shownAt?.code, upFor: upFor) else {
         return
       }
-      echo.send(.allow(code: request.code.digits))
+      guard ApprovalPresenter.confirms(origin, choicesByPerson: !choicesElsewhere) else {
+        echo.send(.allow(code: request.code.digits))
+        return
+      }
+      confirm(request)
     case .deny:
       echo.send(.decline(code: request.code.digits))
     }
+  }
+
+  // Allow pressed other than by the person's own click or key, or after a choice was: the Mac goes in once macOS
+  // confirms the owner, if the same request still asks with the same choices.
+  private func confirm(_ request: PairingRequest) {
+    guard confirming == nil else {
+      return
+    }
+    let code = request.code.digits
+    let asked = echo.prompt
+    // Unstructured: macOS's dialog, up until the owner answers; cancelled, which takes the dialog away, when the
+    // request goes or another replaces it.
+    confirming = Task { [weak self] in
+      let confirmed = await OwnerCheck.confirm(ApprovalPresenter.confirmation(request))
+      guard let self, !Task.isCancelled else {
+        return
+      }
+      self.confirming = nil
+      let asking = self.echo.host.request?.code.digits
+      let choice = self.echo.prompt
+      if confirmed, ApprovalPresenter.counts(code: code, asking: asking, choice: choice, confirmedFor: asked) {
+        self.echo.send(.allow(code: code))
+      }
+    }
+  }
+
+  private func stopConfirming() {
+    confirming?.cancel()
+    confirming = nil
   }
 }

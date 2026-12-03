@@ -53,6 +53,38 @@ enum ApprovalPresenter {
     shown == code && upFor >= settle
   }
 
+  /// Whether Allow needs macOS to confirm the owner first: unless the person pressed it with their own click or key,
+  /// and made every choice on the prompt the same way.
+  ///
+  /// - Parameters:
+  ///   - origin: Where the press on Allow came from.
+  ///   - choicesByPerson: Whether every change to the prompt's choices came from the person's own click or key.
+  /// - Returns: Whether to ask macOS to confirm the owner before the Mac is let in.
+  static func confirms(_ origin: PressOrigin, choicesByPerson: Bool) -> Bool {
+    origin != .person || !choicesByPerson
+  }
+
+  /// Whether an Allow macOS confirmed still lets the Mac in once the owner answered: only while the same request asks,
+  /// with the choices it was confirmed for.
+  ///
+  /// - Parameters:
+  ///   - code: The code of the request Allow was pressed for.
+  ///   - asking: The code of the request asking now, if any.
+  ///   - choice: The prompt's choices now.
+  ///   - confirmedFor: The prompt's choices when Allow was pressed.
+  /// - Returns: Whether the Mac is let in.
+  static func counts(code: String, asking: String?, choice: PromptChoice, confirmedFor: PromptChoice) -> Bool {
+    asking == code && choice == confirmedFor
+  }
+
+  /// What macOS's confirmation says Echo is trying to do.
+  ///
+  /// - Parameter request: The Mac asking.
+  /// - Returns: The end of the sentence "Echo is trying to …".
+  static func confirmation(_ request: PairingRequest) -> String {
+    ApprovalWords.confirm(Self.shown(request.name))
+  }
+
   /// A prompt with nothing in it, before the first request.
   static let placeholder = ApprovalState(
     title: "",

@@ -19,6 +19,13 @@ enum ApprovalWords {
     String(localized: "Check that \(name) shows", comment: "Approval prompt: above the code")
   }
 
+  static func confirm(_ name: String) -> String {
+    String(
+      localized: "allow “\(name)” to use this Mac",
+      comment: "macOS's Touch ID or password dialog, after 'Echo is trying to': Allow was pressed other than by a click"
+    )
+  }
+
   static func countdown(_ time: String) -> String {
     String(localized: "Closes in \(time) if you don't answer.", comment: "Approval prompt: time left, as 0:52")
   }
