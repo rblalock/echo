@@ -14,14 +14,19 @@ let tests = concurrency + [.defaultIsolation(nil)]
 let package = Package(
   name: "Echo",
   platforms: [.macOS(.v26)],
+  products: [
+    .library(name: "EchoUI", targets: ["EchoUI"]),
+  ],
   targets: [
     .target(name: "EchoWire", swiftSettings: nonisolated),
+    .target(name: "EchoUI", swiftSettings: nonisolated),
     .testTarget(
       name: "EchoWireTests",
       dependencies: ["EchoWire"],
       resources: [.copy("Fixtures")],
       swiftSettings: tests
     ),
+    .testTarget(name: "EchoUITests", dependencies: ["EchoUI"], swiftSettings: tests),
   ],
   swiftLanguageModes: [.v6]
 )

@@ -1,0 +1,44 @@
+import SwiftUI
+
+/// Rows on a rounded card with thin lines between them, as in Setup and Settings.
+struct FormGroup<Content: View>: View {
+  var title: String?
+  var footnote: String?
+  /// Where the lines between rows start and end: under the text, past the tile, as in System Settings.
+  var separator = EdgeInsets(top: 0, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: Spacing.s) {
+      if let title {
+        Text(title)
+          .font(Typography.headline)
+          .padding(.leading, Spacing.xs)
+      }
+      VStack(spacing: 0) {
+        Group(subviews: content) { rows in
+          ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+            if index > 0 {
+              Divider()
+                .padding(.leading, separator.leading)
+                .padding(.trailing, separator.trailing)
+            }
+            row
+          }
+        }
+      }
+      .background(Palette.group, in: RoundedRectangle(cornerRadius: Radius.group))
+      .overlay {
+        RoundedRectangle(cornerRadius: Radius.group)
+          .strokeBorder(Palette.groupStroke, lineWidth: ControlLayout.hairline)
+      }
+      if let footnote {
+        Text(footnote)
+          .font(Typography.caption)
+          .lineSpacing(Typography.captionLeading)
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, Spacing.xs)
+      }
+    }
+  }
+}

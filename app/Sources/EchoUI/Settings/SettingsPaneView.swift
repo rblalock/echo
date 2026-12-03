@@ -1,0 +1,198 @@
+import SwiftUI
+
+/// The rows of one Settings pane, as a grouped form: every row is a switch, a menu, a status or a Mac.
+struct SettingsPaneView: View {
+  let pane: SettingsPane
+  let state: SettingsState
+  let send: (SettingsEvent) -> Void
+  // The Mac Forget was clicked for, while its question is up.
+  @State private var forgetting: RememberedMac?
+
+  var body: some View {
+    switch pane {
+    case .sharing:
+      Form {
+        Section {
+          switchRow(state.share) { send(.share($0)) }
+          LabeledContent(state.nameTitle, value: state.name)
+          Picker(selection: Binding(get: { state.newMacsControl }, set: { send(.newMacsControl($0)) })) {
+            Text(state.watchAndControl)
+              .tag(true)
+            Text(state.onlyWatch)
+              .tag(false)
+          } label: {
+            Text(state.newMacsTitle)
+            Text(state.newMacsDetail)
+          }
+        }
+        Section {
+          ForEach(state.permissions) { permission in
+            tileRow(symbol: permission.symbol, title: permission.title, detail: permission.detail) {
+              PermissionStatus(row: permission, send: send)
+            }
+          }
+        }
+        Section {
+          switchRow(state.openAtLogin) { send(.openAtLogin($0)) }
+        }
+      }
+      .formStyle(.grouped)
+    case .macs:
+      Form {
+        forgettable(state.remembered, title: state.rememberedTitle, empty: state.rememberedEmpty) {
+          footnote(state.rememberedFootnote)
+        }
+        forgettable(state.opened, title: state.openedTitle, empty: state.openedEmpty) {
+          footnote(state.openedFootnote)
+        }
+        Section(state.othersTitle) {
+          if state.others.isEmpty {
+            Text(state.othersEmpty)
+              .foregroundStyle(.secondary)
+          }
+          ForEach(state.others) { mac in
+            tileRow(symbol: mac.symbol, title: mac.name, detail: mac.detail) { EmptyView() }
+          }
+        }
+      }
+      .formStyle(.grouped)
+      .confirmationDialog(
+        forgetting?.forgetQuestion ?? "",
+        isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+        presenting: forgetting
+      ) { mac in
+        if let event = mac.forgetEvent {
+          Button(state.forget, role: .destructive) { send(event) }
+        }
+      } message: { mac in
+        Text(mac.forgetDetail)
+      }
+      .animation(Motion.strong(Motion.crossFade), value: state.others)
+      .animation(Motion.strong(Motion.crossFade), value: state.remembered)
+      .animation(Motion.strong(Motion.crossFade), value: state.opened)
+    case .picture:
+      Form {
+        Section {
+          switchRow(state.showStats) { send(.showStats($0)) }
+        }
+      }
+      .formStyle(.grouped)
+    case .keyboard:
+      Form {
+        Section {
+          switchRow(state.systemShortcuts) { send(.systemShortcuts($0)) }
+          LabeledContent(state.takeControlTitle) {
+            KeyCap(keys: state.takeControlKeys)
+          }
+        } footer: {
+          footnote(state.keyboardFootnote)
+        }
+      }
+      .formStyle(.grouped)
+    case .about:
+      about
+    }
+  }
+
+  private var about: some View {
+    VStack(spacing: 0) {
+      AppIconArt(side: SettingsLayout.aboutIcon)
+      Text(state.appName)
+        .font(Typography.aboutTitle)
+        .padding(.top, SettingsLayout.aboutGap)
+      Text(state.version)
+        .font(Typography.small)
+        .foregroundStyle(.secondary)
+      Text(state.aboutNote)
+        .font(Typography.small)
+        .foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+        .padding(.top, SettingsLayout.aboutNoteGap)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
+  // A list of Macs each with Forget, which asks first.
+  private func forgettable(
+    _ macs: [RememberedMac],
+    title: String,
+    empty: String,
+    @ViewBuilder footer: () -> some View
+  ) -> some View {
+    Section {
+      if macs.isEmpty {
+        Text(empty)
+          .foregroundStyle(.secondary)
+      }
+      ForEach(macs) { mac in
+        tileRow(symbol: mac.symbol, title: mac.name, detail: mac.detail) {
+          Button(state.forget) { forgetting = mac }
+            .buttonStyle(.capsule)
+        }
+      }
+    } header: {
+      Text(title)
+    } footer: {
+      footer()
+    }
+  }
+
+  private func switchRow(_ row: SwitchRowState, set: @escaping (Bool) -> Void) -> some View {
+    Toggle(isOn: Binding(get: { row.isOn }, set: { set($0) })) {
+      Text(row.title)
+      if let detail = row.detail {
+        Text(detail)
+      }
+    }
+    .toggleStyle(.switch)
+  }
+
+  private func tileRow<Trailing: View>(
+    symbol: String,
+    title: String,
+    detail: String,
+    @ViewBuilder trailing: () -> Trailing
+  ) -> some View {
+    LabeledContent {
+      trailing()
+    } label: {
+      // The tile sits centred on both lines, as System Settings' do, not on the first.
+      HStack(spacing: Spacing.m) {
+        Tile(symbol: symbol, side: SettingsLayout.settingsTile, iconSize: ControlLayout.tileIcon, shape: .square)
+        VStack(alignment: .leading, spacing: Typography.lineGap) {
+          Text(title)
+          Text(detail)
+            .font(Typography.caption)
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  private func footnote(_ text: String) -> some View {
+    Text(text)
+      .font(Typography.caption)
+      .foregroundStyle(.secondary)
+  }
+}
+
+#if DEBUG
+  #Preview("Sharing") {
+    SettingsPaneView(pane: .sharing, state: PreviewStates.settings) { _ in }
+      .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+  }
+
+  #Preview("Macs") {
+    SettingsPaneView(pane: .macs, state: PreviewStates.settings) { _ in }
+      .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+  }
+
+  #Preview("Picture, Keyboard and About") {
+    HStack(spacing: 0) {
+      ForEach([SettingsPane.picture, .keyboard, .about], id: \.self) { pane in
+        SettingsPaneView(pane: pane, state: PreviewStates.settings) { _ in }
+          .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+      }
+    }
+  }
+#endif
