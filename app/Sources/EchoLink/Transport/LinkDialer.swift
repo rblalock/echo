@@ -34,7 +34,7 @@ public enum LinkDialer {
     let connection = NetworkConnection<QUIC>(
       to: .hostPort(host: NWEndpoint.Host(address), port: NWEndpoint.Port(integerLiteral: LinkParameters.port)),
       using: LinkParameters.parameters(identity) { key in
-        let accepted = expecting.map { $0 == key } ?? true
+        let accepted = accepts(key, expecting: expecting)
         if !accepted {
           refuse.yield(.otherKey(name))
         }
@@ -58,7 +58,15 @@ public enum LinkDialer {
       // QUIC drops a connection after 30 s without packets, as it is while the person decides about pairing or the
       // screen is still. Pings keep it; a Mac that is really gone still ends it after 30 s.
       connection.keepalive = .on
-      return Link(local: identity.keyHash, peer: peer, control: control, input: input, video: video, ending: ending)
+      return Link(
+        local: identity.keyHash,
+        peer: peer,
+        control: control,
+        input: input,
+        video: video,
+        ending: ending,
+        quiet: { connection.keepalive = .off }
+      )
     }
   }
 
@@ -73,6 +81,16 @@ public enum LinkDialer {
   /// - Returns: Its key's hash when it answered within two seconds, or nil.
   public static func sharingKey(_ address: String, identity: Identity) async -> KeyHash? {
     (try? await dial(address, name: address, identity: identity, expecting: nil, within: .seconds(2)))?.peer
+  }
+
+  /// Whether a dial takes the key the Mac presented: only the one it was paired with, or any while pairing or probing.
+  ///
+  /// - Parameters:
+  ///   - key: The key the Mac presented.
+  ///   - expecting: The key it was paired with, or nil.
+  /// - Returns: Whether the handshake goes on.
+  static func accepts(_ key: KeyHash, expecting: KeyHash?) -> Bool {
+    expecting.map { $0 == key } ?? true
   }
 
   private static func open(

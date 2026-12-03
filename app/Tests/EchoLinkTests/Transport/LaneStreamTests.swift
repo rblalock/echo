@@ -43,4 +43,25 @@ struct LaneStreamTests {
       try await viewer.send(.hello(Hello(name: "Home")))
     }
   }
+
+  @Test(
+    "a first message of another version says whether the other Mac's Echo is newer or older",
+    arguments: [
+      (WireVersion.current + 1, true),
+      (WireVersion.current - 1, false),
+    ]
+  )
+  func otherVersion(version: UInt16, newer: Bool) async {
+    var bytes = ControlMessage.welcome(Welcome(name: "work", paired: false))
+      .encoded()
+    bytes[Framing.headerSize + 4] = UInt8(version)
+    let welcome = bytes
+    let lane = LaneStream<ControlMessage>(
+      send: { _ in },
+      receive: { _ in (welcome[4], welcome.dropFirst(Framing.headerSize)) }
+    )
+    await #expect(throws: LinkError.otherVersion(newer: newer)) {
+      try await lane.receive()
+    }
+  }
 }

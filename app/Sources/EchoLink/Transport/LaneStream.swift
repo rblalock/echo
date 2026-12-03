@@ -33,14 +33,14 @@ public struct LaneStream<Message: LaneMessage>: Sendable {
   /// - Parameter longest: The longest body accepted now, such as a few hundred bytes before two Macs are paired;
   ///   the lane's own limit otherwise.
   /// - Returns: The message.
-  /// - Throws: ``LinkError/closed`` when the connection ends, ``LinkError/otherVersion`` when the other Mac's first
-  ///   message is from another version, ``LinkError/garbled`` when the bytes aren't a message of this lane.
+  /// - Throws: ``LinkError/closed`` when the connection ends, ``LinkError/otherVersion(newer:)`` when the other Mac's
+  ///   first message is from another version, ``LinkError/garbled`` when the bytes aren't a message of this lane.
   public func receive(longest: Int = Message.lane.longest) async throws(LinkError) -> Message {
     let (kind, body) = try await receiveBody(longest)
     do {
       return try Message.decode(kind: kind, body: body)
-    } catch .otherVersion {
-      throw .otherVersion
+    } catch .otherVersion(let version) {
+      throw .otherVersion(newer: version > WireVersion.current)
     } catch {
       throw .garbled
     }

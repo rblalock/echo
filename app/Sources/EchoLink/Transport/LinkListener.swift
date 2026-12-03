@@ -35,8 +35,9 @@ public struct LinkListener: Sendable {
         using: LinkParameters.parameters(identity) { _ in true }
           .localPort(NWEndpoint.Port(integerLiteral: LinkParameters.port))
       )
+      let doorway = Doorway()
       try await listener.run { connection in
-        await Self.serve(connection, local: identity.keyHash, session)
+        await Self.serve(connection, local: identity.keyHash, doorway: doorway, session)
       }
     } catch {
       guard !Task.isCancelled else {
@@ -47,14 +48,19 @@ public struct LinkListener: Sendable {
     }
   }
 
-  // A connection that hasn't opened all three lanes in time is dropped, so a half-open one holds nothing, and one whose
-  // session ended is let go at once, not when the time is up. Every way out ends in an error that only means the
-  // connection is over, which is the normal end of a session.
+  // A connection that hasn't opened all three lanes in time is dropped, so a half-open one holds nothing; one whose
+  // session ended is let go as soon as Network is done with it, not when the time is up, and one turned away at the
+  // door at once, for a crowd behind it. Every way out ends in an error that only means the connection is over, which
+  // is the normal end of a session.
   private static func serve(
     _ connection: NetworkConnection<QUIC>,
     local: KeyHash,
+    doorway: Doorway,
     _ session: @escaping @Sendable (Link) async -> Void
   ) async {
+    let turnedAway = Ending()
+    let ticket = doorway.enter { turnedAway.finish() }
+    defer { doorway.leave(ticket) }
     let arrivals = LaneArrivals()
     let ending = Ending()
     _ = connection.onStateUpdate { _, state in
@@ -62,7 +68,14 @@ public struct LinkListener: Sendable {
     }
     try? await withThrowingTaskGroup(of: Void.self) { group in
       group.addTask {
-        try await Self.lanes(of: connection, local: local, ending: ending, into: arrivals, session)
+        try await Self.lanes(
+          of: connection,
+          local: local,
+          ending: ending,
+          cleared: { doorway.leave(ticket) },
+          into: arrivals,
+          session
+        )
       }
       group.addTask {
         try await Task.sleep(for: LinkParameters.laneLimit)
@@ -71,8 +84,16 @@ public struct LinkListener: Sendable {
           throw LinkError.closed
         }
       }
+      group.addTask {
+        await turnedAway.wait()
+        // Cancelled as the group ends for another reason: nothing to end.
+        guard Task.isCancelled else {
+          await arrivals.finish()
+          throw LinkError.closed
+        }
+      }
       do {
-        // The first to fail ends both, as the body throwing cancels the other; waitForAll() would wait it out first.
+        // The first to fail ends the rest, as the body throwing cancels them; waitForAll() would wait them out first.
         while try await group.next() != nil {}
       } catch {
         // Lanes parked waiting for the session must be let go before the group can end.
@@ -86,6 +107,7 @@ public struct LinkListener: Sendable {
     of connection: NetworkConnection<QUIC>,
     local: KeyHash,
     ending: Ending,
+    cleared: @escaping @Sendable () -> Void,
     into arrivals: LaneArrivals,
     _ session: @escaping @Sendable (Link) async -> Void
   ) async throws(LinkError) {
@@ -100,7 +122,23 @@ public struct LinkListener: Sendable {
           return
         }
         if let peer = LinkParameters.peer(of: connection) {
-          await session(Link(local: local, peer: peer, control: control, input: input, video: video, ending: ending))
+          await session(
+            Link(
+              local: local,
+              peer: peer,
+              control: control,
+              input: input,
+              video: video,
+              ending: ending,
+              cleared: cleared
+            )
+          )
+          // The streams are held by `arrivals`: unless this Mac stopped listening, the viewer ended the session (it
+          // left, quit, crashed or dropped off the network), and they are kept, never let go, as `EndedConnections`
+          // says. With no pings from this end, the connection times out by itself.
+          if !Task.isCancelled {
+            EndedConnections.keep(arrivals)
+          }
         }
         await arrivals.finish()
         throw LinkError.closed
