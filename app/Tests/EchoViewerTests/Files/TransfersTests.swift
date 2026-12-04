@@ -1,0 +1,225 @@
+import CryptoKit
+import EchoLink
+import EchoTestSupport
+import EchoWire
+import Foundation
+import Testing
+
+@testable import EchoViewer
+
+struct TransfersTests {
+  private let keys = (
+    viewer: KeyHash(bytes: Data(SHA256.hash(data: Data("viewer".utf8)))),
+    host: KeyHash(bytes: Data(SHA256.hash(data: Data("host".utf8))))
+  )
+
+  private static func tree() -> FileTree {
+    FileTree([
+      "/d": .folder, "/d/a.txt": .file(.noise(300_000), runs: false),
+      "/d/b.txt": .file(Data("b".utf8), runs: false),
+    ])
+  }
+
+  // Takes one transfer on the shared Mac's end: accepts it, gives credit back as it reads, and says it was saved, or
+  // what else became of it, once `before` returns.
+  private static func land(
+    _ stream: SideStream<FileMessage>,
+    credit: Bool = true,
+    as outcome: FileOutcome = .saved,
+    before: () async -> Void = {}
+  ) async throws -> FileOffer? {
+    guard case .offer(let offer) = try await stream.next() else {
+      return nil
+    }
+    try await stream.send(.accept)
+    var ledger = SideCredit()
+    while let message = try await stream.next() {
+      if case .done = message {
+        await before()
+        try await stream.send(.landed(FileLanding(outcome: outcome, name: offer.name)))
+        break
+      }
+      _ = ledger.add(SideCredit.cost(of: message))
+      if credit, let more = ledger.wrote(SideCredit.cost(of: message)) {
+        try await stream.send(.credit(more))
+      }
+    }
+    try await stream.finish()
+    await stream.end()
+    return offer
+  }
+
+  @Test("a second drop waits its turn, and the first says one more is after it")
+  func secondWaits() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let reports = Recorder<TransferReport>()
+    let transfers = Transfers(source: Self.tree().source, pause: { _ in }, report: { reports.record($0) })
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    transfers.add(FileDrop(files: [URL(filePath: "/d/a.txt")], x: 1, y: 2))
+    let first = try #require(await streams.next())
+    transfers.add(FileDrop(files: [URL(filePath: "/d/b.txt")], x: 3, y: 4))
+    #expect(try await Self.land(first)?.name == "a.txt")
+    let second = try #require(await streams.next())
+    #expect(try await Self.land(second)?.name == "b.txt")
+    await eventually { reports.all.filter { if case .ended = $0.stage { true } else { false } }.count == 2 }
+    #expect(reports.all.contains { $0.name == "a.txt" && $0.waiting == 1 })
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("progress is the bytes handed to the link over the bytes offered, reported a whole percent at a time")
+  func progress() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let reports = Recorder<TransferReport>()
+    let transfers = Transfers(source: Self.tree().source, pause: { _ in }, report: { reports.record($0) })
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    transfers.add(FileDrop(files: [URL(filePath: "/d/a.txt")], x: 1, y: 2))
+    _ = try await Self.land(try #require(await streams.next()))
+    await eventually { if case .ended = reports.last?.stage { true } else { false } }
+    let sent = reports.all.compactMap { report -> UInt64? in
+      guard case .sending(let sent, let total) = report.stage, total == 300_000 else {
+        return nil
+      }
+      return sent
+    }
+    #expect(sent.first == 0)
+    #expect(sent.last == 300_000)
+    #expect(sent == sent.sorted())
+    #expect(reports.last?.stage == .ended(.landed(FileLanding(outcome: .saved, name: "a.txt"))))
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("cancelling tells the other Mac and ends the transfer; the next drop still goes")
+  func cancelling() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let reports = Recorder<TransferReport>()
+    // The sender's wait for the shared Mac to end its side never runs out: given up at once, the stream would close
+    // before the shared Mac's end here reads the cancel.
+    let pause: @Sendable (Duration) async throws -> Void = { duration in
+      if duration >= .seconds(1) {
+        try await ManualClock.never(duration)
+      }
+    }
+    let transfers = Transfers(source: Self.tree().source, pause: pause, report: { reports.record($0) })
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    transfers.add(FileDrop(files: [URL(filePath: "/d/a.txt")], x: 1, y: 2))
+    transfers.add(FileDrop(files: [URL(filePath: "/d/b.txt")], x: 1, y: 2))
+    let first = try #require(await streams.next())
+    _ = try await first.next()
+    try await first.send(.accept)
+    // No credit comes back: the sender waits at the edge of what its pace lets sit unread, as behind a stalled Mac.
+    // With no probe heard the pace stays where it starts, and once less than a piece is left below the edge, the
+    // sender has sent all it may.
+    let pace = SidePace()
+    var read = 0
+    while read <= pace.unread - (Framing.headerSize + pace.piece) {
+      if let message = try await first.next() {
+        read += SideCredit.cost(of: message)
+      }
+    }
+    transfers.cancel()
+    var last: FileMessage?
+    while let message = try await first.next() {
+      last = message
+    }
+    #expect(last == .failed(.cancelled))
+    await first.end()
+    await eventually { reports.all.contains { $0.stage == .ended(.failed(.cancelled)) } }
+    #expect(try await Self.land(try #require(await streams.next()))?.name == "b.txt")
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("a transfer under way when the link drops fails, and so do those waiting; nothing is tried again")
+  func linkDrops() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let reports = Recorder<TransferReport>()
+    let transfers = Transfers(source: Self.tree().source, pause: { _ in }, report: { reports.record($0) })
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    transfers.add(FileDrop(files: [URL(filePath: "/d/a.txt")], x: 1, y: 2))
+    transfers.add(FileDrop(files: [URL(filePath: "/d/b.txt")], x: 1, y: 2))
+    let first = try #require(await streams.next())
+    _ = try await first.next()
+    try await first.send(.accept)
+    _ = try await first.next()
+    close()
+    serving.cancel()
+    await serving.value
+    let ended = reports.all.compactMap { report -> String? in
+      guard case .ended(let end) = report.stage else {
+        return nil
+      }
+      return "\(report.name) \(end)"
+    }
+    #expect(ended == ["a.txt dropped", "b.txt dropped"])
+  }
+
+  // Waits between pieces at once, and for a paste's patience on `clock`, which the test moves.
+  private static func pause(on clock: ManualClock) -> @Sendable (Duration) async throws -> Void {
+    { duration in
+      if duration == PasteHold.patience {
+        try await clock.sleep(for: duration)
+      }
+    }
+  }
+
+  @Test("a paste goes as a paste of a picture, read from memory, and its ⌘V follows it onto the clipboard in time")
+  func pasteInTime() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let reports = Recorder<TransferReport>()
+    let transfers = Transfers(source: Self.tree().source, pause: Self.pause(on: ManualClock())) { reports.record($0) }
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    async let step = transfers.paste(picture: Data("png".utf8), named: "Picture.png")
+    let offer = try await Self.land(try #require(await streams.next()), as: .onClipboard)
+    #expect(offer?.purpose == .pastedPicture && offer?.bytes == 3)
+    #expect(await step == .paste)
+    await eventually { if case .ended = reports.last?.stage { true } else { false } }
+    let before = reports.all.dropLast()
+    #expect(before.allSatisfy { $0.hold?.isHolding == true })
+    #expect(reports.last?.hold?.step == .paste)
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("a paste whose patience runs out lets its input go, shows from then, and lands as late")
+  func pasteLate() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let reports = Recorder<TransferReport>()
+    let clock = ManualClock()
+    let transfers = Transfers(source: Self.tree().source, pause: Self.pause(on: clock)) { reports.record($0) }
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    let step = Task { await transfers.paste([URL(filePath: "/d/b.txt")]) }
+    let offer = try await Self.land(try #require(await streams.next()), as: .onClipboard) {
+      await eventually { clock.sleeping == 1 }
+      clock.advance(by: PasteHold.patience)
+      #expect(await step.value == .late)
+    }
+    #expect(offer?.purpose == .pastedFiles)
+    await eventually { if case .ended = reports.last?.stage { true } else { false } }
+    let going = reports.all.filter { report in
+      if case .ended = report.stage { false } else { report.hold?.isLate == true }
+    }
+    #expect(!going.isEmpty)
+    #expect(reports.last?.hold?.isLate == true)
+    close()
+    serving.cancel()
+    await serving.value
+  }
+}

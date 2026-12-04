@@ -28,6 +28,7 @@ public actor ViewerSession {
   private let store: PairedMacsStore
   private let report: @Sendable (ViewerState) -> Void
   private let copied: @Sendable (ClipboardText) -> Void
+  private let transfers: Transfers?
   private let dial: Dial
   private let clock: any Clock<Duration>
   // Time since the session was made, on its clock: when the last clock reply came, and so silence, are told by it.
@@ -60,12 +61,14 @@ public actor ViewerSession {
   ///   - name: This Mac's name.
   ///   - store: The paired Macs, where the Mac is remembered once in.
   ///   - copied: Called with text copied on the shared Mac, on no particular thread.
+  ///   - transfers: The visit's dropped files, sent on this session's link while it lasts.
   ///   - report: Called as the connection moves on, on no particular thread.
   public init(
     identity: Identity,
     name: String,
     store: PairedMacsStore,
     copied: @escaping @Sendable (ClipboardText) -> Void,
+    transfers: Transfers? = nil,
     report: @escaping @Sendable (ViewerState) -> Void
   ) {
     self.init(
@@ -74,6 +77,7 @@ public actor ViewerSession {
       store: store,
       clock: ContinuousClock(),
       copied: copied,
+      transfers: transfers,
       report: report
     ) {
       address,
@@ -90,6 +94,7 @@ public actor ViewerSession {
     store: PairedMacsStore,
     clock: any Clock<Duration>,
     copied: @escaping @Sendable (ClipboardText) -> Void,
+    transfers: Transfers? = nil,
     report: @escaping @Sendable (ViewerState) -> Void,
     dial: @escaping Dial
   ) {
@@ -100,6 +105,7 @@ public actor ViewerSession {
     elapsed = Self.elapsed(on: clock)
     self.report = report
     self.copied = copied
+    self.transfers = transfers
     self.dial = dial
     (viewports, resizing) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     (sights, sighted) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -234,9 +240,13 @@ public actor ViewerSession {
     let playback = playback
     let arrivals = arrivals
     let clock = clock
+    let transfers = transfers
     do {
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { try await self.control(link) }
+        if let transfers {
+          group.addTask { await transfers.serve(link) }
+        }
         group.addTask { try await Self.probe(link, every: clock) }
         group.addTask {
           try await Self.receive(link, acknowledge: { outbox.put(.frameAck($0)) }) { frame in
@@ -317,7 +327,9 @@ public actor ViewerSession {
       case .clockReply(let reply):
         lastReply = elapsed()
         watching?.silent = false
-        clocks.add(ClockSample(reply, back: HostTime.now()))
+        let sample = ClockSample(reply, back: HostTime.now())
+        clocks.add(sample)
+        transfers?.heard(sample.roundTrip, at: sample.back)
         // Shown only in the stats: while they are hidden it changes nothing on screen, so it isn't published.
         if showing.withLock({ $0.stats }) {
           watching?.roundTrip = clocks.roundTrip.map(Self.wholeMilliseconds)
