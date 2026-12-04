@@ -7,8 +7,6 @@ public enum Motion {
   public static let curve = (0.23, 1.0, 0.32, 1.0)
   /// The panel's fade as it closes.
   public static let panelClose = 0.1
-  /// The panel growing and fading in as it opens.
-  static let panelOpen = 0.18
   /// The panel's rows coming, going and changing, and the panel's height following them.
   public static let panelChange = 0.2
   /// A row lighting under the pointer, and letting go.
@@ -24,11 +22,11 @@ public enum Motion {
   public static let glyphSettle = 0.2
   /// A change of state in a window: a message giving way to the picture.
   public static let crossFade = 0.15
-  /// One breath of the glyph and the connecting mark, in seconds.
+  /// One breath of the glyph while connecting, in seconds.
   public static let breath = 1.2
   /// The glyph's dimmest while breathing.
   public static let breatheLow = 0.35
-  /// The glyph held still with Reduce Motion on.
+  /// The glyph and the viewer's connecting mark, held still with Reduce Motion on.
   public static let breatheStill = 0.6
   /// A segmented choice's highlight gliding to the chosen segment, as Watch to Control or Fit to 100%: a spring with a
   /// touch of give, long enough to see it travel. The input itself changes at once, only the highlight moves.
@@ -37,7 +35,7 @@ public enum Motion {
   static let ringOut = strong(0.12)
   /// The control note coming in.
   static let noteIn = strong(0.15)
-  /// How long a passing note in the viewer holds, such as one Mac at a time.
+  /// How long a passing note in the viewer holds, such as that the Mac's clipboard can't be read.
   public static let passingNote = Duration.seconds(6)
   /// How long the banner holds after a session starts or changes, before it fades: long enough to read and reach Stop;
   /// the glyph goes on showing the session, and the panel has Stop.
@@ -48,6 +46,25 @@ public enum Motion {
   static let noteOut = strong(0.3)
   /// How long connecting waits before it shows, so a quick connect never flashes it.
   public static let connectingDelay = Duration.milliseconds(300)
+  /// How long connecting goes on before the viewer says it is still connecting and what to check.
+  public static let stillConnecting = Duration.seconds(10)
+  /// How long a reconnect goes on before the viewer says what to check and how long it keeps trying.
+  public static let stillReconnecting = Duration.seconds(15)
+  /// How long the prompt holds after its request ran out, saying so, before it fades.
+  public static let promptRanOut = Duration.seconds(2)
+  /// One crossing of Echo's mark while connecting, in seconds: the disc and the ring trading places.
+  static let markSwap = 0.9
+  /// The touch of give as the mark's parts land in their new places.
+  static let markSwapBounce = 0.12
+  /// How long the mark rests at each end before crossing back, in seconds.
+  static let markHold = 0.5
+  /// How small a tick starts as it comes in: from a little under its size, never from nothing.
+  static let markFrom = 0.8
+  /// A tick landing once a permission is on: a spring with a little give, the one mark that overshoots, as it answers
+  /// something the person did.
+  static let tickIn = Animation.spring(duration: 0.3, bounce: 0.2)
+  /// A number changing in place, as the prompt's countdown and a transfer's percent: its digits roll to the new one.
+  static let numberChange = strong(0.25)
 
   /// The strong curve over `duration` seconds, for SwiftUI.
   ///

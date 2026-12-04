@@ -8,12 +8,15 @@ public struct PanelPerson: Equatable, Sendable {
   public var detail: String
   /// "Stop".
   public var stop: String
+  /// What this Mac can't give it, as the banner says: "Echo needs Screen Recording to share it."; nil for none.
+  public var fix: String?
 
   /// Creates the row.
-  public init(name: String, symbol: String, detail: String, stop: String) {
+  public init(name: String, symbol: String, detail: String, stop: String, fix: String? = nil) {
     self.name = name
     self.symbol = symbol
     self.detail = detail
     self.stop = stop
+    self.fix = fix
   }
 }

@@ -52,8 +52,9 @@ public struct ViewerChromeState: Equatable, Sendable {
   public var shownDisplay = 0
   /// Whether the stats show.
   public var showsStats: Bool
-  /// Disconnect, Cancel or Close.
-  public var trailing: String
+  /// The toolbar's button: Disconnect, Cancel or Close; nil for none, as once the visit has ended and the message has
+  /// its own Close.
+  public var trailing: String?
   /// What fills the window when there is no picture.
   public var message: ViewerMessage?
   /// The chip over a paused picture.
@@ -66,6 +67,14 @@ public struct ViewerChromeState: Equatable, Sendable {
   public var controlNote: ControlNote
   /// The stats card's rows; none while the card is hidden.
   public var statsLines: [StatsLine]
+  /// Files going to the other Mac, or just gone; nil for none.
+  public var transfer: TransferState?
+  /// Whether files dragged over the picture would go there if let go: the picture's edge lights.
+  public var dropping = false
+  /// Whether the note sits above the transfer chip, which takes its place at the bottom.
+  public var noteRaised: Bool {
+    transfer != nil
+  }
 
   /// Creates the state.
   public init(
@@ -90,7 +99,7 @@ public struct ViewerChromeState: Equatable, Sendable {
     displays: [String],
     shownDisplayName: String?,
     showsStats: Bool,
-    trailing: String,
+    trailing: String?,
     message: ViewerMessage?,
     reconnecting: String?,
     reconnectingDetail: String?,

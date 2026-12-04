@@ -4,10 +4,16 @@ public enum PanelEvent: Equatable, Sendable {
   case share(Bool)
   /// Ends the session of the Mac using this one.
   case stop
-  /// Opens a Mac in a viewer window.
+  /// Opens a Mac in a viewer window, brings its window forward, or switches to it from the Mac open now.
   case open(id: String)
   /// Opens Settings.
   case settings
+  /// Opens Settings at the Macs.
+  case showMacs
+  /// Opens Setup.
+  case openSetup
+  /// Puts away that the Macs paired before must pair again.
+  case pairAgainSeen
   /// Quits Echo.
   case quit
   /// Closes the panel.

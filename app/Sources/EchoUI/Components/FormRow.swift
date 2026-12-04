@@ -5,6 +5,10 @@ struct FormRow<Trailing: View>: View {
   var symbol: String?
   let title: String
   var detail: String?
+  /// Whether the line under the name says something is off, drawn in the label's colour rather than quietly.
+  var detailIsWarning = false
+  /// A rarer fix, quieter still, under the line.
+  var hint: String?
   @ViewBuilder let trailing: Trailing
 
   var body: some View {
@@ -18,7 +22,13 @@ struct FormRow<Trailing: View>: View {
         if let detail {
           Text(detail)
             .font(Typography.caption)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(detailIsWarning ? HierarchicalShapeStyle.primary : .secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        if let hint {
+          Text(hint)
+            .font(Typography.caption)
+            .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)
         }
       }
@@ -40,6 +50,15 @@ struct FormRow<Trailing: View>: View {
       Toggle(share.title, isOn: $on)
         .labelsHidden()
         .toggleStyle(.switch)
+    }
+    .frame(width: SettingsLayout.setupWidth)
+  }
+
+  #Preview("Off, with a hint") {
+    let row = PreviewStates.accessibilityTurnedDown
+    FormRow(symbol: row.symbol, title: row.title, detail: row.detail, detailIsWarning: true, hint: row.hint) {
+      Button("Allow…") {}
+        .buttonStyle(.capsule)
     }
     .frame(width: SettingsLayout.setupWidth)
   }

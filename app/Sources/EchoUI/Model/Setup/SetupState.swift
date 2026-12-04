@@ -8,6 +8,8 @@ public struct SetupState: Equatable, Sendable {
   public var thisMacTitle: String
   /// The sharing switch.
   public var share: SwitchRowState
+  /// Why sharing couldn't start, under its switch; nil while nothing is wrong.
+  public var shareProblem: WarningRowState?
   /// The sharing row's symbol.
   public var shareSymbol: String
   /// The permissions, with where each stands.
@@ -41,6 +43,7 @@ public struct SetupState: Equatable, Sendable {
     subtitle: String,
     thisMacTitle: String,
     share: SwitchRowState,
+    shareProblem: WarningRowState?,
     shareSymbol: String,
     permissions: [PermissionRowState],
     findingTitle: String,
@@ -59,6 +62,7 @@ public struct SetupState: Equatable, Sendable {
     self.subtitle = subtitle
     self.thisMacTitle = thisMacTitle
     self.share = share
+    self.shareProblem = shareProblem
     self.shareSymbol = shareSymbol
     self.permissions = permissions
     self.findingTitle = findingTitle

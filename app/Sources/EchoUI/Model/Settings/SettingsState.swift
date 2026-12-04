@@ -4,6 +4,8 @@ public struct SettingsState: Equatable, Sendable {
   public var paneTitles: [SettingsPane: String]
   /// The switch that shares this Mac.
   public var share: SwitchRowState
+  /// Why sharing couldn't start, under its switch; nil while nothing is wrong.
+  public var shareProblem: WarningRowState?
   /// "Shown to your other Macs as".
   public var nameTitle: String
   /// Its name.
@@ -22,6 +24,8 @@ public struct SettingsState: Equatable, Sendable {
   public var permissions: [PermissionRowState]
   /// The switch that opens Echo at login.
   public var openAtLogin: SwitchRowState
+  /// Why Open at login didn't change, under its switch; nil while nothing is wrong.
+  public var openAtLoginProblem: WarningRowState?
   /// "Allowed to open this Mac".
   public var rememberedTitle: String
   /// The Macs allowed to open this one without asking.
@@ -67,6 +71,7 @@ public struct SettingsState: Equatable, Sendable {
   public init(
     paneTitles: [SettingsPane: String],
     share: SwitchRowState,
+    shareProblem: WarningRowState?,
     nameTitle: String,
     name: String,
     newMacsTitle: String,
@@ -76,6 +81,7 @@ public struct SettingsState: Equatable, Sendable {
     newMacsControl: Bool,
     permissions: [PermissionRowState],
     openAtLogin: SwitchRowState,
+    openAtLoginProblem: WarningRowState?,
     remembered: [RememberedMac],
     rememberedEmpty: String,
     rememberedFootnote: String,
@@ -99,6 +105,7 @@ public struct SettingsState: Equatable, Sendable {
   ) {
     self.paneTitles = paneTitles
     self.share = share
+    self.shareProblem = shareProblem
     self.nameTitle = nameTitle
     self.name = name
     self.newMacsTitle = newMacsTitle
@@ -108,6 +115,7 @@ public struct SettingsState: Equatable, Sendable {
     self.newMacsControl = newMacsControl
     self.permissions = permissions
     self.openAtLogin = openAtLogin
+    self.openAtLoginProblem = openAtLoginProblem
     self.remembered = remembered
     self.rememberedEmpty = rememberedEmpty
     self.rememberedFootnote = rememberedFootnote

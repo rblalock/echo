@@ -1,0 +1,46 @@
+/// The chip at the bottom of the picture while files go to the other Mac, and for a moment after they went.
+public struct TransferState: Equatable, Sendable {
+  /// How the transfer stands, which the chip's symbol shows.
+  public enum Mark: Equatable, Sendable {
+    /// Under way: a ring that fills as it goes, or turns while how far can't be told.
+    case going
+    /// It landed.
+    case done
+    /// It didn't, or only in part.
+    case problem
+  }
+
+  /// "Sending report.pdf to Studio…", or how it ended: "report.pdf was dropped on Studio."
+  public var line: String
+  /// The line under it: "and 1 more after it", or what to know about how it ended; nil for none.
+  public var detail: String?
+  /// How far it has got, from 0 to 1; nil while that can't be told.
+  public var progress: Double?
+  /// "40%", while sending.
+  public var percent: String?
+  /// The cancel button's name, while cancelling still changes anything.
+  public var cancel: String?
+  /// Under way, done or not.
+  public var mark: Mark
+  /// What VoiceOver reads out as the transfer ends: how it ended; nil while it goes.
+  public var announcement: String? {
+    mark == .going ? nil : line
+  }
+
+  /// Creates the state.
+  public init(
+    line: String,
+    detail: String? = nil,
+    progress: Double? = nil,
+    percent: String? = nil,
+    cancel: String? = nil,
+    mark: Mark
+  ) {
+    self.line = line
+    self.detail = detail
+    self.progress = progress
+    self.percent = percent
+    self.cancel = cancel
+    self.mark = mark
+  }
+}

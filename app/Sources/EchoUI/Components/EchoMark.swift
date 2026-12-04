@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Echo's mark: this Mac as a disc in front, the other Mac as a ring behind it, with a clean gap between.
-/// Active, the ring fills in. Drawn in one colour so it works as a template.
+/// Active, the ring fills in. Drawn in one colour so it works as a template. While connecting, the disc and the ring
+/// trade places and back (``ConnectingMark``).
 public struct EchoMark: View {
   /// The side of the square the mark's geometry is drawn in.
   public static let square = EchoLayout.square
@@ -9,12 +10,16 @@ public struct EchoMark: View {
   public static let box = EchoLayout.box
 
   let active: Bool
+  let swap: Double
 
   /// Creates the mark.
   ///
-  /// - Parameter active: Whether another Mac is watching this one, which fills the ring in.
-  public init(active: Bool) {
+  /// - Parameters:
+  ///   - active: Whether another Mac is watching this one, which fills the ring in.
+  ///   - swap: How far the disc and the ring have traded places: 0 at rest, 1 swapped.
+  public init(active: Bool, swap: Double = 0) {
     self.active = active
+    self.swap = swap
   }
 
   /// The mark, scaled to fill its frame.
@@ -26,20 +31,21 @@ public struct EchoMark: View {
         y: (size.height - EchoLayout.square * scale) / 2
       )
       context.scaleBy(x: scale, y: scale)
+      let centres = EchoLayout.centres(swap: swap)
       context.drawLayer { layer in
         if active {
-          layer.fill(Self.circle(EchoLayout.behind, EchoLayout.disc), with: .foreground)
+          layer.fill(Self.circle(centres.behind, EchoLayout.disc), with: .foreground)
         } else {
           layer.stroke(
-            Self.circle(EchoLayout.behind, EchoLayout.ring),
+            Self.circle(centres.behind, EchoLayout.ring),
             with: .foreground,
             lineWidth: EchoLayout.ringWidth
           )
         }
         layer.blendMode = .clear
-        layer.fill(Self.circle(EchoLayout.front, EchoLayout.gap), with: .foreground)
+        layer.fill(Self.circle(centres.front, EchoLayout.gap), with: .foreground)
       }
-      context.fill(Self.circle(EchoLayout.front, EchoLayout.disc), with: .foreground)
+      context.fill(Self.circle(centres.front, EchoLayout.disc), with: .foreground)
     }
   }
 
@@ -53,6 +59,16 @@ public struct EchoMark: View {
     HStack {
       ForEach([false, true], id: \.self) { active in
         EchoMark(active: active)
+          .frame(width: EchoMark.square, height: EchoMark.square)
+      }
+    }
+    .padding()
+  }
+
+  #Preview("Half way and swapped") {
+    HStack {
+      ForEach([0.5, 1], id: \.self) { swap in
+        EchoMark(active: false, swap: swap)
           .frame(width: EchoMark.square, height: EchoMark.square)
       }
     }

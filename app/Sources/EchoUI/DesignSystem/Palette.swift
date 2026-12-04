@@ -30,7 +30,7 @@ enum Palette {
     light: NSColor.controlAccentColor.withAlphaComponent(0.10),
     dark: NSColor.controlAccentColor.withAlphaComponent(0.18)
   )
-  /// The only things ever drawn on the picture: solid, never blurred.
+  /// The stats and notes drawn on the picture: solid, never blurred.
   static let overlay = Color(nsColor: ink.withAlphaComponent(0.82))
   /// Text on an overlay.
   static let overlayText = Color(nsColor: NSColor(hex: 0xF5F5F7))
@@ -39,14 +39,21 @@ enum Palette {
   static let live = Color.green
   /// A status of the person's own doing: controlling.
   static let acting = Color.accentColor
-  /// A status that waits: connecting, reconnecting, not answering.
+  /// A status that waits: connecting, reconnecting, not answering. Also a viewer state's badge when it waits on
+  /// someone or asks for care.
   static let waiting = Color.orange
+  /// A viewer state's badge when it ended and nothing is pending. White on it is 3.3:1 in light, 5.2:1 in dark.
+  static let badge = adaptive(light: NSColor(hex: 0x8E8E93), dark: NSColor(hex: 0x6C6C70))
+  /// Symbols on the waiting orange: dark, as white on it is 2.3:1 and this is 7.8:1 in light, 8.1:1 in dark.
+  static let onWaiting = Color(nsColor: ink)
   /// A status at rest.
   static let resting = Color(nsColor: .tertiaryLabelColor)
   /// A window's own background, as Setup's.
   static let window = Color(nsColor: .windowBackgroundColor)
   /// The dimming over a paused picture.
   static let pausedDim = Color.black.opacity(ViewerLayout.paused)
+  /// The picture's tint while files dragged over it would go there.
+  static let dropTint = Color.accentColor.opacity(ViewerLayout.dropTint)
   /// The words under a paused picture's chip.
   static let pausedText = Color.white.opacity(ViewerLayout.pausedText)
   /// Words and symbols on the accent colour.

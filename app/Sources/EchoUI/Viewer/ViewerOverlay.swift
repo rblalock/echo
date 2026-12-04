@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// What is ever drawn on the picture, all solid: the control ring, the control note, the stats card, the paused
-/// picture's dimming and chip, and a note at the bottom. It never takes a click; each part comes and goes with a short
-/// fade, and the ring and the control note with their own timing.
+/// What is ever drawn on the picture, all solid: the control ring, the lit edge while files dragged over it would go
+/// there, the control note, the stats card, the paused picture's dimming and chip, and a note at the bottom, above the
+/// transfer chip when there is one. It never takes a click; each part comes and goes with a short fade, and the ring
+/// and the control note with their own timing.
 public struct ViewerOverlay: View {
   let state: ViewerChromeState
   /// Whether the control note shows now.
@@ -45,6 +46,7 @@ public struct ViewerOverlay: View {
             Text(detail)
               .font(Typography.small)
               .foregroundStyle(Palette.pausedText)
+              .contentTransition(.opacity)
           }
         }
         .transition(.opacity)
@@ -56,6 +58,14 @@ public struct ViewerOverlay: View {
         .clipShape(ring)
         .opacity(state.mode == .controlling ? 1 : 0)
         .animation(state.mode == .controlling ? nil : Motion.ringOut, value: state.mode)
+      ZStack {
+        Palette.dropTint
+        ring
+          .stroke(Color.accentColor, lineWidth: ViewerLayout.dropEdge * 2)
+          .clipShape(ring)
+      }
+      .opacity(state.dropping ? 1 : 0)
+      .animation(Motion.strong(Motion.crossFade), value: state.dropping)
       VStack {
         OverlayChip {
           Text(state.controlNote.lead)
@@ -71,7 +81,7 @@ public struct ViewerOverlay: View {
             Text(note)
               .font(Typography.small)
           }
-          .padding(.bottom, Spacing.m)
+          .padding(.bottom, state.noteRaised ? ViewerLayout.noteOverChip : Spacing.m)
           .transition(.opacity)
         }
       }
@@ -89,6 +99,9 @@ public struct ViewerOverlay: View {
       }
     }
     .animation(Motion.strong(Motion.crossFade), value: state.reconnecting)
+    .animation(Motion.strong(Motion.crossFade), value: state.reconnectingDetail)
+    // A note rises over the transfer chip as the chip fades in, and settles back as it goes, rather than jumping.
+    .animation(Motion.strong(Motion.crossFade), value: state.noteRaised)
     .animation(Motion.strong(Motion.crossFade), value: state.note)
     .animation(Motion.strong(Motion.crossFade), value: state.statsLines.isEmpty)
     .environment(\.colorScheme, .dark)
@@ -99,6 +112,32 @@ public struct ViewerOverlay: View {
 #if DEBUG
   #Preview("Control begins, stats on") {
     ViewerOverlay(state: PreviewStates.controlling, showsControlNote: true, inWindow: true)
+      .frame(width: 900, height: 560)
+      .background(.gray)
+  }
+
+  #Preview("Files dragged over, light") {
+    ViewerOverlay(state: PreviewStates.dropping, showsControlNote: false, inWindow: true)
+      .frame(width: 900, height: 560)
+      .background(.gray)
+      .preferredColorScheme(.light)
+  }
+
+  #Preview("Files dragged over, dark") {
+    ViewerOverlay(state: PreviewStates.dropping, showsControlNote: false, inWindow: true)
+      .frame(width: 900, height: 560)
+      .background(.gray)
+      .preferredColorScheme(.dark)
+  }
+
+  #Preview("Files dragged over while watching") {
+    ViewerOverlay(state: PreviewStates.dropWhileWatching, showsControlNote: false, inWindow: true)
+      .frame(width: 900, height: 560)
+      .background(.gray)
+  }
+
+  #Preview("Reconnecting, still trying") {
+    ViewerOverlay(state: PreviewStates.stillReconnecting, showsControlNote: false, inWindow: true)
       .frame(width: 900, height: 560)
       .background(.gray)
   }

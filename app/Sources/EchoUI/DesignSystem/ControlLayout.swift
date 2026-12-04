@@ -6,6 +6,8 @@ enum ControlLayout {
   static let tileIcon: CGFloat = 15
   static let formTileIcon: CGFloat = 16
   static let rowHeight: CGFloat = 56
+  /// A warning row's symbol, drawn 16 pt wide.
+  static let warningSymbol: CGFloat = 13
   static let hairline: CGFloat = 0.5
   static let smallButton: CGFloat = 24
   static let largeButton: CGFloat = 28

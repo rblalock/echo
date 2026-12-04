@@ -16,12 +16,14 @@ public enum PanelLayout {
   static let icon: CGFloat = 15
   static let sectionGap: CGFloat = 6
   static let headerPadding: CGFloat = 8
-  /// The panel fully in, as its opening motion ends.
-  static let opened = 1.0
-  /// How far the panel grows from as it opens.
-  static let openingScale = 0.97
   /// How far a row coming in travels.
   static let rowEntrance: CGFloat = -4
   static let rowGap: CGFloat = 10
   static let shortcutTracking: CGFloat = 0.5
+  /// Around the empty list's block: room above its tile, a little less below its button.
+  static let emptyPadding = EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16)
+  /// Around a callout, inside the panel's inset: its edges a little in from a lit row's.
+  static let calloutMargin = EdgeInsets(top: 2, leading: 4, bottom: 6, trailing: 4)
+  /// The callout's warning symbol, drawn 16 pt wide.
+  static let calloutSymbol: CGFloat = 13
 }

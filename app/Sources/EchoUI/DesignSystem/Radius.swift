@@ -12,4 +12,6 @@ enum Radius {
   static let menuRow = panel - PanelLayout.inset
   static let tile: CGFloat = 7
   static let stats: CGFloat = 10
+  /// The transfer card: a capsule at one line, its corners following the close button 8 pt in at two.
+  static let chip: CGFloat = 20
 }

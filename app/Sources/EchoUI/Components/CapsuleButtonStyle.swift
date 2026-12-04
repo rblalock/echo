@@ -60,6 +60,8 @@ struct CapsuleButtonStyle: ButtonStyle {
           )
       }
       .opacity(isEnabled ? 1 : ControlLayout.disabled)
+      // A button that becomes usable, or stops being, says so in one soft step; a press answers at once.
+      .animation(Motion.strong(Motion.crossFade), value: isEnabled)
       .contentShape(Capsule())
       // The keyboard's focus ring follows the capsule, not the frame around it.
       .contentShape(.focusEffect, Capsule())

@@ -17,8 +17,10 @@ struct FormGroup<Content: View>: View {
       }
       VStack(spacing: 0) {
         Group(subviews: content) { rows in
-          ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-            if index > 0 {
+          // Each row keeps its own identity, so one coming in fades in at its place as the rows after it make room,
+          // rather than the rows trading content by position.
+          ForEach(rows) { row in
+            if row.id != rows.first?.id {
               Divider()
                 .padding(.leading, separator.leading)
                 .padding(.trailing, separator.trailing)

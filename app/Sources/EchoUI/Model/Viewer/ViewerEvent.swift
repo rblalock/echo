@@ -16,10 +16,20 @@ public enum ViewerEvent: Equatable, Sendable {
   case showDisplay(Int)
   /// Disconnect, Cancel or Close.
   case leave
-  /// Asks the other Mac again after it said no.
-  case askAgain
+  /// Opens the same Mac again after the visit ended: Open Again, Try Again, Ask Again.
+  case again
+  /// Closes the window once the visit has ended.
+  case close
+  /// Forgets the Mac this one pairs with at that address and pairs again, comparing a code.
+  case pairAgain
+  /// Opens the page where Echo's update is downloaded.
+  case download
+  /// The code here isn't the one the other Mac shows.
+  case codesDiffer
   /// The code here matches the one the other Mac shows.
   case codesMatch
   /// Asks the other Mac for the picture again after it stopped.
   case retryPicture
+  /// Cancels the files going to the other Mac.
+  case cancelTransfer
 }

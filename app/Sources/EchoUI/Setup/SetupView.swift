@@ -48,6 +48,10 @@ public struct SetupView: View {
               .controlSize(.small)
               .labelsHidden()
           }
+          if let problem = state.shareProblem {
+            WarningRow(row: problem, send: send, tiled: true)
+              .transition(.opacity)
+          }
           ForEach(state.permissions) { permission in
             PermissionRow(row: permission, send: send)
               .transition(.opacity)
@@ -55,22 +59,11 @@ public struct SetupView: View {
         }
         // Rows come and go with sharing in one soft step, as the window grows to them.
         .animation(Motion.strong(Motion.crossFade), value: state.permissions)
+        .animation(Motion.strong(Motion.crossFade), value: state.shareProblem)
         FormGroup(title: state.findingTitle, footnote: state.findingFootnote, separator: SettingsLayout.setupSeparator)
         {
-          FormRow(
-            symbol: state.tailscale.symbol,
-            title: state.tailscale.title,
-            detail: state.tailscale.detail
-          ) {
-            if let on = state.tailscale.on {
-              OnStatus(text: on)
-            }
-          }
-          FormRow(symbol: state.network.symbol, title: state.network.title, detail: state.network.detail) {
-            if let on = state.network.on {
-              OnStatus(text: on)
-            }
-          }
+          finder(state.tailscale)
+          finder(state.network)
         }
         FormGroup(title: state.newMacsTitle) {
           FormRow(symbol: state.approveSymbol, title: state.approveTitle, detail: state.approveDetail) {
@@ -85,6 +78,7 @@ public struct SetupView: View {
         Text(state.status)
           .font(Typography.small)
           .foregroundStyle(.secondary)
+          .contentTransition(.opacity)
         Spacer()
         if let later = state.later {
           Button(later) { choose(.later) }
@@ -97,9 +91,26 @@ public struct SetupView: View {
       }
       .padding(.horizontal, Spacing.xxl)
       .padding(.vertical, Spacing.l)
+      // Ready turns the dot green, says so and lets Done be clicked in one soft step.
+      .animation(Motion.strong(Motion.crossFade), value: state.isReady)
+      .animation(Motion.strong(Motion.crossFade), value: state.status)
     }
     .frame(width: SettingsLayout.setupWidth)
     .background(Palette.window)
+    .topOfWindow()
+  }
+
+  // A way of finding Macs ends in On once it works, or in the step that makes it work.
+  private func finder(_ row: FinderRowState) -> some View {
+    FormRow(symbol: row.symbol, title: row.title, detail: row.detail) {
+      if let on = row.on {
+        OnStatus(text: on)
+      }
+      if let action = row.action {
+        Button(action.title) { send(action.event) }
+          .buttonStyle(.capsule)
+      }
+    }
   }
 }
 
@@ -111,5 +122,23 @@ public struct SetupView: View {
 
   #Preview("One thing left") {
     SetupView(state: PreviewStates.setup, send: { _ in }, choose: { _ in })
+  }
+
+  #Preview("Nothing found, without Tailscale") {
+    SetupView(state: PreviewStates.setupNoTailscale, send: { _ in }, choose: { _ in })
+  }
+
+  #Preview("Nothing found, with Tailscale, dark") {
+    SetupView(state: PreviewStates.setupNoneOnline, send: { _ in }, choose: { _ in })
+      .preferredColorScheme(.dark)
+  }
+
+  #Preview("Sharing couldn't start, permissions turned down") {
+    SetupView(state: PreviewStates.setupCantListen, send: { _ in }, choose: { _ in })
+  }
+
+  #Preview("Sharing couldn't start, permissions turned down, dark") {
+    SetupView(state: PreviewStates.setupCantListen, send: { _ in }, choose: { _ in })
+      .preferredColorScheme(.dark)
   }
 #endif

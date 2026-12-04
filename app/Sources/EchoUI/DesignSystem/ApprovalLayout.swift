@@ -15,4 +15,6 @@ public enum ApprovalLayout {
   static let iconGap: CGFloat = 10
   static let messageGap: CGFloat = 6
   static let codeGap: CGFloat = 14
+  /// Around the banner's row for what this Mac can't give.
+  static let fixPadding = EdgeInsets(top: Spacing.s, leading: iconGap, bottom: Spacing.s, trailing: iconGap)
 }

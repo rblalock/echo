@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The viewer's toolbar: a band above the picture with the Mac's name and state, the display, Watch or Control, Fit
 /// or 100%, the stats and full screen, and Disconnect. Without a picture, only the name, the state and the trailing
-/// button stay. Narrow, the segments show their icons only, then Fit · 100% and the display give way.
+/// button stay, and once the visit has ended, only the name and the state. Narrow, the segments show their icons only,
+/// then Fit · 100% and the display give way.
 public struct ViewerToolbar: View {
   let state: ViewerChromeState
   /// The room at the start: the window's buttons, or a margin in full screen.
@@ -35,9 +36,13 @@ public struct ViewerToolbar: View {
           controls(iconsOnly: true, full: true)
           controls(iconsOnly: true, full: false)
         }
+        .transition(.opacity)
       }
-      Button(state.trailing) { send(.leave) }
-        .buttonStyle(.toolbarCapsule)
+      if let trailing = state.trailing {
+        Button(trailing) { send(.leave) }
+          .buttonStyle(.toolbarCapsule)
+          .transition(.opacity)
+      }
     }
     .padding(.leading, leading)
     .padding(.trailing, Spacing.m)
@@ -52,6 +57,10 @@ public struct ViewerToolbar: View {
         Divider()
       }
     }
+    // The controls come and go with the picture as the message cross-fades with it. Watch and Control answer at once,
+    // as a keyboard toggle must: only the segment's highlight moves.
+    .animation(Motion.strong(Motion.crossFade), value: state.hasPicture)
+    .animation(Motion.strong(Motion.crossFade), value: state.trailing)
   }
 
   private var title: some View {
@@ -155,6 +164,8 @@ public struct ViewerToolbar: View {
         .frame(width: ControlLayout.segment, height: ControlLayout.segment)
         .background(selected ? Palette.segment : .clear, in: Circle())
         .contentShape(Circle())
+        // Lit as the stats card fades in, and let go as it fades out.
+        .animation(Motion.strong(Motion.crossFade), value: selected)
     }
     .buttonStyle(.plain)
     .help(name)
@@ -190,5 +201,14 @@ public struct ViewerToolbar: View {
     ) { _ in }
     .frame(width: 560)
     .preferredColorScheme(.dark)
+  }
+
+  #Preview("Ended, no button") {
+    ViewerToolbar(
+      state: PreviewStates.endedChrome,
+      leading: 76,
+      pulse: 0
+    ) { _ in }
+    .frame(width: 560)
   }
 #endif

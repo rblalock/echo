@@ -3,7 +3,7 @@ import Testing
 
 struct PanelSelectionTests {
   private func mac(_ id: String, _ reach: PanelMac.Reach) -> PanelMac {
-    PanelMac(id: id, name: id, detail: "", symbol: "", isSharing: false, isDimmed: false, reach: reach, open: "")
+    PanelMac(id: id, name: id, detail: "", symbol: "", dot: nil, hint: nil, isDimmed: false, reach: reach, open: "")
   }
 
   @Test("the keyboard lands on Macs that can be opened, then Settings and Quit, one at a time, wrapping round")

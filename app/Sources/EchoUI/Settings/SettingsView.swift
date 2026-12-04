@@ -3,6 +3,8 @@ import SwiftUI
 /// Settings: a sidebar of panes that always shows, as in System Settings, and the chosen pane, titled in the title bar.
 public struct SettingsView: View {
   let state: SettingsState
+  let asked: SettingsPane?
+  let turn: Int
   let send: (SettingsEvent) -> Void
   // The list selects by id, so the chosen pane is kept by its id.
   @State private var chosen: SettingsPane.ID? = SettingsPane.sharing.id
@@ -13,8 +15,21 @@ public struct SettingsView: View {
   }
 
   /// Creates Settings.
-  public init(state: SettingsState, send: @escaping (SettingsEvent) -> Void) {
+  ///
+  /// - Parameters:
+  ///   - state: What it draws.
+  ///   - pane: The pane asked for, if any.
+  ///   - turn: Counts the times a pane was asked for: each new count turns to `pane`.
+  ///   - send: Receives what the person does.
+  public init(
+    state: SettingsState,
+    pane: SettingsPane? = nil,
+    turn: Int = 0,
+    send: @escaping (SettingsEvent) -> Void
+  ) {
     self.state = state
+    self.asked = pane
+    self.turn = turn
     self.send = send
   }
 
@@ -34,6 +49,12 @@ public struct SettingsView: View {
     // Five panes need no room for more: the sidebar never folds away.
     .onChange(of: columns) {
       columns = .all
+    }
+    // Also as it first shows: the window may be drawn for the first time with the pane already asked for.
+    .onChange(of: turn, initial: true) {
+      if let asked {
+        chosen = asked.id
+      }
     }
     .frame(width: SettingsLayout.width, height: SettingsLayout.height)
   }

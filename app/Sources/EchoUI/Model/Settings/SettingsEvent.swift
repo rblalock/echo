@@ -4,10 +4,8 @@ public enum SettingsEvent: Equatable, Sendable {
   case share(Bool)
   /// Whether a new Mac may control this one, as the prompt starts.
   case newMacsControl(Bool)
-  /// Asks for a permission, by its row's id.
+  /// Opens the guide to allow a permission, by its row's id.
   case allow(String)
-  /// Opens a permission's pane in System Settings, by its row's id.
-  case openSettings(String)
   /// Reopens Echo, so it sees a permission turned on.
   case reopen
   /// Turns Open at Login on or off.
@@ -20,4 +18,10 @@ public enum SettingsEvent: Equatable, Sendable {
   case showStats(Bool)
   /// Whether system shortcuts, such as ⌘Space, go to the other Mac while controlling.
   case systemShortcuts(Bool)
+  /// Opens Tailscale's download page.
+  case getTailscale
+  /// Opens the Tailscale app, where the person signs in.
+  case openTailscale
+  /// Shows Echo in Finder, so it can be moved to Applications.
+  case showInFinder
 }

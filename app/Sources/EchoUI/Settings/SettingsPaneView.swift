@@ -14,6 +14,9 @@ struct SettingsPaneView: View {
       Form {
         Section {
           switchRow(state.share) { send(.share($0)) }
+          if let problem = state.shareProblem {
+            WarningRow(row: problem, send: send)
+          }
           LabeledContent(state.nameTitle, value: state.name)
           Picker(selection: Binding(get: { state.newMacsControl }, set: { send(.newMacsControl($0)) })) {
             Text(state.watchAndControl)
@@ -27,16 +30,27 @@ struct SettingsPaneView: View {
         }
         Section {
           ForEach(state.permissions) { permission in
-            tileRow(symbol: permission.symbol, title: permission.title, detail: permission.detail) {
+            tileRow(
+              symbol: permission.symbol,
+              title: permission.title,
+              detail: permission.detail,
+              detailIsWarning: permission.isWarning,
+              hint: permission.hint
+            ) {
               PermissionStatus(row: permission, send: send)
             }
           }
         }
         Section {
           switchRow(state.openAtLogin) { send(.openAtLogin($0)) }
+          if let problem = state.openAtLoginProblem {
+            WarningRow(row: problem, send: send)
+          }
         }
       }
       .formStyle(.grouped)
+      .animation(Motion.strong(Motion.crossFade), value: state.shareProblem)
+      .animation(Motion.strong(Motion.crossFade), value: state.openAtLoginProblem)
     case .macs:
       Form {
         forgettable(state.remembered, title: state.rememberedTitle, empty: state.rememberedEmpty) {
@@ -151,6 +165,8 @@ struct SettingsPaneView: View {
     symbol: String,
     title: String,
     detail: String,
+    detailIsWarning: Bool = false,
+    hint: String? = nil,
     @ViewBuilder trailing: () -> Trailing
   ) -> some View {
     // Not LabeledContent: in a grouped form it sets the control on the first line of text, so a button sat high beside
@@ -161,7 +177,12 @@ struct SettingsPaneView: View {
         Text(title)
         Text(detail)
           .font(Typography.caption)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(detailIsWarning ? HierarchicalShapeStyle.primary : .secondary)
+        if let hint {
+          Text(hint)
+            .font(Typography.caption)
+            .foregroundStyle(.tertiary)
+        }
       }
       Spacer(minLength: Spacing.s)
       trailing()
@@ -180,6 +201,22 @@ struct SettingsPaneView: View {
   #Preview("Sharing") {
     SettingsPaneView(pane: .sharing, state: PreviewStates.settings) { _ in }
       .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+  }
+
+  #Preview("Sharing, permissions turned down") {
+    SettingsPaneView(pane: .sharing, state: PreviewStates.settingsTurnedDown) { _ in }
+      .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+  }
+
+  #Preview("Sharing, with both problems") {
+    SettingsPaneView(pane: .sharing, state: PreviewStates.settingsWarnings) { _ in }
+      .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+  }
+
+  #Preview("Sharing, with both problems, dark") {
+    SettingsPaneView(pane: .sharing, state: PreviewStates.settingsWarnings) { _ in }
+      .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+      .preferredColorScheme(.dark)
   }
 
   #Preview("Macs") {
