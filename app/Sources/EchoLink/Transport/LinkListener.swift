@@ -111,17 +111,25 @@ public struct LinkListener: Sendable {
     into arrivals: LaneArrivals,
     _ session: @escaping @Sendable (Link) async -> Void
   ) async throws(LinkError) {
+    let sides = SideArrivals()
+    let alive: @Sendable () -> Bool = { !ending.hasEnded && connection.state == .ready }
     do {
       try await connection.inboundStreams { stream in
-        // Every stream a viewer opens is kept, never let go, as `EndedConnections` says: on this side Network cancels
-        // the handlers itself when the viewer goes, so nothing here can tell who ended a connection, and a probe from a
+        // A stream whose lane byte never came, as a probe that hangs up at once leaves, is kept, as are those of a lane
+        // this version doesn't know, which end that stream only, so a later viewer's extra lanes don't end the link.
+        guard let lane = try? Lane(byte: try await stream.receive(as: UInt8.self).content) else {
+          EndedConnections.keep(stream)
+          return
+        }
+        guard !lane.isSide else {
+          await Self.side(stream, alive: alive, into: sides)
+          return
+        }
+        // Every lane a viewer opens is kept, never let go, as `EndedConnections` says: on this side Network cancels the
+        // handlers itself when the viewer goes, so nothing here can tell who ended a connection, and a probe from a
         // viewer's panel that hangs up at once trapped on macOS 26.2 as its streams went. With no pings from this end,
         // a connection the viewer left times out by itself.
         EndedConnections.keep(stream)
-        // A lane this version doesn't know ends that stream only, so a later viewer's extra lanes don't end the link.
-        guard let lane = try? Lane(byte: try await stream.receive(as: UInt8.self).content) else {
-          return
-        }
         guard let (control, input, video) = await arrivals.add(stream, as: lane) else {
           await arrivals.untilFinished()
           return
@@ -135,15 +143,51 @@ public struct LinkListener: Sendable {
               input: input,
               video: video,
               ending: ending,
+              arrivals: sides,
               cleared: cleared
             )
           )
         }
+        sides.close()
         await arrivals.finish()
         throw LinkError.closed
       }
     } catch {
       throw .closed
     }
+  }
+
+  // A side stream is the one kind this side lets go, since keeping it would stop the viewer's eighth transfer for good:
+  // it goes to the session, which ends it once its transfer is over, or is ended at once when no session takes it, and
+  // this handler returns as soon as it is let go. The handler keeps only what says so, not the hold, so a side stream
+  // whose last copy goes without being ended is decided too. Its going ends the stream's last reference while the
+  // connection is alive. When the connection ends first (Network then cancels this handler), it is kept for good
+  // instead, as the lanes are, whoever still holds it: on macOS 26.2 a stream let go after its connection ended traps.
+  // The one window left is the connection ending between that check and this return, with no send or receive running
+  // on it; every trap seen was a stream still sending.
+  private static func side(
+    _ stream: QUIC.Stream<QUICStream>,
+    alive: @escaping @Sendable () -> Bool,
+    into sides: SideArrivals
+  ) async {
+    await offer(stream, alive: alive, into: sides)
+      .wait()
+    if Task.isCancelled || !alive() {
+      EndedConnections.keep(stream)
+    }
+  }
+
+  // Hands the stream to the session behind a hold, and returns what fires once the hold lets it go.
+  private static func offer(
+    _ stream: QUIC.Stream<QUICStream>,
+    alive: @escaping @Sendable () -> Bool,
+    into sides: SideArrivals
+  ) async -> Ending {
+    let hold = SideHold(stream, alive: alive)
+    let side = SideStream<FileMessage>(holding: hold)
+    if !sides.offer(side) {
+      await side.end()
+    }
+    return hold.released
   }
 }

@@ -9,65 +9,90 @@ import Synchronization
 final class MemoryPipe: Sendable {
   private struct State {
     var waiting: [Data] = []
-    var reader: CheckedContinuation<Data?, Never>?
+    var reader: CheckedContinuation<Void, Never>?
     var closed = false
+    // The sending end said it sends no more: what waits is still read, then the reader hears the end.
+    var finished = false
   }
 
   private let state = Mutex(State())
 
   func put(_ message: Data) throws(LinkError) {
-    let reader = try state.withLock { (state) throws(LinkError) -> CheckedContinuation<Data?, Never>? in
-      guard !state.closed else {
+    let reader = try state.withLock { (state) throws(LinkError) -> CheckedContinuation<Void, Never>? in
+      guard !state.closed, !state.finished else {
         throw .closed
       }
-      guard let reader = state.reader else {
-        state.waiting.append(message)
-        return nil
-      }
-      state.reader = nil
-      return reader
+      state.waiting.append(message)
+      defer { state.reader = nil }
+      return state.reader
     }
-    reader?.resume(returning: message)
+    reader?.resume()
   }
 
   /// The next message.
   ///
   /// - Parameter cancelled: Called if the take is cancelled while waiting; the lane ends.
   /// - Returns: The message.
-  /// - Throws: ``LinkError/closed`` once the pipe is closed.
+  /// - Throws: ``LinkError/closed`` once the pipe is closed or finished.
   func take(cancelled: @escaping @Sendable () -> Void) async throws(LinkError) -> Data {
-    let message = await withTaskCancellationHandler {
-      await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
-        let ready: Data?? = state.withLock { state in
-          if !state.waiting.isEmpty {
-            return .some(state.waiting.removeFirst())
-          }
-          if state.closed || Task.isCancelled {
-            return .some(nil)
-          }
-          state.reader = continuation
-          return nil
-        }
-        if let ready {
-          continuation.resume(returning: ready)
-        }
-      }
-    } onCancel: {
-      cancelled()
-    }
-    guard let message else {
+    guard let message = try await next(cancelled: cancelled) else {
       throw .closed
     }
     return message
   }
 
+  /// The next message, or nil once the sending end finished and everything before was read.
+  ///
+  /// - Parameter cancelled: Called if the wait is cancelled; the lane ends.
+  /// - Returns: The message, or nil at the end.
+  /// - Throws: ``LinkError/closed`` once the pipe is closed.
+  func next(cancelled: @escaping @Sendable () -> Void) async throws(LinkError) -> Data? {
+    while true {
+      let ready = try state.withLock { (state) throws(LinkError) -> Data?? in
+        if !state.waiting.isEmpty {
+          return .some(state.waiting.removeFirst())
+        }
+        guard !state.closed else {
+          throw .closed
+        }
+        return state.finished ? .some(nil) : nil
+      }
+      if let ready {
+        return ready
+      }
+      await withTaskCancellationHandler {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+          let now = state.withLock { state in
+            guard state.waiting.isEmpty, !state.closed, !state.finished, !Task.isCancelled else {
+              return true
+            }
+            state.reader = continuation
+            return false
+          }
+          if now {
+            continuation.resume()
+          }
+        }
+      } onCancel: {
+        cancelled()
+      }
+    }
+  }
+
+  /// The sending end sends no more.
+  func finish() {
+    state.withLock { $0.finished = true }
+    let reader = takeReader()
+    reader?.resume()
+  }
+
   func close() {
     state.withLock { $0.closed = true }
     let reader = takeReader()
-    reader?.resume(returning: nil)
+    reader?.resume()
   }
 
-  private func takeReader() -> CheckedContinuation<Data?, Never>? {
+  private func takeReader() -> CheckedContinuation<Void, Never>? {
     state.withLock { state in
       defer { state.reader = nil }
       return state.reader

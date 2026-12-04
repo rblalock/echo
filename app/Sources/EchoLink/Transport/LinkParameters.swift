@@ -12,6 +12,15 @@ enum LinkParameters {
   // How long a connection has to open its three lanes: a working Mac does it in one round trip, so this only bounds
   // one that connected and then said nothing.
   static let laneLimit = Duration.seconds(5)
+  // Two-way streams the other Mac may have open at once: the three lanes and a transfer each way, with room to spare.
+  // Network's default is 8; after those, it grants a new stream only as an earlier one is let go, one at a time, and
+  // a larger allowance buys no more at once (macOS 26.2 and 27, loopback and Wi-Fi). Only an allowance a stream that
+  // was kept holds can run out, so the accepting side lets every finished side stream go.
+  static let streams = 16
+  // How long opening a side stream may take before its transfer fails and the session goes on: a round trip's grant
+  // on the worst Wi-Fi measured (p95 150 ms, a few hundred in its bad moments), well past. On one such link the grant
+  // stopped coming for good after some thousands of streams, which only this bounds.
+  static let sideLimit = Duration.seconds(2)
 
   /// The parameters both sides use: QUIC with this Mac's certificate and a check of the other's key, marked as
   /// interactive video so the network schedules it ahead of bulk traffic.
@@ -26,6 +35,7 @@ enum LinkParameters {
   ) -> NWParametersBuilder<QUIC> {
     NWParametersBuilder<QUIC>.parameters {
       QUIC(alpn: [alpn])
+        .initialMaxBidirectionalStreams(streams)
         .tls.localIdentity(identity.tls)
         .tls.peerAuthentication(.required)
         .tls.certificateValidator { _, trust in

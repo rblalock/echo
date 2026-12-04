@@ -1,8 +1,8 @@
 import EchoWire
 import Network
 
-/// Gathers a connection's streams as they arrive, in any order, and holds every one open until the session they make
-/// has ended.
+/// Gathers a connection's session lanes as they arrive, in any order, and holds every one open until the session they
+/// make has ended.
 actor LaneArrivals {
   private var streams: [Lane: QUIC.Stream<QUICStream>] = [:]
   private var finished = false
@@ -10,10 +10,10 @@ actor LaneArrivals {
 
   /// Whether all three lanes have arrived.
   var isComplete: Bool {
-    streams.count == Lane.allCases.count
+    streams.count == Lane.session.count
   }
 
-  /// Adds a lane's stream.
+  /// Adds a session lane's stream.
   ///
   /// - Returns: The three lanes once this one completes them; nil before that, for a lane that came twice, or for one
   ///   that came after the connection was given up.

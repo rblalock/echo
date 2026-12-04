@@ -31,4 +31,29 @@ enum ShieldedSend {
       throw .closed
     }
   }
+
+  /// Runs a send the way ``send(_:on:)`` does, for a caller that reaches its stream only while the send runs, as a
+  /// side stream does, so the task that outlives a cancelled caller holds no stream of its own. The frame path keeps
+  /// the variant above, which needs no closure of its own.
+  ///
+  /// - Parameter sending: Sends, and says whether it was sent.
+  /// - Throws: ``LinkError/closed`` when it wasn't sent or the caller was cancelled.
+  static func send(_ sending: @escaping @Sendable () async -> Bool) async throws(LinkError) {
+    guard !Task.isCancelled else {
+      throw .closed
+    }
+    let race = Race<Bool>()
+    let sent = await withTaskCancellationHandler {
+      await withCheckedContinuation { (waiting: CheckedContinuation<Bool, Never>) in
+        race.wait(waiting)
+        // Unstructured: the send runs to its end even when the caller stops waiting for it.
+        Task { race.settle(await sending()) }
+      }
+    } onCancel: {
+      race.settle(false)
+    }
+    guard sent else {
+      throw .closed
+    }
+  }
 }

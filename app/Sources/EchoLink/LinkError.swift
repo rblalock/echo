@@ -27,6 +27,8 @@ public enum LinkError: Error, Equatable, Sendable, CustomStringConvertible {
   case otherVersion(newer: Bool)
   /// The connection ended.
   case closed
+  /// The other Mac didn't let a new transfer start in time; the session goes on.
+  case notOpened
   /// The other Mac sent bytes that aren't an Echo message.
   case garbled
 
@@ -63,6 +65,8 @@ public enum LinkError: Error, Equatable, Sendable, CustomStringConvertible {
         localized: "Echo couldn't listen for other Macs. Quit any other copy of Echo, then turn sharing on again.",
         comment: "Sharing can't start"
       )
+    case .notOpened:
+      String(localized: "The other Mac didn't answer in time. Try again.", comment: "A transfer couldn't start")
     case .unreachable, .otherKey, .refused, .forgotten, .declined, .otherVersion, .closed, .garbled:
       String(localized: "The connection ended.", comment: "A connection ended")
     }

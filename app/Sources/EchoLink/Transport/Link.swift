@@ -1,7 +1,7 @@
 import EchoWire
 
-/// One connection between the two Macs: who is on the other end, and its three lanes. The connection lasts as long
-/// as its lanes are kept.
+/// One connection between the two Macs: who is on the other end, its three lanes, and the side streams of the file
+/// lane, which the viewer opens, one per transfer. The connection lasts as long as its lanes are kept.
 public struct Link: Sendable {
   /// This Mac's key.
   public let local: KeyHash
@@ -15,6 +15,8 @@ public struct Link: Sendable {
   /// Frames.
   public let video: LaneStream<Frame>
   let ending: Ending
+  private let opening: @Sendable () async throws(LinkError) -> SideStream<FileMessage>
+  private let arrivals: SideArrivals
   /// Says the link no longer waits at the door: it was let in, or its request reached the person.
   let cleared: @Sendable () -> Void
   // Stops the connection's own keep-alive pings, so a connection kept after its session lets itself time out.
@@ -29,6 +31,8 @@ public struct Link: Sendable {
   ///   - input: The input lane.
   ///   - video: The video lane.
   ///   - ending: Fires when the connection ends.
+  ///   - opening: Opens a side stream of the file lane, on the viewer's side; nothing opens one on the shared Mac's.
+  ///   - arrivals: The side streams the other Mac opens, on the shared Mac's side.
   ///   - cleared: Called once the link is let in, or its request reaches the person: it no longer counts as
   ///     waiting at the door. Nothing for a link the viewer dialled.
   ///   - quiet: Stops the connection's keep-alive pings. Nothing where there are none.
@@ -39,6 +43,8 @@ public struct Link: Sendable {
     input: LaneStream<InputMessage>,
     video: LaneStream<Frame>,
     ending: Ending,
+    opening: @escaping @Sendable () async throws(LinkError) -> SideStream<FileMessage> = { throw .closed },
+    arrivals: SideArrivals = SideArrivals(),
     cleared: @escaping @Sendable () -> Void = {},
     quiet: @escaping @Sendable () -> Void = {}
   ) {
@@ -48,8 +54,29 @@ public struct Link: Sendable {
     self.input = input
     self.video = video
     self.ending = ending
+    self.opening = opening
+    self.arrivals = arrivals
     self.cleared = cleared
     self.quiet = quiet
+  }
+
+  /// Opens a stream of the file lane for one transfer: the viewer's side only. A Mac that doesn't let it open within
+  /// two seconds fails it, and the session goes on.
+  ///
+  /// - Returns: The stream; whoever holds it calls ``SideStream/end()`` once the transfer is over.
+  /// - Throws: ``LinkError/notOpened`` when it didn't open in time, ``LinkError/closed`` when the connection ended, and
+  ///   on the shared Mac, which opens none.
+  public func openFileStream() async throws(LinkError) -> SideStream<FileMessage> {
+    try await opening()
+  }
+
+  /// The file lane's streams the other Mac opens from now on, for the session to take: the shared Mac's side only.
+  /// One opened before this is called, or after the session stops reading, is ended at once; whoever takes one
+  /// calls ``SideStream/end()`` once its transfer is over. Only the first call gets them.
+  ///
+  /// - Returns: The streams, as they arrive.
+  public func fileStreams() -> AsyncStream<SideStream<FileMessage>> {
+    arrivals.take()
   }
 
   /// Returns once the connection has ended, without reading from any lane, or when this task is cancelled.

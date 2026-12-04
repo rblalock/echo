@@ -13,6 +13,11 @@ package final class Ending: Sendable {
   /// A connection not yet ended.
   package init() {}
 
+  /// Whether the connection has ended.
+  package var hasEnded: Bool {
+    state.withLock { $0.ended }
+  }
+
   /// Marks the connection ended.
   package func finish() {
     let waiting = state.withLock { state in
