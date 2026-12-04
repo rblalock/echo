@@ -1,4 +1,5 @@
 import EchoLink
+import EchoWire
 import Foundation
 
 /// Sharing this Mac: listens while sharing is on, lets in the Macs the person here allowed, and asks the person about
@@ -40,6 +41,7 @@ public actor HostService {
   private let elapsed: @Sendable () -> Duration
   private let capturing: @Sendable (_ showingPointer: Bool) -> Capturing
   private let posting: @Sendable () async -> Posting
+  private let landing: @Sendable () -> Landing
   private let report: @Sendable (HostState) -> Void
   private var state = HostState() {
     didSet {
@@ -69,7 +71,10 @@ public actor HostService {
   ///   - name: This Mac's name, as viewers show it.
   ///   - store: The paired Macs.
   ///   - advert: How this Mac shows itself on the local network, if at all.
-  ///   - hidden: Echo's windows the picture leaves out: those showing another Mac.
+  ///   - hidden: Echo's windows the picture leaves out: those showing another Mac, and the drop's panel.
+  ///   - opening: The guard's opening for the drop's own events.
+  ///   - arrivals: Echo's own folder where dropped files arrive, a folder for each session in it.
+  ///   - kept: Echo's own folder where dropped files stay once handed over, for as long as ``Keeping`` says.
   ///   - report: Called with every change, on no particular thread.
   public init(
     identity: Identity,
@@ -77,6 +82,9 @@ public actor HostService {
     store: PairedMacsStore,
     advert: Advert?,
     hidden: HiddenWindows,
+    opening: DropOpening,
+    arrivals: URL,
+    kept: URL,
     report: @escaping @Sendable (HostState) -> Void
   ) {
     self.init(
@@ -86,9 +94,26 @@ public actor HostService {
       advert: advert,
       clock: ContinuousClock(),
       capturing: { pointer in Capturing.live(hiding: hidden, showingPointer: pointer) },
-      posting: Posting.live,
+      posting: { await Posting.live(opening: opening, hidden: hidden) },
+      landing: {
+        Landing.live(at: arrivals.appending(path: UUID().uuidString, directoryHint: .isDirectory), keeping: kept)
+      },
       report: report
     )
+  }
+
+  /// Throws away whatever dropped files a session left arriving, as when Echo quit before it ended, and kept drops
+  /// past their time: at launch.
+  ///
+  /// - Parameters:
+  ///   - arrivals: Echo's own folder where dropped files arrive.
+  ///   - kept: Echo's own folder where dropped files stay once handed over.
+  public static func clearArrivals(_ arrivals: URL, kept: URL) {
+    try? FileManager.default.removeItem(at: arrivals)
+    // Unstructured: a walk of the kept folder that runs to its end on its own, so launch doesn't wait on the disk.
+    Task.detached(priority: .utility) {
+      KeptFolder.prune(kept, now: .now)
+    }
   }
 
   init<C: Clock>(
@@ -99,6 +124,7 @@ public actor HostService {
     clock: C,
     capturing: @escaping @Sendable (_ showingPointer: Bool) -> Capturing,
     posting: @escaping @Sendable () async -> Posting,
+    landing: @escaping @Sendable () -> Landing = { .refusing },
     report: @escaping @Sendable (HostState) -> Void
   ) where C.Duration == Duration {
     self.identity = identity
@@ -110,6 +136,7 @@ public actor HostService {
     elapsed = { origin.duration(to: clock.now) }
     self.capturing = capturing
     self.posting = posting
+    self.landing = landing
     self.report = report
   }
 
@@ -155,8 +182,7 @@ public actor HostService {
   /// Ends the current session: the person here sees it end at once, as the viewer is told.
   public func endSession() {
     current?.end.finish()
-    state.viewer = nil
-    state.viewerMayControl = false
+    clearViewer()
   }
 
   /// Ends the current session, telling the viewer, and returns once it is over: what turning sharing off does before
@@ -258,15 +284,51 @@ public actor HostService {
         posting: posting,
         mayControl: control,
         pause: pause,
-        ended: ended
+        ended: ended,
+        told: { [weak self] notice in await self?.noted(notice, number) },
+        landing: landing(),
+        arrived: { [weak self] name, count in await self?.arrived(name, count, number) }
       )
     } catch {
       Log.sharing.notice("A session ended: \(String(describing: error), privacy: .public)")
     }
     if current?.number == number {
       current = nil
-      state.viewer = nil
-      state.viewerMayControl = false
+      clearViewer()
+    }
+  }
+
+  private func clearViewer() {
+    state.viewer = nil
+    state.viewerMayControl = false
+    state.pictureBlocked = false
+    state.controlBlocked = false
+    state.received = nil
+  }
+
+  // Files arrived in the session running: the banner names them.
+  private func arrived(_ name: String, _ count: Int, _ number: Int) {
+    guard current?.number == number, state.viewer != nil else {
+      return
+    }
+    state.received = Received(name: name, count: count, number: (state.received?.number ?? 0) + 1)
+  }
+
+  // What the session running told its viewer this Mac can't give, so the person here hears it too; a session already
+  // replaced, or ended here and only saying goodbye, says nothing.
+  private func noted(_ notice: Notice, _ number: Int) {
+    guard current?.number == number, state.viewer != nil else {
+      return
+    }
+    switch notice {
+    case .screenRecordingOff:
+      state.pictureBlocked = true
+    case .accessibilityOff:
+      state.controlBlocked = true
+    case .controlBack:
+      state.controlBlocked = false
+    case .locked, .unlocked, .ended, .pictureFailed, .watchOnly, .clipboardNotAllowed:
+      break
     }
   }
 

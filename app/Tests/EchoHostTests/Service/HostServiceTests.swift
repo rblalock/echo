@@ -426,7 +426,70 @@ struct HostServiceTests {
     #expect(states.all.allSatisfy { $0.viewer == nil })
   }
 
-  private func make(hands: FakeHands = FakeHands()) throws -> (
+  @Test("the shared Mac's state says the picture or control is blocked for the session that hit it, and clears with it")
+  func blocked() async throws {
+    let hands = FakeHands(allowed: false)
+    let screen = FakeScreen()
+    let (service, store, clock, states) = try make(hands: hands, screen: screen)
+    try await store.remember(
+      PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true, mayControl: true)
+    )
+    let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let served: Void = service.serve(host)
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
+      _ in true
+    }
+    await eventually { states.last?.controlBlocked == true }
+    #expect(states.last?.pictureBlocked == false)
+    screen.stop(with: .screenRecordingOff)
+    await eventually { states.last?.pictureBlocked == true }
+    hands.allowed.withLock { $0 = true }
+    // The clock probes and the next look at Accessibility, a second on.
+    await eventually { clock.sleeping >= 2 }
+    clock.advance(by: .seconds(1))
+    await eventually { states.last?.controlBlocked == false }
+    #expect(states.last?.pictureBlocked == true)
+    await service.endSession()
+    #expect(states.last?.pictureBlocked == false)
+    #expect(states.last?.controlBlocked == false)
+    close()
+    await served
+  }
+
+  @Test("a notice a session sends while it says goodbye, once ended here, marks nothing blocked")
+  func blockedAfterEnd() async throws {
+    let hands = FakeHands()
+    let (service, store, clock, states) = try make(hands: hands)
+    try await store.remember(
+      PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true, mayControl: true)
+    )
+    let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let served: Void = service.serve(host)
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
+      _ in true
+    }
+    // The probes wait on the clock, and the next look at Accessibility a second on.
+    await eventually { clock.sleeping >= 2 }
+    clock.advance(by: .milliseconds(600))
+    hands.allowed.withLock { $0 = false }
+    await service.endSession()
+    // Ended, the session says goodbye and gives the viewer half a second, while Accessibility is looked at again.
+    await eventually { clock.sleeping >= 3 }
+    clock.advance(by: .milliseconds(400))
+    var heard = false
+    while !heard {
+      guard case .notice(let notice) = try await viewer.control.receive() else {
+        continue
+      }
+      heard = notice == .accessibilityOff
+    }
+    close()
+    await served
+    #expect(states.all.allSatisfy { $0.viewer != nil || !$0.controlBlocked })
+  }
+
+  // Each session gets a screen of its own, unless the test hands one in.
+  private func make(hands: FakeHands = FakeHands(), screen: FakeScreen? = nil) throws -> (
     HostService, PairedMacsStore, ManualClock, Recorder<HostState>
   ) {
     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
@@ -447,7 +510,7 @@ struct HostServiceTests {
       name: "work",
       store: store,
       clock: clock,
-      capturing: { _ in FakeScreen().capturing },
+      capturing: { _ in (screen ?? FakeScreen()).capturing },
       posting: { hands.posting },
       report: { states.record($0) }
     )

@@ -53,7 +53,7 @@ final class FakeScreen: Sendable {
         return StreamStarted(generation: 1, display: viewport.display, width: viewport.width, height: viewport.height)
       },
       acknowledged: { _, _ in self.acknowledged.withLock { $0 += 1 } },
-      probed: { trip, _ in self.probes.withLock { $0.append(trip) } },
+      probed: { trip, _, _ in self.probes.withLock { $0.append(trip) } },
       dropped: { id in self.dropped.withLock { $0.append(id) } },
       blocked: { at in self.blocked.withLock { $0.append(at) } },
       keyFrame: { generation in self.keyFrames.withLock { $0.append(generation) } },

@@ -8,9 +8,9 @@ struct Capturing: Sendable {
   var start: @Sendable (Viewport) async throws(HostError) -> StreamStarted
   /// The viewer received a frame; the time is when its acknowledgement arrived here.
   var acknowledged: @Sendable (FrameAck, UInt64) -> Void
-  /// One of this Mac's clock probes came back: its round trip, less the time the viewer held it, and when, in host
-  /// time.
-  var probed: @Sendable (_ roundTrip: UInt64, _ at: UInt64) -> Void
+  /// One of this Mac's clock probes came back: its round trip, less the time the viewer held it, its one-way delay
+  /// from this Mac's clock to the viewer's, and when, in host time.
+  var probed: @Sendable (_ roundTrip: UInt64, _ oneWay: UInt64, _ at: UInt64) -> Void
   /// A frame never left, so the viewer will never acknowledge it.
   var dropped: @Sendable (UInt32) -> Void
   /// The link took a frame only after a wait, at this host time: its own queue is full.

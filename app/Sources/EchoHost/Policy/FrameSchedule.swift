@@ -28,9 +28,24 @@ struct FrameSchedule {
     pacer.link.bytesPerSecond
   }
 
+  /// The rate the viewer received at, once a span has been timed, in bytes a second.
+  var delivered: Int? {
+    pacer.link.delivered
+  }
+
+  /// How many times a queue or a full link has cut the rate.
+  var cuts: Int {
+    pacer.link.cuts
+  }
+
   /// The path's round trip with no queue, once measured.
   var roundTrip: UInt64? {
     pacer.roundTripBase
+  }
+
+  /// The round trip a probe usually takes, once measured.
+  var usualRoundTrip: UInt64? {
+    pacer.roundTripUsual
   }
 
   /// Creates the schedule for a stream.
@@ -56,9 +71,10 @@ struct FrameSchedule {
   ///
   /// - Parameters:
   ///   - ns: Its round trip, without the time the viewer held it.
+  ///   - oneWay: From when it left, on this Mac's clock, to when it arrived, on the viewer's.
   ///   - at: When it came back.
-  mutating func probed(_ ns: UInt64, at: UInt64) {
-    pacer.probed(ns, at: at)
+  mutating func probed(_ ns: UInt64, oneWay: UInt64, at: UInt64) {
+    pacer.probed(ns, oneWay: oneWay, at: at)
   }
 
   /// A newer picture is waiting; what changed adds up until one goes.
@@ -104,7 +120,8 @@ struct FrameSchedule {
       return .new(qp: qp, key: keyNext)
     }
     let still = now > lastNew ? now - lastNew : 0
-    if let qp = sharpening.next(still: still, now: now, quality: quality, bytesPerSecond: rate),
+    // A still picture adds nothing to a queue and finds nothing to probe for: its steps go at what the link carries.
+    if let qp = sharpening.next(still: still, now: now, quality: quality, bytesPerSecond: pacer.link.carried),
       let area = sharpening.coarse?.area,
       pacer.mayEncode(quality.predicted(changed: area, qp: qp), at: now)
     {

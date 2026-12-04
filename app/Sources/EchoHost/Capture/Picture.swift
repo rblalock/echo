@@ -18,7 +18,7 @@ actor Picture {
 
   private enum Event {
     case acknowledged(FrameAck, at: UInt64)
-    case probed(UInt64, at: UInt64)
+    case probed(UInt64, oneWay: UInt64, at: UInt64)
     case dropped(UInt32)
     case blocked(at: UInt64)
     case keyFrame(UInt32)
@@ -100,9 +100,10 @@ actor Picture {
   ///
   /// - Parameters:
   ///   - roundTrip: Its round trip, less the time the viewer held it.
+  ///   - oneWay: From when it left, on this Mac's clock, to when it arrived, on the viewer's.
   ///   - at: When it came back, in host time.
-  nonisolated func probed(_ roundTrip: UInt64, at: UInt64) {
-    send.yield(.probed(roundTrip, at: at))
+  nonisolated func probed(_ roundTrip: UInt64, oneWay: UInt64, at: UInt64) {
+    send.yield(.probed(roundTrip, oneWay: oneWay, at: at))
   }
 
   /// A frame never left.
@@ -410,8 +411,8 @@ actor Picture {
     switch event {
     case .acknowledged(let ack, let at):
       schedule.acknowledged(ack.id, received: ack.received, at: at)
-    case .probed(let roundTrip, let at):
-      schedule.probed(roundTrip, at: at)
+    case .probed(let roundTrip, let oneWay, let at):
+      schedule.probed(roundTrip, oneWay: oneWay, at: at)
     case .dropped(let id):
       schedule.dropped(id)
     case .blocked(let at):
@@ -561,7 +562,16 @@ actor Picture {
     output.yield(frame)
     // The second before this frame first: after a still spell it may have ended long before this frame came.
     let size = self.size.map { "\($0.width)×\($0.height)" } ?? "-"
-    if let line = tally.line(at: frame.encodedAt, rate: schedule.linkRate, roundTrip: schedule.roundTrip, size: size) {
+    let line = tally.line(
+      at: frame.encodedAt,
+      rate: schedule.linkRate,
+      delivered: schedule.delivered,
+      cuts: schedule.cuts,
+      roundTrip: schedule.roundTrip,
+      usual: schedule.usualRoundTrip,
+      size: size
+    )
+    if let line {
       Log.picture.notice("Sent: \(line, privacy: .public)")
     }
     let encoding = frame.encodedAt > started ? frame.encodedAt - started : 0

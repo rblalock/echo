@@ -37,6 +37,17 @@ struct RoundTrip {
     least?.ns
   }
 
+  /// The round trip a probe usually takes, the least of the last few seconds with the path's swing: the fifth of the
+  /// way down from the top of them, once there are enough, else the least. On a radio that holds traffic,
+  /// acknowledgements take this long, not the least. Not `base` and the swing: `base` follows four slow probes in a
+  /// row, which a radio's holds make, and the swing would count them twice.
+  var usual: UInt64? {
+    guard history.count >= Self.historyCount / 4, let least = history.min() else {
+      return base
+    }
+    return least + jitter
+  }
+
   /// A probe came back.
   ///
   /// - Parameters:

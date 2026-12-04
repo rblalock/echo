@@ -14,7 +14,7 @@ extension Capturing {
       displays: { () async throws(HostError) in try await Screen.current().described },
       start: { viewport async throws(HostError) in try await picture.start(for: viewport) },
       acknowledged: { picture.acknowledge($0, at: $1) },
-      probed: { picture.probed($0, at: $1) },
+      probed: { picture.probed($0, oneWay: $1, at: $2) },
       dropped: { picture.dropped($0) },
       blocked: { picture.blocked(at: $0) },
       keyFrame: { picture.keyFrame(for: $0) },

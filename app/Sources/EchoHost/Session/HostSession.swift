@@ -24,6 +24,11 @@ enum HostSession {
   ///   - pause: Waits between checks of Accessibility, and for the viewer to close; the clock's sleep outside tests.
   ///   - ended: Finishes when this Mac ends the session (Stop, Forget, a newer session, sharing off): input stops for
   ///     good and the picture stops at once, then the viewer is told, on lanes still open, and given a moment to close.
+  ///   - told: Hears each notice the session sends but the goodbye, once sent, so the shared Mac can say what it
+  ///     can't give.
+  ///   - landing: Where files the viewer drops arrive, and go; whatever is still arriving is thrown away as the
+  ///     session ends, and what was handed over stays kept.
+  ///   - arrived: Told what arrived, for the banner: the first item's name and how many were dropped together.
   /// - Throws: ``LinkError/closed`` when the viewer leaves, ``LinkError/garbled`` when it sends what only this Mac may.
   static func run(
     _ link: Link,
@@ -31,7 +36,10 @@ enum HostSession {
     posting: Posting,
     mayControl: Bool,
     pause: @escaping @Sendable (Duration) async throws -> Void,
-    ended: AsyncStream<Void>
+    ended: AsyncStream<Void>,
+    told: @escaping @Sendable (Notice) async -> Void,
+    landing: Landing = .refusing,
+    arrived: @escaping @Sendable (String, Int) async -> Void = { _, _ in }
   ) async throws(LinkError) {
     // Whether input is posted now: set once a second by `followAccessibility`, read for every event.
     let allowed = InputGate(mayControl && posting.mayControl())
@@ -40,19 +48,29 @@ enum HostSession {
     let why: LinkError
     do {
       try await withThrowingTaskGroup(of: Void.self) { group in
-        group.addTask { try await describe(capturing, on: link, pause: pause) }
+        group.addTask { try await describe(capturing, on: link, pause: pause, told: told) }
         group.addTask { try await control(link, capturing, show: { show.yield($0) }) }
-        group.addTask { try await start(viewports, capturing, posting, on: link, gate: allowed) }
+        group.addTask { try await start(viewports, capturing, posting, on: link, gate: allowed, told: told) }
         group.addTask { try await input(link, capturing, posting, allowed: allowed) { copy.yield() } }
-        group.addTask { try await clipboard(copies, posting, on: link) }
+        group.addTask { try await clipboard(copies, posting, on: link, told: told) }
         group.addTask {
-          try await followAccessibility(link, posting, mayControl: mayControl, allowed: allowed, pause: pause)
+          try await followAccessibility(
+            link,
+            posting,
+            mayControl: mayControl,
+            allowed: allowed,
+            pause: pause,
+            told: told
+          )
         }
         group.addTask { try await send(capturing, on: link) }
         group.addTask { try await probe(link, pause: pause) }
-        group.addTask { try await forward(capturing.notices, on: link) }
-        group.addTask { try await locks(posting.locks, on: link) }
+        group.addTask { try await forward(capturing.notices, on: link, told: told) }
+        group.addTask { try await locks(posting.locks, on: link, gate: allowed, told: told) }
         group.addTask { try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) }
+        group.addTask {
+          await Arrivals.take(link.fileStreams(), landing: landing, posting: posting, gate: allowed, arrived: arrived)
+        }
         defer { group.cancelAll() }
         while try await group.next() != nil {}
       }
@@ -66,6 +84,7 @@ enum HostSession {
     copy.finish()
     await posting.finish()
     await capturing.finish()
+    landing.clear()
     throw why
   }
 
@@ -85,27 +104,32 @@ enum HostSession {
   private static func describe(
     _ capturing: Capturing,
     on link: Link,
-    pause: @escaping @Sendable (Duration) async throws -> Void
+    pause: @escaping @Sendable (Duration) async throws -> Void,
+    told: @Sendable (Notice) async -> Void
   ) async throws(LinkError) {
-    while try await describeOnce(capturing, on: link) == .pictureFailed {
+    while try await describeOnce(capturing, on: link, told: told) == .pictureFailed {
       guard (try? await pause(recheck)) != nil else {
         return
       }
     }
     for await _ in capturing.displayChanges {
-      _ = try await describeOnce(capturing, on: link)
+      _ = try await describeOnce(capturing, on: link, told: told)
     }
   }
 
   // Sends the displays, or the notice of why they couldn't be listed, which it returns.
-  private static func describeOnce(_ capturing: Capturing, on link: Link) async throws(LinkError) -> Notice? {
+  private static func describeOnce(
+    _ capturing: Capturing,
+    on link: Link,
+    told: @Sendable (Notice) async -> Void
+  ) async throws(LinkError) -> Notice? {
     switch await Result(catching: capturing.displays) {
     case .success(let displays):
       try await link.control.send(.displays(displays))
       return nil
     case .failure(let error):
       let notice = notice(for: error)
-      try await link.control.send(.notice(notice))
+      try await say(notice, on: link, told: told)
       return notice
     }
   }
@@ -126,11 +150,12 @@ enum HostSession {
         let reply = ClockReply(answering: probe, received: received, replied: HostTime.now())
         try await link.control.send(.clockReply(reply))
       case .clockReply(let reply):
-        // The round trip on this Mac's clock alone, less the moment the viewer held the probe.
+        // The round trip on this Mac's clock alone, less the moment the viewer held the probe; and the way there,
+        // across the two clocks, which only differences make sense of.
         let now = HostTime.now()
         let held = reply.replied &- reply.received
         if now >= reply.sent, now - reply.sent >= held {
-          capturing.probed(now - reply.sent - held, now)
+          capturing.probed(now - reply.sent - held, reply.received &- reply.sent, now)
         }
       // What only this Mac sends, and pairing, which a viewer may send but only before the session: neither has a
       // place here, which the sender alone can't say.
@@ -148,7 +173,8 @@ enum HostSession {
     _ capturing: Capturing,
     _ posting: Posting,
     on link: Link,
-    gate: InputGate
+    gate: InputGate,
+    told: @Sendable (Notice) async -> Void
   ) async throws(LinkError) {
     for await viewport in viewports where !gate.isWithdrawn {
       switch await Result(catching: { () async throws(HostError) in try await capturing.start(viewport) }) {
@@ -157,7 +183,7 @@ enum HostSession {
         try await link.control.send(.streamStarted(started))
       case .failure(let error):
         Log.picture.error("The picture didn't start: \(String(describing: error), privacy: .public)")
-        try await link.control.send(.notice(notice(for: error)))
+        try await say(notice(for: error), on: link, told: told)
       }
     }
   }
@@ -195,16 +221,17 @@ enum HostSession {
   private static func clipboard(
     _ copies: AsyncStream<Void>,
     _ posting: Posting,
-    on link: Link
+    on link: Link,
+    told: @Sendable (Notice) async -> Void
   ) async throws(LinkError) {
-    var told = false
+    var saidNotAllowed = false
     for await _ in copies {
       switch await posting.copied() {
       case .text(let text):
         try await link.control.send(.clipboard(text))
-      case .notAllowed where !told:
-        told = true
-        try await link.control.send(.notice(.clipboardNotAllowed))
+      case .notAllowed where !saidNotAllowed:
+        saidNotAllowed = true
+        try await say(.clipboardNotAllowed, on: link, told: told)
       default:
         break
       }
@@ -218,19 +245,20 @@ enum HostSession {
     _ posting: Posting,
     mayControl: Bool,
     allowed: InputGate,
-    pause: @escaping @Sendable (Duration) async throws -> Void
+    pause: @escaping @Sendable (Duration) async throws -> Void,
+    told: @Sendable (Notice) async -> Void
   ) async throws(LinkError) {
     guard mayControl else {
-      try await link.control.send(.notice(.watchOnly))
+      try await say(.watchOnly, on: link, told: told)
       return
     }
-    var told = true
+    var said = true
     repeat {
       let now = posting.mayControl()
       allowed.set(now)
-      if now != told {
-        told = now
-        try await link.control.send(.notice(now ? .controlBack : .accessibilityOff))
+      if now != said {
+        said = now
+        try await say(now ? .controlBack : .accessibilityOff, on: link, told: told)
       }
     } while (try? await pause(recheck)) != nil && !Task.isCancelled
   }
@@ -289,12 +317,18 @@ enum HostSession {
     }
   }
 
-  private static func locks(_ locks: AsyncStream<Bool>, on link: Link) async throws(LinkError) {
+  private static func locks(
+    _ locks: AsyncStream<Bool>,
+    on link: Link,
+    gate: InputGate,
+    told: @Sendable (Notice) async -> Void
+  ) async throws(LinkError) {
     var last: Bool?
     for await locked in locks where locked != last {
+      gate.lock(locked)
       // An unlocked screen at the start is the usual case, and says nothing.
       if last != nil || locked {
-        try await link.control.send(.notice(locked ? .locked : .unlocked))
+        try await say(locked ? .locked : .unlocked, on: link, told: told)
       }
       last = locked
     }
@@ -337,10 +371,24 @@ enum HostSession {
     }
   }
 
-  private static func forward(_ notices: AsyncStream<Notice>, on link: Link) async throws(LinkError) {
+  private static func forward(
+    _ notices: AsyncStream<Notice>,
+    on link: Link,
+    told: @Sendable (Notice) async -> Void
+  ) async throws(LinkError) {
     for await notice in notices {
-      try await link.control.send(.notice(notice))
+      try await say(notice, on: link, told: told)
     }
+  }
+
+  // A notice for the viewer, which the shared Mac hears too once it is sent.
+  private static func say(
+    _ notice: Notice,
+    on link: Link,
+    told: @Sendable (Notice) async -> Void
+  ) async throws(LinkError) {
+    try await link.control.send(.notice(notice))
+    await told(notice)
   }
 
   private static func notice(for error: HostError) -> Notice {

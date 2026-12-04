@@ -1,16 +1,28 @@
 import Synchronization
 
 /// Whether a session's input is posted now: set once a second by the session's Accessibility check, read for every
-/// event without asking macOS again, and withdrawn for good when the session is ended from this Mac. A class, as its
-/// `Mutex` can't be copied.
+/// event without asking macOS again, and withdrawn for good when the session is ended from this Mac. It also follows
+/// the lock, for files dropped. A class, as its `Mutex` can't be copied.
 final class InputGate: Sendable {
-  private let state: Mutex<(allowed: Bool, withdrawn: Bool)>
+  private let state: Mutex<(allowed: Bool, withdrawn: Bool, locked: Bool)>
 
   /// Creates the gate.
   ///
   /// - Parameter allowed: Whether input is posted to begin with.
   init(_ allowed: Bool) {
-    state = Mutex((allowed, false))
+    state = Mutex((allowed, false, false))
+  }
+
+  /// Whether the screen is locked.
+  var isLocked: Bool {
+    state.withLock { $0.locked }
+  }
+
+  /// The screen locked or unlocked.
+  ///
+  /// - Parameter locked: Whether it is locked.
+  func lock(_ locked: Bool) {
+    state.withLock { $0.locked = locked }
   }
 
   /// Whether input is posted.

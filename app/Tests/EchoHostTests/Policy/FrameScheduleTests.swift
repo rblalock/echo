@@ -40,15 +40,20 @@ struct FrameScheduleTests {
   @Test("a new stream keeps what was learned of the link, so its first picture isn't the coarsest")
   func restartKeepsLink() {
     var schedule = FrameSchedule(pixels: screen)
-    schedule.probed(20 * millisecond, at: 0)
+    schedule.probed(20 * millisecond, oneWay: 0, at: 0)
     schedule.captured(changed: screen, at: 0)
     _ = schedule.next(at: 0)
     schedule.encoded(id: 1, bytes: 400_000, qp: 44, changed: screen, sharpened: false, key: true, at: 0)
-    // 400 KB in 8 ms beyond the round trip: 50 MB/s.
-    schedule.acknowledged(1, received: 10 * millisecond, at: 28 * millisecond)
+    schedule.acknowledged(1, received: 10 * millisecond, at: 20 * millisecond)
+    schedule.captured(changed: screen, at: 1)
+    _ = schedule.next(at: 20 * millisecond)
+    // A second key frame, so what frames cost isn't learned from it: 4 MB received 160 ms after the first, 25 MB/s.
+    let sent = 20 * millisecond
+    schedule.encoded(id: 2, bytes: 4_000_000, qp: 44, changed: screen, sharpened: false, key: true, at: sent)
+    schedule.acknowledged(2, received: 170 * millisecond, at: 180 * millisecond)
     schedule.restart(pixels: screen)
-    schedule.captured(changed: screen, at: 30 * millisecond)
-    guard case .new(let qp, key: true) = schedule.next(at: 30 * millisecond) else {
+    schedule.captured(changed: screen, at: 200 * millisecond)
+    guard case .new(let qp, key: true) = schedule.next(at: 200 * millisecond) else {
       Issue.record("the new stream's first picture didn't go")
       return
     }

@@ -9,6 +9,4 @@ struct Delivery {
   /// From when it left, on this Mac's clock, to when it arrived, on the viewer's: the clocks differ, so only
   /// differences count, but the way back's jitter isn't in it.
   var delay: UInt64
-  /// Viewer time since the previous frame arrived, when this one was already out by then.
-  var gap: UInt64?
 }

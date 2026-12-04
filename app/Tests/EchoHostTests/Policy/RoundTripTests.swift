@@ -54,6 +54,19 @@ struct RoundTripTests {
     #expect(RoundTrip().jitter == 0)
   }
 
+  @Test("the usual round trip is the least of the last few seconds with the path's swing, though the base moved up")
+  func usual() {
+    var roundTrip = RoundTrip()
+    #expect(roundTrip.usual == nil)
+    // One probe in five on the least, the rest held by a radio: four slow in a row move the base up to them.
+    for index: UInt64 in 0..<20 {
+      let trip = index % 5 == 0 ? 5 : 105 + index
+      roundTrip.heard(trip * Self.millisecond, at: index * 250 * Self.millisecond)
+    }
+    #expect(roundTrip.base.map { $0 > 100 * Self.millisecond } == true)
+    #expect(roundTrip.usual == 119 * Self.millisecond)
+  }
+
   private static func swing(_ trips: [UInt64]) -> UInt64 {
     var roundTrip = RoundTrip()
     for (index, trip) in trips.enumerated() {

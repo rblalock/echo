@@ -20,6 +20,16 @@ struct HostSessionTests {
     return message.stamped(HostTime.now())
   }
 
+  // Whether a clock probe sent now is answered, which only a running session does.
+  private static func answered(probe id: UInt32, on viewer: Link) async throws -> Bool {
+    try await viewer.control.send(.clockProbe(ClockProbe(id: id, sent: 42)))
+    while true {
+      if case .clockReply(let reply) = try await viewer.control.receive(), reply.id == id {
+        return true
+      }
+    }
+  }
+
   @Test("a clock probe is answered with its id and send time, and times from this Mac's clock")
   func clockReply() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
@@ -30,7 +40,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     try await viewer.control.send(.clockProbe(ClockProbe(id: 7, sent: 42)))
     var reply: ClockReply?
@@ -45,6 +56,32 @@ struct HostSessionTests {
     _ = await session
   }
 
+  @Test("a file the session has nowhere to land is refused, and the session goes on")
+  func fileStreamEnded() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in }
+    )
+    // Answered once the session runs, so the stream comes to the session, not before it.
+    #expect(try await Self.answered(probe: 7, on: viewer))
+    let stream = try await viewer.openFileStream()
+    let offer = try #require(FileOffer(purpose: .dropped, items: 1, bytes: 5, name: "notes.txt"))
+    try? await stream.send(.offer(offer))
+    #expect(try await stream.next() == .refuse(.cantUseFolder))
+    #expect(try await stream.next() == nil)
+    await stream.end()
+    #expect(try await Self.answered(probe: 8, on: viewer))
+    close()
+    _ = await session
+  }
+
   @Test("the displays go first, and again whenever they change")
   func displaysAgain() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
@@ -55,7 +92,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     var described = 0
     while described < 2 {
@@ -82,7 +120,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: ended
+      ended: ended,
+      told: { _ in }
     )
     end.finish()
     var told = false
@@ -109,7 +148,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     try await viewer.control.send(.keyFrameRequest(KeyFrameRequest(generation: 3)))
     await eventually { screen.keyFrames.withLock { $0 } == [3] }
@@ -130,7 +170,8 @@ struct HostSessionTests {
         posting: FakeHands().posting,
         mayControl: true,
         pause: ManualClock.never,
-        ended: AsyncStream { _ in }
+        ended: AsyncStream { _ in },
+        told: { _ in }
       )
     }
     #expect(screen.finished.withLock { $0 })
@@ -147,7 +188,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: { try await clock.sleep(for: $0) },
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     // The probes and the Accessibility check wait on the clock.
     await eventually { clock.sleeping == 2 }
@@ -176,7 +218,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     guard case .displays = try await viewer.control.receive() else {
       Issue.record("no displays")
@@ -210,7 +253,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     screen.send(isKey: true, units: Data(count: Lane.video.longest + 1))
     screen.send(isKey: true)
@@ -230,7 +274,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     screen.stop(with: .pictureFailed)
     var notice: Notice?
@@ -254,7 +299,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     // Stamped as a viewer stamps them, so they arrive fresh whatever the clock reads.
     let key = InputMessage.key(try #require(Key(code: 1, down: true, modifiers: .command)))
@@ -280,7 +326,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     let now = HostTime.now()
     let fresh = InputMessage.key(try #require(Key(code: 1, down: true, modifiers: [])))
@@ -308,7 +355,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     let key = try #require(Key(code: 1, down: true, modifiers: []))
     try await viewer.input.send(Self.fresh(key))
@@ -338,7 +386,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: false,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     let key = try #require(Key(code: 1, down: true, modifiers: []))
     try await viewer.input.send(Self.fresh(key))
@@ -368,7 +417,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: true,
       pause: { _ in await Task.yield() },
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     let key = try #require(Key(code: 1, down: true, modifiers: []))
     try await viewer.input.send(Self.fresh(key))
@@ -399,7 +449,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     hands.lock(true)
     hands.lock(false)
@@ -426,7 +477,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     var received: [ControlMessage] = []
     for _ in 0..<3 {
@@ -463,7 +515,8 @@ struct HostSessionTests {
       posting: hands.posting,
       mayControl: false,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     try await viewer.input.send(.letGo(LetGo()))
     var message = try await viewer.control.receive()
@@ -485,7 +538,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: false,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     var notice: Notice?
     while notice == nil {
@@ -494,6 +548,35 @@ struct HostSessionTests {
       }
     }
     #expect(notice == .watchOnly)
+    close()
+    _ = await session
+  }
+
+  @Test("a session tells its service each notice it sends, once sent")
+  func tellsService() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    let told = Mutex<[Notice]>([])
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands(allowed: false).posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in }
+    ) { notice in
+      told.withLock { $0.append(notice) }
+    }
+    screen.stop(with: .screenRecordingOff)
+    var sent: Set<Notice> = []
+    while sent.count < 2 {
+      if case .notice(let notice) = try await viewer.control.receive() {
+        sent.insert(notice)
+      }
+    }
+    await eventually { told.withLock { $0.count } == 2 }
+    #expect(sent == [.screenRecordingOff, .accessibilityOff])
+    #expect(Set(told.withLock { $0 }) == sent)
     close()
     _ = await session
   }
@@ -510,7 +593,8 @@ struct HostSessionTests {
       posting: FakeHands().posting,
       mayControl: true,
       pause: { try await clock.sleep(for: $0) },
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     var failed = false
     while !failed {
