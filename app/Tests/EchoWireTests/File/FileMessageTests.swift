@@ -111,4 +111,89 @@ struct FileMessageTests {
       try FileMessage.decode(kind: 9, body: Data())
     }
   }
+
+  // A block's body as raw bytes, whatever its fields hold.
+  private static func blockBody(method: UInt8, unpacked: Int, packed: Int, after: [UInt8] = []) -> Data {
+    let little: (Int) -> [UInt8] = { value in [0, 8, 16, 24].map { UInt8(truncatingIfNeeded: value >> $0) } }
+    return Data([method] + little(unpacked) + little(packed) + after)
+  }
+
+  @Test("a block names a known method, unpacks to 6 to 1,048,656 bytes and is packed to fewer, made or read")
+  func blockFields() throws {
+    #expect(FileBlock(method: .lzfse, unpacked: 5, packed: 1) == nil)
+    #expect(FileBlock(method: .lzfse, unpacked: FileBlock.longest + 1, packed: 1) == nil)
+    for packed in [0, 100, 101] {
+      #expect(FileBlock(method: .lzma, unpacked: 100, packed: packed) == nil)
+    }
+    let shortest = try #require(FileBlock(method: .lzfse, unpacked: 6, packed: 5))
+    let longest = try #require(FileBlock(method: .lzma, unpacked: FileBlock.longest, packed: 1))
+    for block in [shortest, longest] {
+      let body = FileMessage.block(block)
+        .encoded()
+        .dropFirst(Framing.headerSize)
+      #expect(try FileMessage.decode(kind: FileBlock.kind, body: body) == .block(block))
+    }
+    let bad = [
+      Self.blockBody(method: 0, unpacked: 100, packed: 10), Self.blockBody(method: 3, unpacked: 100, packed: 10),
+      Self.blockBody(method: 1, unpacked: 5, packed: 1),
+      Self.blockBody(method: 1, unpacked: FileBlock.longest + 1, packed: 10),
+      Self.blockBody(method: 1, unpacked: 100, packed: 0), Self.blockBody(method: 1, unpacked: 100, packed: 100),
+      Self.blockBody(method: 1, unpacked: 100, packed: 101),
+    ]
+    for body in bad {
+      #expect(throws: WireError.unknownValue) {
+        try FileMessage.decode(kind: FileBlock.kind, body: body)
+      }
+    }
+    #expect(throws: WireError.leftover(1)) {
+      try FileMessage.decode(
+        kind: FileBlock.kind,
+        body: Self.blockBody(method: 1, unpacked: 100, packed: 10, after: [0])
+      )
+    }
+  }
+
+  // A folder's entry and a file's, with two pieces of data.
+  private static func held() throws -> [FileMessage] {
+    let folder = try #require(FileEntry(path: try Self.path("p"), changed: 1, item: .folder))
+    let file = try #require(FileEntry(path: try Self.path("p", "a"), changed: 2, item: .file(size: 6, runs: true)))
+    return [
+      .entry(folder), .entry(file), .data(try #require(FileData(Data("abc".utf8)))),
+      .data(try #require(FileData(Data("def".utf8)))),
+    ]
+  }
+
+  @Test("a block's bytes are whole entries and data, one after another, and read back as written")
+  func blockMessages() throws {
+    let messages = try Self.held()
+    let bytes = FileBlock.bytes(of: messages)
+    #expect(bytes == messages.reduce(Data()) { $0 + $1.encoded() })
+    #expect(try FileBlock.messages(in: bytes) == messages)
+  }
+
+  @Test("a block that holds another kind, half a message, a length past its end or a byte left over can't be read")
+  func blockMessagesRefused() throws {
+    let messages = try Self.held()
+    let inner = FileMessage.block(try #require(FileBlock(method: .lzfse, unpacked: 100, packed: 10)))
+    let others: [FileMessage] = [
+      .done, .credit(try #require(FileCredit(bytes: 1))), .failed(.cancelled), inner,
+      .packed(try #require(FilePacked(Data([1])))),
+    ]
+    for other in others {
+      let bytes = FileBlock.bytes(of: messages + [other])
+      #expect(throws: WireError.self) {
+        try FileBlock.messages(in: bytes)
+      }
+    }
+    let last = FileBlock.bytes(of: [messages[3]])
+    let before = FileBlock.bytes(of: Array(messages.prefix(3)))
+    for cut in [1, 4, 5, last.count - 1] {
+      #expect(throws: WireError.truncated) {
+        try FileBlock.messages(in: before + last.prefix(cut))
+      }
+    }
+    #expect(throws: WireError.self) {
+      try FileBlock.messages(in: FileBlock.bytes(of: messages) + Data([0]))
+    }
+  }
 }

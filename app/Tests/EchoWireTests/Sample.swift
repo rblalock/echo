@@ -115,6 +115,9 @@ struct Sample: Sendable, CustomTestStringConvertible {
     Sample("file-packed") {
       FileMessage.packed(try #require(FilePacked(Data("bvx-".utf8) + Data([5, 0, 0, 0]) + Data("hellobvx$".utf8))))
     },
+    Sample("file-block") {
+      FileMessage.block(try #require(FileBlock(method: .lzma, unpacked: 1_048_656, packed: 262_144)))
+    },
   ]
 
   // 2025-12-04, in seconds since 1970.

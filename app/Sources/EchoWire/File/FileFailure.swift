@@ -9,8 +9,8 @@ public enum FileFailure: UInt8, WireMessage {
   /// The receiver ran out of room.
   case noRoom = 4
   /// A message broke the transfer's rules: more than was offered, a path whose folder hasn't come, a second entry at
-  /// one path, one under a link, data past a file's size or past the credit, or a packed file that doesn't unpack to
-  /// exactly its size.
+  /// one path, one under a link, data past a file's size or past the credit, or a block that doesn't unpack to exactly
+  /// its length, or holds anything but whole entries and data.
   case badEntry = 5
 
   static let kind: UInt8 = 8

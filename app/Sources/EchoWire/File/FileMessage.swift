@@ -1,6 +1,6 @@
 /// Every message the file lane carries. One stream is one transfer: the sender offers, the receiver accepts or refuses;
-/// then entries, each file's data or packed slices, and done, under the receiver's credit; then the receiver says where
-/// it landed. Either Mac may fail it at any time.
+/// then entries and each file's data, as they are or packed in blocks, and done, under the receiver's credit; then the
+/// receiver says where it landed. Either Mac may fail it at any time.
 public enum FileMessage: Sendable, Equatable {
   /// What is coming, from the sender.
   case offer(FileOffer)
@@ -12,8 +12,10 @@ public enum FileMessage: Sendable, Equatable {
   case entry(FileEntry)
   /// The next bytes of the file before, from the sender.
   case data(FileData)
-  /// The next bytes of the packed file before, from the sender.
+  /// The next bytes of the block before, from the sender.
   case packed(FilePacked)
+  /// A packed block of entries and data, whose bytes follow, from the sender.
+  case block(FileBlock)
   /// Everything offered was sent.
   case done
   /// What became of what arrived, from the receiver.
