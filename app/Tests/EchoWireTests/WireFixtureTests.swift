@@ -4,9 +4,23 @@ import Testing
 
 struct WireFixtureTests {
   // Written from the wire's description alone, by a second encoder, so the Swift one is checked against it.
-  private static func folder() throws -> URL {
+  private static func folder(_ version: String = "v3") throws -> URL {
     try #require(Bundle.module.resourceURL)
-      .appending(path: "Fixtures/v2")
+      .appending(path: "Fixtures/\(version)")
+  }
+
+  // Version 2's hello and welcome, as its Macs still send them: only these two of its messages are kept.
+  @Test(
+    "a hello and a welcome from a version 2 Mac read as another version, so either Mac can say which to update",
+    arguments: ["control-hello", "control-welcome"]
+  )
+  func versionTwo(_ name: String) throws {
+    let folder = try Self.folder("v2")
+    let bytes = try Data(contentsOf: folder.appending(path: "\(name).bin"))
+    let (_, kind) = try Framing.header(bytes.prefix(Framing.headerSize), on: .control)
+    #expect(throws: WireError.otherVersion(2)) {
+      try ControlMessage.decode(kind: kind, body: bytes.dropFirst(Framing.headerSize))
+    }
   }
 
   @Test("every message is exactly its fixture's bytes and reads back from them", arguments: Sample.all)

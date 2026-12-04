@@ -39,7 +39,7 @@ Four things decide every change, in this order when they conflict:
   the app, terminal input and drawing in the terminal. A front end draws through `EchoViewer`'s `PictureSink` and
   sends `EchoWire`'s input messages, so nothing below level 3 knows which one it serves.
 - `EchoWire` is pure: no IO, no framework but Foundation. A change to a message's bytes raises the
-  version, writes its fixtures into `app/Tests/EchoWireTests/Fixtures/` (by `internal/fixtures/wire/make-v2.py` or
+  version, writes its fixtures into `app/Tests/EchoWireTests/Fixtures/` (by `internal/fixtures/wire/make-v3.py` or
   its successor, from `internal/docs/wire.md` alone), and updates `internal/docs/wire.md`, in the same change. What
   `internal/docs/wire.md` lists under "Never changing" never changes.
 - A value that can't go on the wire can't be made: messages check their fields when they are built.

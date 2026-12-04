@@ -79,7 +79,46 @@ struct Sample: Sendable, CustomTestStringConvertible {
     Sample("input-let-go") { InputMessage.letGo(LetGo()) },
     Sample("control-clipboard") { ControlMessage.clipboard(try #require(ClipboardText("hi é\n"))) },
     Sample("input-clipboard") { InputMessage.clipboard(try #require(ClipboardText("hi é\n"))) },
+    Sample("file-offer") {
+      FileMessage.offer(
+        try #require(
+          FileOffer(purpose: .dropped, x: 32768, y: 16384, items: 3, bytes: 5_000_000_123, name: "report.pdf")
+        )
+      )
+    },
+    Sample("file-accept") { FileMessage.accept },
+    Sample("file-refuse") { FileMessage.refuse(.noRoom) },
+    Sample("file-entry-file") {
+      FileMessage.entry(
+        try #require(FileEntry(path: try path("project", "run.sh"), changed: changed, item: .file(size: 5, runs: true)))
+      )
+    },
+    Sample("file-entry-folder") {
+      FileMessage.entry(try #require(FileEntry(path: try path("project"), changed: changed, item: .folder)))
+    },
+    Sample("file-entry-link") {
+      FileMessage.entry(
+        try #require(
+          FileEntry(
+            path: try path("project", "docs", "latest"),
+            changed: changed,
+            item: .link(up: 1, path: try path("run.sh"))
+          )
+        )
+      )
+    },
+    Sample("file-data") { FileMessage.data(try #require(FileData(Data("hello".utf8)))) },
+    Sample("file-done") { FileMessage.done },
+    Sample("file-landed") { FileMessage.landed(FileLanding(outcome: .opened, name: "report 2.pdf")) },
+    Sample("file-failed") { FileMessage.failed(.cancelled) },
+    Sample("file-credit") { FileMessage.credit(try #require(FileCredit(bytes: 65536))) },
+    Sample("file-packed") {
+      FileMessage.packed(try #require(FilePacked(Data("bvx-".utf8) + Data([5, 0, 0, 0]) + Data("hellobvx$".utf8))))
+    },
   ]
+
+  // 2025-12-04, in seconds since 1970.
+  private static let changed: UInt64 = 1_764_806_400
 
   let name: String
   let lane: Lane
@@ -98,6 +137,10 @@ struct Sample: Sendable, CustomTestStringConvertible {
       return message.encoded()
     }
     readsBack = { kind, body in try Message.decode(kind: kind, body: body) == make() }
+  }
+
+  private static func path(_ parts: String...) throws -> WirePath {
+    try #require(WirePath(parts))
   }
 
   private static func bytes(_ first: UInt8) -> PairingBytes {

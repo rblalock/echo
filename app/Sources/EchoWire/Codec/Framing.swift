@@ -33,6 +33,20 @@ public enum Framing {
     return writer.data
   }
 
+  /// A message of a kind that has no body: its header alone.
+  static func encode(kind: UInt8) -> Data {
+    var writer = ByteWriter(capacity: headerSize)
+    writer.u32(0)
+    writer.u8(kind)
+    return writer.data
+  }
+
+  /// Checks that the body of a message with no fields is empty.
+  static func decodeEmpty(_ body: Data) throws(WireError) {
+    let reader = ByteReader(body)
+    try reader.finish()
+  }
+
   /// A body read as exactly one message.
   static func decode<Message: WireMessage>(_ type: Message.Type, from body: Data) throws(WireError) -> Message {
     var reader = ByteReader(body)
