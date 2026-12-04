@@ -15,7 +15,8 @@ public enum LinkDialer {
   ///   - identity: This Mac's certificate.
   ///   - expecting: The key it was paired with, or nil to accept any key while pairing.
   ///   - limit: How long to try, five seconds unless said: enough for a handshake across the world and back on a slow
-  ///     link, short enough that a Mac that isn't there is reported while the person still waits.
+  ///     link, short enough that a Mac that isn't there is reported while the person still waits. From four seconds,
+  ///     a connection that hasn't opened by half of it is tried once more, afresh.
   /// - Returns: The link.
   /// - Throws: ``LinkError/otherKey(_:)`` when it answers with another key than `expecting`;
   ///   ``LinkError/unreachable(_:)`` when it doesn't answer in time; ``LinkError/closed`` when the connection ends
@@ -26,6 +27,30 @@ public enum LinkDialer {
     identity: Identity,
     expecting: KeyHash?,
     within limit: Duration = .seconds(5)
+  ) async throws(LinkError) -> Link {
+    guard limit >= retriedFrom else {
+      return try await attempt(address, name: name, identity: identity, expecting: expecting, within: limit)
+    }
+    let first = limit / 2
+    do {
+      return try await attempt(address, name: name, identity: identity, expecting: expecting, within: first)
+    } catch .unreachable {
+      return try await attempt(address, name: name, identity: identity, expecting: expecting, within: limit - first)
+    }
+  }
+
+  // A dial this long tries twice, the second time on a fresh connection from a new port. Seen on macOS 26.2 over
+  // Tailscale: a handshake whose first packets came 600 ms late, as the shared Mac's Wi-Fi woke, was split by the
+  // shared Mac across seven half-open connections from the one port, so none finished and the dial ran out at 5 s; a
+  // new dial a few seconds later finished in 50 ms. A working handshake takes a round trip or two, well within half.
+  private static let retriedFrom = Duration.seconds(4)
+
+  private static func attempt(
+    _ address: String,
+    name: String,
+    identity: Identity,
+    expecting: KeyHash?,
+    within limit: Duration
   ) async throws(LinkError) -> Link {
     let ending = Ending()
     // Told when the Mac presents a key other than the pinned one, so the dial ends at once and the person is told
@@ -65,6 +90,12 @@ public enum LinkDialer {
         input: input,
         video: video,
         ending: ending,
+        opening: { () async throws(LinkError) -> SideStream<FileMessage> in
+          try await withDeadline(LinkParameters.sideLimit, failure: .notOpened, pause: pause) {
+            () async throws(LinkError) -> SideStream<FileMessage> in
+            try await SideStream<FileMessage>.open(on: connection) { !ending.hasEnded && connection.state == .ready }
+          }
+        },
         quiet: { connection.keepalive = .off }
       )
     }
