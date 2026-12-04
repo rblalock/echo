@@ -362,7 +362,8 @@ public actor Transfers {
         }
       },
       unread: { [weak self] in self?.unread() ?? SidePace().unread },
-      cancelled: { [weak self] in self?.isCancelled ?? true }
+      cancelled: { [weak self] in self?.isCancelled ?? true },
+      rate: { [weak self] in self?.rate() ?? SidePace().bytesPerSecond }
     )
   }
 
@@ -377,6 +378,10 @@ public actor Transfers {
 
   private nonisolated func unread() -> Int {
     pace.withLock { $0.unread }
+  }
+
+  private nonisolated func rate() -> Int {
+    pace.withLock { $0.bytesPerSecond }
   }
 
   private nonisolated func paced(_ bytes: Int) -> UInt64 {

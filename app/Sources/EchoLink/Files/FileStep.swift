@@ -1,0 +1,64 @@
+import EchoWire
+import Foundation
+
+/// What the maker hands the sender, in the order it goes on the lane.
+enum FileStep: Sendable, Equatable {
+  /// One thing that goes as it is.
+  enum Part: Sendable, Equatable {
+    /// An entry.
+    case entry(FileEntry)
+    /// Bytes of the file whose entry came before: a run of its data, cut again into data as the pace says.
+    case bytes(Data)
+  }
+
+  /// Entries and file bytes that go as they are, and the bytes they come to on the lane.
+  case plain([Part], size: Int)
+  /// A block's header and its packed bytes, and how many bytes of files it holds.
+  case packed(FileBlock, Data, files: Int)
+  /// A file couldn't be read, or ended before its size: the transfer fails here, after the steps handed on before; the
+  /// block being filled is dropped, as nothing of a failed transfer is kept.
+  case unreadable
+
+  /// The bytes it holds, which the way ahead bounds.
+  var size: Int {
+    switch self {
+    case .plain(_, let size): size
+    case .packed(_, let bytes, _): bytes.count
+    case .unreadable: 0
+    }
+  }
+
+  /// Adds a part, joining file bytes to the run before them, so data between two entries is one run of bytes.
+  ///
+  /// - Parameters:
+  ///   - part: The part.
+  ///   - parts: The parts so far.
+  static func add(_ part: Part, to parts: inout [Part]) {
+    guard case .bytes(let more) = part, case .bytes = parts.last, case .bytes(var run) = parts.removeLast() else {
+      parts.append(part)
+      return
+    }
+    // Taken out first, so the run is appended to in place rather than copied whole for each piece.
+    run.append(more)
+    parts.append(.bytes(run))
+  }
+
+  /// Entries and data as parts, each run of data between two entries joined.
+  ///
+  /// - Parameter messages: The messages.
+  /// - Returns: The parts; nil when a message is neither an entry nor data.
+  static func parts(of messages: [FileMessage]) -> [Part]? {
+    var parts: [Part] = []
+    for message in messages {
+      switch message {
+      case .entry(let entry):
+        add(.entry(entry), to: &parts)
+      case .data(let data):
+        add(.bytes(data.bytes), to: &parts)
+      case .offer, .accept, .refuse, .packed, .block, .done, .landed, .failed, .credit:
+        return nil
+      }
+    }
+    return parts
+  }
+}

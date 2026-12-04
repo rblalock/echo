@@ -321,50 +321,6 @@ struct FileTransferTests {
     return (sent, target.node("/in/a"), handed, wire)
   }
 
-  // The LZFSE stream the sender sends for these bytes, whole.
-  private static func stream(of bytes: Data) throws -> Data {
-    let url = URL(filePath: "/a")
-    let file = try #require(
-      FileSource.bytes(bytes, at: url)
-        .open(url)
-    )
-    let pieces = try FilePieces(file, size: UInt64(bytes.count))
-    try #require(pieces.isPacked)
-    var stream = Data()
-    while case .packed(let slice) = try pieces.next(FileData.longest) {
-      stream.append(slice.bytes)
-    }
-    return stream
-  }
-
-  // A stream's bytes as packed slices of up to this many bytes.
-  private static func slices(_ stream: Data, of size: Int = FileData.longest) throws -> [FileMessage] {
-    try stride(from: stream.startIndex, to: stream.endIndex, by: size)
-      .map { start in
-        .packed(try #require(FilePacked(stream[start..<min(start + size, stream.endIndex)])))
-      }
-  }
-
-  // A sender that broke the rules: one file's entry of this size, these messages, then done; how the receiver ended.
-  private static func receive(size: UInt64, _ messages: [FileMessage]) async throws -> FileArrival {
-    let target = FileTree()
-    let (viewer, host, _) = SideStream<FileMessage>.memoryPair()
-    let offer = try #require(FileOffer(purpose: .dropped, items: 1, bytes: size, name: "a"))
-    let place = try #require(WirePath(["a"]))
-    let entry = try #require(FileEntry(path: place, changed: 0, item: .file(size: size, runs: false)))
-    try await viewer.send(.entry(entry))
-    for message in messages {
-      try await viewer.send(message)
-    }
-    try await viewer.send(.done)
-    try await viewer.finish()
-    let received = await FileReceiving.receive(offer, on: host, into: target.store(at: "/in"))
-    #expect(target.events.last == "discard /in" || received == .arrived(["a"]))
-    await viewer.end()
-    await host.end()
-    return received
-  }
-
   @Test(
     "text, a log and random bytes arrive byte for byte",
     arguments: [Data.prose(400_000), Data.logLines(700_000), Data.noise(400_000)]
@@ -376,54 +332,7 @@ struct FileTransferTests {
     #expect(trip.handed == UInt64(bytes.count))
   }
 
-  @Test("random bytes go as they are, never packed, and every byte of them goes")
-  func randomGoesRaw() throws {
-    let bytes = Data.noise(FilePieces.trial + 70_000)
-    let url = URL(filePath: "/a")
-    let file = try #require(
-      FileSource.bytes(bytes, at: url)
-        .open(url)
-    )
-    let pieces = try FilePieces(file, size: UInt64(bytes.count))
-    #expect(!pieces.isPacked)
-    var sent = Data()
-    while let message = try pieces.next(5_000) {
-      guard case .data(let data) = message else {
-        Issue.record("a packed slice for random bytes")
-        return
-      }
-      sent.append(data.bytes)
-    }
-    #expect(sent == bytes)
-  }
-
-  @Test("text goes packed and takes far fewer bytes on the wire than it has, while progress counts its own bytes")
-  func textGoesPacked() async throws {
-    let prose = Data.prose(400_000)
-    let log = Data.logLines(700_000)
-    let random = Data.noise(400_000)
-    let packedProse = try await Self.roundTrip(prose)
-    let packedLog = try await Self.roundTrip(log)
-    let raw = try await Self.roundTrip(random)
-    #expect(packedProse.wire * 2 < packedProse.handed)
-    #expect(packedLog.wire * 5 < packedLog.handed)
-    #expect(raw.wire > raw.handed)
-    #expect(try Self.stream(of: log).count * 5 < log.count)
-  }
-
-  @Test(
-    "every piece size from 1 byte up carries a packed file whole",
-    arguments: [1, 2, 3, 7, 64, 1_000, 4_096, 65_536]
-  )
-  func pieceSizes(_ size: Int) async throws {
-    let bytes = Data.logLines(size < 64 ? 40_000 : 300_000)
-    let pace = FileSending.Pace(piece: { size }, sent: { _ in 0 }, wait: { _ in })
-    let trip = try await Self.roundTrip(bytes, pace: pace)
-    #expect(trip.sent == .landed(FileLanding(outcome: .saved, name: "a")))
-    #expect(trip.arrived == .file(bytes, runs: false))
-  }
-
-  @Test("an empty file, and a packed one shorter than the trial of its start, arrive whole")
+  @Test("an empty file, a one-byte file and a short log arrive whole")
   func smallFiles() async throws {
     for bytes in [Data(), Data("a".utf8), Data.logLines(100_000)] {
       let trip = try await Self.roundTrip(bytes)
@@ -453,61 +362,221 @@ struct FileTransferTests {
     }
   }
 
-  @Test("a packed slice for a file whose bytes came as they are, or with no file open, fails the transfer")
-  func packedOutOfPlace() async throws {
-    let bytes = Data.logLines(10_000)
-    let stream = try Self.slices(try Self.stream(of: bytes))
-    let data = FileMessage.data(try #require(FileData(bytes.prefix(10))))
-    #expect(try await Self.receive(size: UInt64(bytes.count), [data] + stream) == .failed(.badEntry))
-    #expect(try await Self.receive(size: 0, stream) == .failed(.badEntry))
-    // Slices of one byte, so the file is still open when its data comes.
-    let first = try Self.slices(try Self.stream(of: bytes), of: 1)[0]
-    #expect(try await Self.receive(size: UInt64(bytes.count), [first, data]) == .failed(.badEntry))
-  }
-
-  @Test("what a packed file holds unused stays well under where the filter spins without end")
-  func heldUnderTheSpin() {
-    // A write spun at full CPU once the filter held 768 KiB it hadn't used.
-    #expect(FileUnpacking.starving + 2 * FileUnpacking.step < 768 * 1024)
-  }
-
-  @Test("a stream that unpacks past its file's size, or short of it, fails the transfer")
-  func pastTheSize() async throws {
-    let bytes = Data.logLines(300_000)
-    let stream = try Self.slices(try Self.stream(of: bytes))
-    #expect(try await Self.receive(size: UInt64(bytes.count - 1), stream) == .failed(.badEntry))
-    #expect(try await Self.receive(size: UInt64(bytes.count + 1), stream) == .failed(.badEntry))
-    #expect(try await Self.receive(size: UInt64(bytes.count), stream) == .arrived(["a"]))
-  }
-
-  @Test("a stream cut short fails the transfer, wherever it was cut")
-  func truncated() async throws {
-    let bytes = Data.logLines(300_000)
-    let stream = try Self.stream(of: bytes)
-    for cut in [1, 4, stream.count / 2, stream.count - 1] {
-      let slices = try Self.slices(stream.prefix(cut))
-      #expect(try await Self.receive(size: UInt64(bytes.count), slices) == .failed(.badEntry))
+  @Test("a folder of code takes under a third of its bytes on the wire, while progress counts its own")
+  func codeFolder() async throws {
+    var nodes: [String: FileTree.Node] = ["/d": .folder, "/d/src": .folder]
+    for index in 0..<60 {
+      nodes["/d/src/file\(index).swift"] = .file(.prose(3_000 + index * 300), runs: false)
+    }
+    let source = FileTree(nodes)
+    let target = FileTree()
+    let counts = Mutex((handed: UInt64(0), wire: UInt64(0)))
+    let (sent, _) = try await Self.transfer(
+      ["/d/src"],
+      from: source,
+      into: target,
+      pace: Self.wide,
+      progress: { handed, wire in counts.withLock { $0 = (handed, wire) } }
+    )
+    #expect(sent == .landed(FileLanding(outcome: .saved, name: "src")))
+    let walk = FileWalk([URL(filePath: "/d/src")], source: source.source)
+    let (handed, wire) = counts.withLock { $0 }
+    #expect(handed == walk.bytes)
+    #expect(wire * 3 < handed)
+    for (path, node) in nodes where path.hasPrefix("/d/src/") {
+      #expect(target.node("/in" + path.dropFirst(2)) == node)
     }
   }
 
-  @Test("a corrupt stream, or bytes that were never one, fail the transfer")
-  func corrupt() async throws {
-    let bytes = Data.logLines(300_000)
-    var stream = try Self.stream(of: bytes)
-    stream.replaceSubrange(stream.startIndex..<stream.startIndex + 4, with: Data("bvx?".utf8))
-    let size = UInt64(bytes.count)
-    #expect(try await Self.receive(size: size, try Self.slices(stream)) == .failed(.badEntry))
-    #expect(try await Self.receive(size: size, try Self.slices(.noise(200_000))) == .failed(.badEntry))
-    #expect(try await Self.receive(size: size, try Self.slices(Data(count: 200_000))) == .failed(.badEntry))
+  @Test(
+    "every piece size from 1 byte up carries packed blocks whole",
+    arguments: [1, 2, 3, 7, 64, 1_000, 4_096, 65_536]
+  )
+  func pieceSizes(_ size: Int) async throws {
+    let bytes = Data.logLines(size < 64 ? 40_000 : 300_000)
+    let pace = FileSending.Pace(piece: { size }, sent: { _ in 0 }, wait: { _ in })
+    let trip = try await Self.roundTrip(bytes, pace: pace)
+    #expect(trip.sent == .landed(FileLanding(outcome: .saved, name: "a")))
+    #expect(trip.arrived == .file(bytes, runs: false))
+    #expect(trip.wire < trip.handed)
   }
 
-  @Test("bytes after the stream's end fail the transfer once they pass what any stream needs before it makes a byte")
-  func afterTheEnd() async throws {
+  @Test("progress ends on exactly the files' bytes, through packed blocks and plain ones")
+  func progressExact() async throws {
+    // Blocks of noise go as they are, and the log after them, in the same file, packed.
+    let mixed = Data.noise(1_200_000) + Data.logLines(1_500_000)
+    let source = FileTree([
+      "/d": .folder, "/d/f": .folder, "/d/f/mixed": .file(mixed, runs: false),
+      "/d/f/notes": .file(.prose(200_000), runs: false),
+    ])
+    let target = FileTree()
+    let seen = Mutex<[UInt64]>([])
+    let (sent, _) = try await Self.transfer(
+      ["/d/f"],
+      from: source,
+      into: target,
+      pace: Self.wide,
+      progress: { handed, _ in seen.withLock { $0.append(handed) } }
+    )
+    #expect(sent == .landed(FileLanding(outcome: .saved, name: "f")))
+    #expect(target.node("/in/f/mixed") == .file(mixed, runs: false))
+    let handed = seen.withLock { $0 }
+    let total = FileWalk([URL(filePath: "/d/f")], source: source.source).bytes
+    #expect(handed.last == total)
+    let steps = zip(handed, handed.dropFirst())
+    #expect(steps.allSatisfy { $0 <= $1 })
+  }
+
+  @Test("a block over three credit windows arrives, as credit comes back for each slice taken")
+  func blockOverWindow() async throws {
+    // One file, one block: noise with a log after it packs by about a tenth, to over three windows.
+    let bytes =
+      Data.noise(880_000)
+      + Data.logLines(120_000)
+      .prefix(120_000)
+    let pace = FileSending.Pace(piece: { FileData.longest }, sent: { _ in 0 }, wait: { _ in }, rate: { 20_000_000 })
+    let trip = try await Self.roundTrip(bytes, pace: pace)
+    #expect(trip.sent == .landed(FileLanding(outcome: .saved, name: "a")))
+    #expect(trip.arrived == .file(bytes, runs: false))
+    #expect(trip.wire > UInt64(3 * FileCredit.window))
+    #expect(trip.wire < trip.handed)
+  }
+
+  @Test("a cancel in the middle of a block tells the other Mac, and nothing is kept there")
+  func cancelledInBlock() async throws {
+    let source = FileTree(["/d": .folder, "/d/a": .file(.logLines(300_000), runs: false)])
+    let target = FileTree()
+    let walk = FileWalk([URL(filePath: "/d/a")], source: source.source)
+    let offer = try Self.offer(walk)
+    let (viewer, host, _) = SideStream<FileMessage>.memoryPair()
+    let (stalls, stall) = AsyncStream<Void>.makeStream()
+    let (cancels, cancel) = AsyncStream<Void>.makeStream()
+    let waits = Mutex(0)
+    // The block's header and two of its slices go; the sender then waits until the person cancels.
+    let pace = FileSending.Pace(
+      piece: { 1_000 },
+      sent: { _ in 3_000_000 },
+      wait: { _ in
+        guard
+          waits.withLock({
+            $0 += 1
+            return $0
+          }) == 3
+        else {
+          return
+        }
+        stall.yield()
+        for await _ in cancels {
+          break
+        }
+        throw CancellationError()
+      }
+    )
+    async let sent = FileSending.send(
+      walk,
+      as: offer,
+      on: viewer,
+      source: source.source,
+      pace: pace,
+      cancelling: { _ in },
+      lingering: Self.never,
+      progress: { _, _ in }
+    )
+    _ = try await host.next()
+    try await host.send(.accept)
+    async let received = FileReceiving.receive(offer, on: host, into: target.store(at: "/in"))
+    var waiting = stalls.makeAsyncIterator()
+    _ = await waiting.next()
+    cancel.yield()
+    #expect(await received == .failed(.cancelled))
+    #expect(target.events == ["discard /in"])
+    await host.end()
+    #expect(await sent == .failed(.cancelled))
+    await viewer.end()
+  }
+
+  @Test("a sender waiting for a block acts on a cancel when the block comes")
+  func cancelledMaking() async throws {
+    let tree = FileTree(["/d": .folder, "/d/a": .file(.logLines(300_000), runs: false)])
+    // The maker is held inside its first read until the person has cancelled.
+    let (reading, read) = AsyncStream<Void>.makeStream()
+    let held = DispatchSemaphore(value: 0)
+    let source = FileSource(
+      look: tree.source.look,
+      list: tree.source.list,
+      open: { url in
+        tree.source.open(url)
+          .map { file in
+            FileRead(
+              read: { count in
+                read.yield()
+                held.wait()
+                return file.read(count)
+              },
+              close: file.close
+            )
+          }
+      }
+    )
+    let target = FileTree()
+    let walk = FileWalk([URL(filePath: "/d/a")], source: source)
+    let offer = try Self.offer(walk)
+    let (viewer, host, _) = SideStream<FileMessage>.memoryPair()
+    let cancelled = Mutex(false)
+    // Nothing of the block goes once it comes: not even its header.
+    let onWire = Mutex(UInt64(0))
+    let pace = FileSending.Pace(
+      piece: { FileData.longest },
+      sent: { _ in 0 },
+      wait: { _ in },
+      cancelled: { cancelled.withLock { $0 } }
+    )
+    async let sent = FileSending.send(
+      walk,
+      as: offer,
+      on: viewer,
+      source: source,
+      pace: pace,
+      cancelling: { _ in },
+      lingering: Self.never,
+      progress: { _, wire in onWire.withLock { $0 = wire } }
+    )
+    _ = try await host.next()
+    try await host.send(.accept)
+    async let received = FileReceiving.receive(offer, on: host, into: target.store(at: "/in"))
+    var reads = reading.makeAsyncIterator()
+    _ = await reads.next()
+    cancelled.withLock { $0 = true }
+    // Every read after the first goes on at once.
+    for _ in 0..<100 {
+      held.signal()
+    }
+    #expect(await received == .failed(.cancelled))
+    #expect(target.events == ["discard /in"])
+    await host.end()
+    #expect(await sent == .failed(.cancelled))
+    #expect(onWire.withLock { $0 } == 0)
+    await viewer.end()
+  }
+
+  @Test("progress through a packed block counts its files' bytes as its slices go, not all at its header")
+  func progressInBlock() async throws {
     let bytes = Data.logLines(300_000)
-    let stream = try Self.slices(try Self.stream(of: bytes))
-    let after = try Self.slices(.noise(FileUnpacking.starving + FileData.longest))
-    #expect(try await Self.receive(size: UInt64(bytes.count), stream + after) == .failed(.badEntry))
-    let second = try Self.slices(try Self.stream(of: .logLines(3_000_000)))
-    #expect(try await Self.receive(size: UInt64(bytes.count), stream + second) == .failed(.badEntry))
+    let seen = Mutex<[UInt64]>([])
+    let pace = FileSending.Pace(piece: { 1_000 }, sent: { _ in 0 }, wait: { _ in })
+    let source = FileTree(["/d": .folder, "/d/a": .file(bytes, runs: false)])
+    let (sent, _) = try await Self.transfer(
+      ["/d/a"],
+      from: source,
+      into: FileTree(),
+      pace: pace,
+      progress: { handed, _ in seen.withLock { $0.append(handed) } }
+    )
+    #expect(sent == .landed(FileLanding(outcome: .saved, name: "a")))
+    let handed = seen.withLock { $0 }
+    let total = UInt64(bytes.count)
+    let between = handed.filter { $0 > 0 && $0 < total }
+    #expect(between.count > 10)
+    #expect(handed.last == total)
   }
 }

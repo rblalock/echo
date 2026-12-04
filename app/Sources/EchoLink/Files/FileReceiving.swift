@@ -1,9 +1,11 @@
 import EchoWire
+import Foundation
 
 /// The receiver's side of one transfer it accepted: each entry checked by ``FileIntake`` before it is made, a file's
-/// data, or its packed slices unpacked by ``FileUnpacking``, written as it comes, credit given back for the bytes on
-/// the wire as they are taken, links made last, after every file, and each folder left as it came once everything in
-/// it is. A failure throws everything away.
+/// data written as it comes, a packed block collected by ``FileUnpacking`` and its entries and data then taken as if
+/// they had come in its place, credit given back for the bytes on the wire as they are taken, links made last, after
+/// every file, and each folder left as it came once everything in it is. A failure throws everything away, with the
+/// block it was collecting.
 public enum FileReceiving {
   /// Receives a transfer, after its accept was sent.
   ///
@@ -27,12 +29,6 @@ public enum FileReceiving {
     return arrival
   }
 
-  // How the open file's bytes come, as its first data or packed slice says; the other kind then breaks the rules.
-  private enum Coming {
-    case raw
-    case packed(FileUnpacking, FileIntake.Open)
-  }
-
   private struct Receiver {
     let stream: SideStream<FileMessage>
     let store: FileStore
@@ -40,7 +36,8 @@ public enum FileReceiving {
     var credit = SideCredit()
     var times = FileTimes()
     var writing: FileWrite?
-    var coming: Coming?
+    // The block arriving, from its header until its last slice is taken.
+    var block: FileUnpacking?
     // Folders, in the order they came, to be left as they came once everything is in them.
     var folders: [(path: [String], changed: UInt64)] = []
 
@@ -63,19 +60,32 @@ public enum FileReceiving {
         }
         times.waiting += .now - waited
         let handing = ContinuousClock.now
+        // Credit counts what came on the lane, so what a block holds costs nothing more.
+        guard credit.add(SideCredit.cost(of: message ?? .done)) else {
+          return await fail(.badEntry)
+        }
+        // While a block is arriving nothing but its slices may come, or the end of the transfer.
+        if block != nil {
+          switch message {
+          case .packed, .failed, nil:
+            break
+          default:
+            return await fail(.badEntry)
+          }
+        }
         let failure: FileFailure?
         switch message {
         case .entry(let entry):
-          failure = finishPacked() ?? take(entry)
+          failure = take(entry)
         case .data(let data):
           failure = take(data)
+        case .block(let header):
+          block = FileUnpacking(header)
+          failure = nil
+        case .done:
+          return await land()
         case .packed(let packed):
           failure = take(packed)
-        case .done:
-          if let failure = finishPacked() {
-            return await fail(failure)
-          }
-          return await land()
         case .failed(let failure):
           return .failed(failure)
         case nil:
@@ -99,9 +109,6 @@ public enum FileReceiving {
     }
 
     private mutating func take(_ entry: FileEntry) -> FileFailure? {
-      guard credit.add(SideCredit.cost(of: .entry(entry))) else {
-        return .badEntry
-      }
       if let failure = intake.take(entry) {
         return failure
       }
@@ -127,79 +134,54 @@ public enum FileReceiving {
     }
 
     private mutating func take(_ data: FileData) -> FileFailure? {
-      guard credit.add(SideCredit.cost(of: .data(data))), let open = intake.open else {
+      take(bytes: data.bytes)
+    }
+
+    // The open file's next bytes: one data message's, or a run of them from a block.
+    private mutating func take(bytes: Data) -> FileFailure? {
+      guard let open = intake.open else {
         return .badEntry
       }
-      switch coming {
-      case .packed:
-        return .badEntry
-      case .raw:
-        break
-      case nil:
-        coming = .raw
-      }
-      if let failure = intake.take(data: data.bytes.count) {
+      if let failure = intake.take(data: bytes.count) {
         return failure
       }
-      guard writing?.write(data.bytes) == true else {
+      guard writing?.write(bytes) == true else {
         return .couldntWrite
       }
       guard intake.open == nil else {
         return nil
       }
-      coming = nil
       return close(open.path, .file(size: 0, runs: open.runs), open.changed)
     }
 
-    // A slice of the open file's stream: the file stays open until its stream is over, even once all its bytes are
-    // out, as the stream's end may still be to come.
+    // A slice of the block arriving; once it is whole, its entries and data in order, as if they had come in its place.
     private mutating func take(_ packed: FilePacked) -> FileFailure? {
-      guard credit.add(SideCredit.cost(of: .packed(packed))) else {
+      // Kept in place: a copy taken out first would share the bytes so far, and each slice would copy them all again.
+      guard block?.take(packed.bytes) == true, let unpacking = block else {
         return .badEntry
       }
-      let unpacking: FileUnpacking
-      switch coming {
-      case .raw:
-        return .badEntry
-      case .packed(let open, _):
-        unpacking = open
-      case nil:
-        guard let open = intake.open, let writing else {
-          return .badEntry
-        }
-        do {
-          unpacking = try FileUnpacking(into: writing, size: open.left)
-        } catch {
-          return error.failure
-        }
-        coming = .packed(unpacking, open)
-      }
-      do {
-        let wrote = try unpacking.take(packed.bytes)
-        return wrote > 0 ? intake.take(data: wrote) : nil
-      } catch {
-        return error.failure
-      }
-    }
-
-    // Anything but a slice came: the packed file's stream is over, and it must have ended exactly at the file's size.
-    private mutating func finishPacked() -> FileFailure? {
-      guard case .packed(let unpacking, let open) = coming else {
+      guard unpacking.isWhole else {
         return nil
       }
-      coming = nil
-      do {
-        let wrote = try unpacking.finish()
-        if wrote > 0, let failure = intake.take(data: wrote) {
-          return failure
-        }
-      } catch {
-        return error.failure
-      }
-      guard intake.open == nil else {
+      block = nil
+      let unpacked = ContinuousClock.now
+      let messages = unpacking.messages()
+      times.unpacking += .now - unpacked
+      // A run of data is written at once: a block of tiny data messages would otherwise be a write for each.
+      guard let messages, let parts = FileStep.parts(of: messages) else {
         return .badEntry
       }
-      return close(open.path, .file(size: 0, runs: open.runs), open.changed)
+      for part in parts {
+        let failure: FileFailure? =
+          switch part {
+          case .entry(let entry): take(entry)
+          case .bytes(let bytes): take(bytes: bytes)
+          }
+        if let failure {
+          return failure
+        }
+      }
+      return nil
     }
 
     private mutating func close(_ path: [String], _ item: FileItem, _ changed: UInt64) -> FileFailure? {
@@ -213,6 +195,10 @@ public enum FileReceiving {
 
     // Done: every link now, and each folder as it came, the deepest first, as writing in it changes its date.
     private mutating func land() async -> FileArrival {
+      // A block left open was cut short: done is refused while one is, as anything else is.
+      guard block == nil else {
+        return await fail(.badEntry)
+      }
       if let failure = intake.done() {
         return await fail(failure)
       }

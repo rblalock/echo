@@ -18,8 +18,9 @@ public struct SideCredit: Sendable, Equatable {
   /// A transfer just accepted: the whole window is free.
   public init() {}
 
-  /// The bytes a message costs: entries, data and packed slices, header included, as they are on the wire; nothing
-  /// for the rest, which are few and small and must always go, as a failure must.
+  /// The bytes a message costs: entries, data, blocks and packed slices, header included, as they are on the wire;
+  /// nothing for the rest, which are few and small and must always go, as a failure must. What a block holds was never
+  /// on the wire, and is never counted.
   ///
   /// - Parameter message: The message.
   /// - Returns: Its cost.
@@ -30,7 +31,7 @@ public struct SideCredit: Sendable, Equatable {
       Framing.headerSize + data.bytes.count
     case .packed(let packed):
       Framing.headerSize + packed.bytes.count
-    case .entry:
+    case .entry, .block:
       message.encoded().count
     case .offer, .accept, .refuse, .done, .landed, .failed, .credit:
       0

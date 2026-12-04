@@ -1,9 +1,9 @@
 import EchoWire
 import Foundation
 
-/// The sender's side of one transfer: the offer, then on accept each entry and a file's bytes as data or packed slices
-/// (``FilePieces``), within the receiver's credit and at the side pace, then done, then what the receiver says became
-/// of it. Credit and the pace count bytes on the wire; progress counts the files' own bytes.
+/// The sender's side of one transfer: the offer, then on accept the steps ``FileMaking`` makes beside it, entries and
+/// file bytes as they are or packed blocks, within the receiver's credit and at the side pace, then done, then what the
+/// receiver says became of it. Credit and the pace count bytes on the wire; progress counts the files' own bytes.
 public enum FileSending {
   /// How the sender keeps to the side pace.
   public struct Pace: Sendable {
@@ -17,6 +17,8 @@ public enum FileSending {
     public var unread: @Sendable () -> Int
     /// Whether the person cancelled, asked between pieces that need no wait.
     public var cancelled: @Sendable () -> Bool
+    /// The pace's rate now, in bytes a second, which packing is judged against.
+    public var rate: @Sendable () -> Int
 
     /// Creates a pace from its parts.
     ///
@@ -26,18 +28,21 @@ public enum FileSending {
     ///   - wait: Waits.
     ///   - unread: The most that may sit unread now; the whole window unless said.
     ///   - cancelled: Whether the person cancelled; never unless said.
+    ///   - rate: The pace's rate; the side pace's first unless said.
     public init(
       piece: @escaping @Sendable () -> Int,
       sent: @escaping @Sendable (Int) -> UInt64,
       wait: @escaping @Sendable (UInt64) async throws -> Void,
       unread: @escaping @Sendable () -> Int = { FileCredit.window },
-      cancelled: @escaping @Sendable () -> Bool = { false }
+      cancelled: @escaping @Sendable () -> Bool = { false },
+      rate: @escaping @Sendable () -> Int = { SidePace().bytesPerSecond }
     ) {
       self.piece = piece
       self.sent = sent
       self.wait = wait
       self.unread = unread
       self.cancelled = cancelled
+      self.rate = rate
     }
   }
 
@@ -56,10 +61,11 @@ public enum FileSending {
     case cancelled
   }
 
-  // Which of the transfer's tasks finished: the reader, the sender with how it ended, or the wait for the receiver to
-  // end its direction once the transfer was over.
+  // Which of the transfer's tasks finished: the reader, the maker, the sender with how it ended, or the wait for the
+  // receiver to end its direction once the transfer was over.
   private enum Finished {
     case read
+    case made
     case sent(FileEnd)
     case lingered
   }
@@ -124,9 +130,20 @@ public enum FileSending {
         hear.yield(.ended)
         return .read
       }
+      // The maker packs beside the sender at utility priority: under the picture's and the input's queues, never at
+      // background, where LZMA packed at a fifth of its speed.
+      let ahead = FileAhead()
+      group.addTask(priority: .utility) {
+        var maker = ahead.maker()
+        var making = FileMaking(walk, source: source, rate: pace.rate)
+        let tally = await making.make(into: &maker)
+        Log.files.notice("Files packed: \(tally.line, privacy: .public)")
+        return .made
+      }
       group.addTask {
         var sender = Sender(stream: stream, heard: heard.makeAsyncIterator(), pace: pace, progress: progress)
-        let end = await sender.send(walk, source: source)
+        let end = await sender.send(ahead.taker())
+        ahead.close()
         Log.files.notice("Files timed, sending \(sender.times.sending, privacy: .public)")
         return .sent(end)
       }
@@ -149,6 +166,8 @@ public enum FileSending {
           }
         case .lingered:
           group.cancelAll()
+        case .made:
+          continue
         }
       }
       hear.finish()
@@ -187,29 +206,25 @@ public enum FileSending {
       self.progress = progress
     }
 
-    mutating func send(_ walk: FileWalk, source: FileSource) async -> FileEnd {
-      for item in walk.items {
-        if let end = await put(.entry(item.entry)) {
+    mutating func send(_ taker: FileAhead.Taker) async -> FileEnd {
+      var steps = taker
+      while true {
+        let waited = ContinuousClock.now
+        guard let step = await steps.next() else {
+          break
+        }
+        times.making += .now - waited
+        // A cancel while the sender waited for the step acts as it comes.
+        if pace.cancelled() {
+          return await fail(.cancelled, on: stream)
+        }
+        if let end = await send(step) {
           return end
         }
-        guard case .file(let size, _) = item.entry.item, size > 0 else {
-          continue
-        }
-        guard let url = item.source, let file = source.open(url) else {
-          return await fail(.couldntRead, on: stream)
-        }
-        defer { file.close() }
-        let before = handed
-        do {
-          let pieces = try FilePieces(file, size: size)
-          while let message = try pieces.next(pace.piece()) {
-            if let end = await put(message, handing: before + pieces.taken) {
-              return end
-            }
-          }
-        } catch {
-          return await fail(.couldntRead, on: stream)
-        }
+      }
+      // The steps end early only when the session ended under the transfer.
+      guard !Task.isCancelled else {
+        return .dropped
       }
       do {
         try await stream.send(.done)
@@ -218,6 +233,55 @@ public enum FileSending {
         return .dropped
       }
       return await last()
+    }
+
+    // Sends one step: entries, file bytes cut at the pace, or a block's header then its bytes cut the same way; an end
+    // when the transfer ended instead.
+    private mutating func send(_ step: FileStep) async -> FileEnd? {
+      switch step {
+      case .plain(let parts, _):
+        for part in parts {
+          switch part {
+          case .entry(let entry):
+            if let end = await put(.entry(entry)) {
+              return end
+            }
+          case .bytes(let bytes):
+            let before = handed
+            if let end = await cut(bytes, packed: false, handing: { before + UInt64($0) }) {
+              return end
+            }
+          }
+        }
+        return nil
+      case .packed(let block, let bytes, let files):
+        if let end = await put(.block(block)) {
+          return end
+        }
+        // Progress through a block is in proportion to its packed bytes, and lands on its files' bytes at its end.
+        let before = handed
+        let handing: (Int) -> UInt64 = { before + UInt64(files) * UInt64($0) / UInt64(block.packed) }
+        return await cut(bytes, packed: true, handing: handing)
+      case .unreadable:
+        return await fail(.couldntRead, on: stream)
+      }
+    }
+
+    // Sends bytes in pieces the pace sizes, as data or packed slices, saying the files' bytes handed after the bytes
+    // so far.
+    private mutating func cut(_ bytes: Data, packed: Bool, handing: (Int) -> UInt64) async -> FileEnd? {
+      var at = bytes.startIndex
+      while at < bytes.endIndex {
+        let end = min(at + min(max(pace.piece(), 1), FileData.longest), bytes.endIndex)
+        guard let message = Self.piece(bytes[at..<end], packed: packed) else {
+          return await fail(.couldntRead, on: stream)
+        }
+        at = end
+        if let ended = await put(message, handing: handing(at - bytes.startIndex)) {
+          return ended
+        }
+      }
+      return nil
     }
 
     // Sends one entry or piece within the credit and what the pace lets sit unread, waiting for more credit when it is
@@ -273,6 +337,19 @@ public enum FileSending {
       }
       times.pacing += .now - now
       return nil
+    }
+
+    private static func piece(_ bytes: Data, packed: Bool) -> FileMessage? {
+      if packed {
+        guard let slice = FilePacked(bytes) else {
+          return nil
+        }
+        return .packed(slice)
+      }
+      guard let data = FileData(bytes) else {
+        return nil
+      }
+      return .data(data)
     }
 
     // After done: the receiver's word, past any credit still on its way. A cancel now comes too late to change it.

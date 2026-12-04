@@ -60,4 +60,13 @@ struct SideCreditTests {
     #expect(SideCredit.cost(of: .done) == 0)
     #expect(SideCredit.cost(of: .failed(.cancelled)) == 0)
   }
+
+  @Test("a block costs its 14 bytes and each slice its own, and what a block holds costs nothing")
+  func blockCost() throws {
+    let block = FileMessage.block(try #require(FileBlock(method: .lzma, unpacked: FileBlock.longest, packed: 70_000)))
+    let slice = FileMessage.packed(try #require(FilePacked(Data(count: FileData.longest))))
+    #expect(SideCredit.cost(of: block) == 14)
+    #expect(SideCredit.cost(of: block) == block.encoded().count)
+    #expect(SideCredit.cost(of: slice) == slice.encoded().count)
+  }
 }
