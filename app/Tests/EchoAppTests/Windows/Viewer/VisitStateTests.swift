@@ -116,4 +116,23 @@ struct VisitStateTests {
     #expect(state.mode == .watching)
     #expect(state.paused == nil)
   }
+
+  @Test("again starts the same visit afresh: connecting at once, nothing paused, nothing still, no copy written")
+  func again() {
+    var state = VisitState()
+    _ = state.connected(watching(first))
+    state.choose(.controlling)
+    state.retry(from: watching(first))
+    state.stillWaiting = true
+    state.pairAgainFailed = "It couldn't be saved."
+    state.end(.cantReach(afterDrop: true))
+    state.again()
+    #expect(state.phase == .connecting)
+    #expect(state.connectingShown)
+    #expect(state.paused == nil)
+    #expect(state.mode == .watching)
+    #expect(!state.stillWaiting)
+    #expect(state.pairAgainFailed == nil)
+    #expect(!state.writesCopy(current: true, justLeft: false))
+  }
 }

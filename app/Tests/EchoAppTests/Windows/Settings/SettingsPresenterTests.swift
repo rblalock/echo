@@ -9,10 +9,13 @@ import Testing
 struct SettingsPresenterTests {
   private let preferences = PreferenceValues(newMacsControl: true, showStats: false, systemShortcuts: true, asked: [])
 
+  private let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)
+
   private func state(
-    problem: String? = nil,
+    problem: Problem? = nil,
     accessibility: Bool = false,
-    openAtLoginFailed: Bool = false
+    openAtLoginFailed: Bool = false,
+    macOS: OperatingSystemVersion? = nil
   ) -> SettingsState {
     SettingsPresenter.state(
       sharing: true,
@@ -25,45 +28,81 @@ struct SettingsPresenterTests {
       openAtLoginFailed: openAtLoginFailed,
       problem: problem,
       reopening: false,
-      version: ("1", "1")
+      version: ("1", "1"),
+      macOS: macOS ?? self.macOS
     )
   }
 
-  @Test("a permission is On, then Allow… until asked once, then Open Settings, and Reopen too for Screen Recording")
+  private func row(_ permission: Permission, on: Bool, asked: Bool, reopening: Bool = false) -> PermissionRowState {
+    SettingsPresenter.row(permission, on: on, asked: asked, reopening: reopening, macOS: macOS)
+  }
+
+  @Test("a permission off offers Allow…, asked before or not, with Reopen beside it for Screen Recording once asked")
   func permissionRows() {
-    #expect(SettingsPresenter.row(.accessibility, on: true, asked: true).isOn)
-    #expect(SettingsPresenter.row(.accessibility, on: false, asked: false).status == .allow(SettingsWords.allow))
-    let asked = SettingsPresenter.row(.accessibility, on: false, asked: true)
-    #expect(asked.status == .openSettings(SettingsWords.openSettings))
-    #expect(asked.detail == SettingsWords.turnedDown)
-    let recording = SettingsPresenter.row(.screenRecording, on: false, asked: true)
-    #expect(recording.status == .reopen(SettingsWords.reopen, settings: SettingsWords.openSettings))
-    let reopening = SettingsPresenter.row(.screenRecording, on: false, asked: true, reopening: true)
+    #expect(row(.accessibility, on: true, asked: true).isOn)
+    #expect(row(.accessibility, on: false, asked: false).status == .allow(SettingsWords.allow))
+    #expect(row(.accessibility, on: false, asked: true).status == .allow(SettingsWords.allow))
+    #expect(row(.screenRecording, on: false, asked: false).status == .allow(SettingsWords.allow))
+    let recording = row(.screenRecording, on: false, asked: true)
+    #expect(recording.status == .reopen(SettingsWords.reopen, allow: SettingsWords.allow))
+    let reopening = row(.screenRecording, on: false, asked: true, reopening: true)
     #expect(reopening.status == .reopening(SettingsWords.reopening))
   }
 
-  @Test("Screen Recording turned down says to reopen Echo once it is on; Accessibility only says it was turned down")
+  @Test("a permission turned down says Off in one line, with the rare fix as a hint")
   func turnedDown() {
-    #expect(SettingsPresenter.row(.screenRecording, on: false, asked: true).detail == SettingsWords.turnedDownReopen)
-    #expect(SettingsPresenter.row(.accessibility, on: false, asked: true).detail == SettingsWords.turnedDown)
+    let recording = row(.screenRecording, on: false, asked: true)
+    #expect(recording.detail == SettingsWords.offReopen)
+    #expect(recording.hint == SettingsWords.alreadyOn)
+    #expect(recording.isWarning)
+    let accessibility = row(.accessibility, on: false, asked: true)
+    #expect(accessibility.detail == SettingsWords.off)
+    #expect(accessibility.hint == SettingsWords.alreadyOn)
+    let unasked = row(.accessibility, on: false, asked: false)
+    #expect(unasked.detail == SettingsWords.accessibilityDetail)
+    #expect(unasked.hint == nil)
+    #expect(!unasked.isWarning)
+    #expect(row(.accessibility, on: true, asked: true).hint == nil)
   }
 
-  @Test("what went wrong replaces what sharing means, under the share switch")
-  func problem() {
-    #expect(state().share.detail == SettingsWords.shareDetail)
-    #expect(state(problem: "Couldn't share").share.detail == "Couldn't share")
+  @Test("sharing that couldn't start is its own row under the switch, with Try Again; another problem has no action")
+  func shareProblem() {
+    #expect(state().shareProblem == nil)
+    let cantListen = state(problem: .link(.cantListen))
+    #expect(cantListen.share.detail == SettingsWords.shareDetail)
+    #expect(
+      cantListen.shareProblem
+        == WarningRowState(
+          text: SettingsWords.sharingCouldntStart,
+          action: RowAction(title: SettingsWords.tryAgain, event: .share(true))
+        )
+    )
+    let unsaved = state(problem: .link(.pairedMacsUnsaved))
+    #expect(unsaved.shareProblem == WarningRowState(text: Problem.link(.pairedMacsUnsaved).description, action: nil))
   }
 
-  @Test("Open at Login says when macOS didn't take the change")
+  @Test("Open at login that failed says Echo needs to be in Applications, with Show in Finder")
   func openAtLoginFailed() {
-    #expect(state().openAtLogin.detail == SettingsWords.openAtLoginDetail)
-    #expect(state(openAtLoginFailed: true).openAtLogin.detail == SettingsWords.openAtLoginFailed)
+    #expect(state().openAtLoginProblem == nil)
+    let failed = state(openAtLoginFailed: true)
+    #expect(failed.openAtLogin.detail == SettingsWords.openAtLoginDetail)
+    #expect(
+      failed.openAtLoginProblem
+        == WarningRowState(
+          text: SettingsWords.needsApplications,
+          action: RowAction(title: SettingsWords.showInFinder, event: .showInFinder)
+        )
+    )
   }
 
-  @Test("the keyboard's footnote says whether Accessibility here lets system shortcuts go")
+  @Test("the keyboard's footnote says whether Accessibility here lets system shortcuts go, in System Settings' name")
   func keyboardFootnote() {
-    #expect(state(accessibility: true).keyboardFootnote == SettingsWords.shortcutsOn)
-    #expect(state(accessibility: false).keyboardFootnote == SettingsWords.shortcutsOff)
+    let next = OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+    #expect(state(accessibility: true).keyboardFootnote == SettingsWords.shortcutsOn(SettingsWords.accessibility))
+    #expect(
+      state(accessibility: false, macOS: next).keyboardFootnote
+        == SettingsWords.shortcutsOff(SettingsWords.deviceControl)
+    )
   }
 
   @Test("Macs that may open this one and Macs this one opens are listed apart, each with its own Forget")
@@ -81,7 +120,8 @@ struct SettingsPresenterTests {
       permissions: [:],
       openAtLogin: false,
       problem: nil,
-      version: ("1.0", "1")
+      version: ("1.0", "1"),
+      macOS: macOS
     )
     #expect(state.remembered.map(\.name) == ["work"])
     #expect(state.remembered.first?.detail == SettingsWords.canWatch)
@@ -102,7 +142,8 @@ struct SettingsPresenterTests {
       permissions: [:],
       openAtLogin: false,
       problem: nil,
-      version: ("1", "1")
+      version: ("1", "1"),
+      macOS: macOS
     )
     #expect(state.remembered.first?.id != state.opened.first?.id)
     #expect(state.remembered.first?.forgetEvent == .forget(mac.rowID))
@@ -132,7 +173,8 @@ struct SettingsPresenterTests {
       permissions: [:],
       openAtLogin: false,
       problem: nil,
-      version: ("1", "1")
+      version: ("1", "1"),
+      macOS: macOS
     )
     #expect(state.remembered.map(\.name) == ["work"])
     #expect(state.others.map(\.id) == ["studio.tail1234.ts.net"])

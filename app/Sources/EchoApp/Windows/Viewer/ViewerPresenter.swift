@@ -1,3 +1,4 @@
+import EchoLink
 import EchoUI
 import EchoViewer
 import EchoWire
@@ -9,22 +10,28 @@ enum ViewerPresenter {
   ///
   /// - Parameters:
   ///   - name: The other Mac's name.
+  ///   - thisMac: This Mac's name, for a fix the person at the other Mac makes.
   ///   - phase: Where the visit has got to.
   ///   - mode: Watching or controlling, as the person chose; while the picture is paused, what comes back with it.
   ///   - scale: Fit or 100%.
   ///   - showsStats: Whether the stats show.
   ///   - connectingShown: Whether connecting has lasted long enough to show.
+  ///   - stillWaiting: Whether the wait shown has lasted long enough to say what to check.
   ///   - passingNote: A note shown for a few seconds, if any.
+  ///   - pairAgainFailed: Why Pair Again… couldn't forget the Mac at that address, if it couldn't.
   ///   - fullScreen: Whether the window is in full screen, so its button leaves it.
   /// - Returns: What the window draws around and over the picture.
   static func chrome(
     name: String,
+    thisMac: String,
     phase: ViewerPhase,
     mode: ViewerMode,
     scale: ViewerScale,
     showsStats: Bool,
     connectingShown: Bool,
+    stillWaiting: Bool,
     passingNote: String?,
+    pairAgainFailed: String?,
     fullScreen: Bool
   ) -> ViewerChromeState {
     var state = ViewerChromeState(
@@ -61,27 +68,29 @@ enum ViewerPresenter {
       ),
       statsLines: []
     )
+    let macs = (other: MacSymbol.guess(name), here: MacSymbol.guess(thisMac))
     switch phase {
     case .connecting:
       state.status = ViewerWords.connectingState
+      state.dot = .waiting
       state.trailing = ViewerWords.cancel
-      state.message =
-        connectingShown
-        ? message(nil, busy: true, ViewerWords.connecting(name), ViewerWords.connectingBody) : .blank
+      state.message = connectingShown ? connecting(name, still: stillWaiting) : .blank
     case .waiting(let code, let matched):
       state.status = ViewerWords.waitingState
       state.dot = .waiting
       state.trailing = ViewerWords.cancel
-      state.message = ViewerMessage(
-        symbol: nil,
-        isBusy: matched,
-        title: ViewerWords.approveOn(name),
-        body: matched ? ViewerWords.matchedBody : ViewerWords.waitingBody,
-        code: code.digits,
-        action: matched ? nil : ViewerAction(title: ViewerWords.codesMatch, event: .codesMatch, isDefault: true)
-      )
+      state.message = matched ? allowThere(name, device: macs.other, code: code) : compare(name, code: code)
     case .connected(let watching):
-      picture(&state, watching, name: name, mode: mode, passingNote: passingNote, connectingShown: connectingShown)
+      picture(
+        &state,
+        watching,
+        name: name,
+        macs: macs,
+        mode: mode,
+        passingNote: passingNote,
+        connectingShown: connectingShown,
+        stillWaiting: stillWaiting
+      )
       // Paused, as while reconnecting: nothing typed goes until it answers.
       if watching.silent {
         state.controlReturns = state.canControl && mode == .controlling
@@ -90,26 +99,50 @@ enum ViewerPresenter {
         state.canControl = false
         state.mode = .watching
         state.note = nil
-        state.reconnecting = ViewerWords.notAnswering(name)
-        state.reconnectingDetail = ViewerWords.reconnectingDetail
+        state.reconnecting = ViewerWords.waitingFor(name)
+        state.reconnectingDetail = stillWaiting ? ViewerWords.stoppedAnswering(name) : ViewerWords.reconnectingDetail
       }
+    case .reconnecting(let watching) where ReconnectRule.reopens(watching):
+      // It was showing why there was no picture, so there is none to pause: the window says what is happening.
+      state.status = ViewerWords.reconnectingState
+      state.dot = .waiting
+      state.message = ViewerMessage(
+        device: macs.other,
+        badge: orange(ViewerFigure.reopening),
+        title: ViewerWords.reopening(name),
+        body: ViewerWords.reopeningBody,
+        waiting: ViewerWords.reconnecting
+      )
     case .reconnecting(let watching):
-      picture(&state, watching, name: name, mode: .watching, passingNote: nil, connectingShown: connectingShown)
+      picture(
+        &state,
+        watching,
+        name: name,
+        macs: macs,
+        mode: .watching,
+        passingNote: nil,
+        connectingShown: connectingShown,
+        stillWaiting: false
+      )
       state.controlReturns = state.canControl && mode == .controlling
       state.status = ViewerWords.reconnectingState
       state.dot = .waiting
       state.canControl = false
       state.note = nil
       state.reconnecting = ViewerWords.reconnecting
-      state.reconnectingDetail = ViewerWords.reconnectingDetail
+      state.reconnectingDetail = stillWaiting ? ViewerWords.stillTrying(name) : ViewerWords.reconnectingDetail
     case .ended(let ending):
-      state.trailing = ViewerWords.close
-      state.message = ended(ending, name: name, &state)
+      // The message has its own Close, which Esc presses.
+      state.trailing = nil
+      state.message = ended(ending, name: name, thisMac: thisMac, macs: macs, pairAgainFailed: pairAgainFailed, &state)
+      state.message?.escape = .close
     }
-    // The shortcut is named only while it does something.
+    // The shortcut is named only while it does something; greyed out, Control says why, as the note does.
     if state.canControl {
       state.watchHelp = ViewerWords.modeHelp(state.watch)
       state.controlHelp = ViewerWords.modeHelp(state.control)
+    } else if let note = state.note {
+      state.controlHelp = note
     }
     return state
   }
@@ -131,34 +164,110 @@ enum ViewerPresenter {
     return .reconnecting(paused)
   }
 
-  private static func ended(_ ending: ViewerEnding, name: String, _ state: inout ViewerChromeState) -> ViewerMessage {
+  private static func ended(
+    _ ending: ViewerEnding,
+    name: String,
+    thisMac: String,
+    macs: (other: String, here: String),
+    pairAgainFailed: String?,
+    _ state: inout ViewerChromeState
+  ) -> ViewerMessage {
     switch ending {
-    case .cantReach:
-      state.status = ViewerWords.cantReachState
-      return message(nil, ViewerWords.cantReach(name), ViewerWords.cantReachBody)
-    case .notApproved:
-      state.status = ViewerWords.notApprovedState
-      var no = message("hand.raised", ViewerWords.saidNo(name), ViewerWords.notApprovedBody)
-      no.action = ViewerAction(title: ViewerWords.askAgain, event: .askAgain)
-      return no
-    case .lostPairing:
-      state.status = ViewerWords.lostPairingState
-      return message("link.badge.plus", ViewerWords.lostPairing(name), ViewerWords.lostPairingBody(name))
-    case .otherKey:
-      state.status = ViewerWords.otherKeyState
-      return message("exclamationmark.shield", ViewerWords.otherKey(name), ViewerWords.otherKeyBody(name))
     case .stopped:
       state.status = ViewerWords.stoppedState
-      return message("stop.circle", ViewerWords.stopped(name), ViewerWords.stoppedBody)
+      return ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.stopped),
+        title: ViewerWords.stopped(name),
+        body: ViewerWords.stoppedBody(name),
+        secondary: close,
+        action: next(ViewerWords.openAgain, .again)
+      )
+    case .cantReach(let afterDrop):
+      state.status = afterDrop ? ViewerWords.lostState : ViewerWords.cantReachState
+      return ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.noSignal),
+        title: afterDrop ? ViewerWords.lost(name) : ViewerWords.cantReach(name),
+        body: afterDrop ? ViewerWords.lostBody(name) : ViewerWords.cantReachBody(name),
+        secondary: close,
+        action: next(ViewerWords.tryAgain, .again)
+      )
+    case .notApproved:
+      state.status = ViewerWords.notAllowedState
+      return ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.notAllowed),
+        title: ViewerWords.notAllowed(name),
+        body: ViewerWords.notAllowedBody(name),
+        secondary: close,
+        action: next(ViewerWords.askAgain, .again)
+      )
+    case .lostPairing:
+      state.status = ViewerWords.lostPairingState
+      return ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.unpaired),
+        title: ViewerWords.lostPairing(name),
+        body: ViewerWords.lostPairingBody(name, thisMac),
+        secondary: close,
+        action: next(ViewerWords.tryAgain, .again),
+        help: ViewerWords.onMac(name),
+        helpPath: ViewerWords.forgetPath(thisMac)
+      )
+    case .otherKey:
+      // Take care: Return closes, so pairing with a Mac that may not be this one's is always a choice.
+      state.status = ViewerWords.otherKeyState
+      state.dot = .waiting
+      return ViewerMessage(
+        device: macs.other,
+        badge: orange(ViewerFigure.caution),
+        title: ViewerWords.otherKey(name),
+        body: ViewerWords.otherKeyBody,
+        secondary: ViewerAction(title: ViewerWords.pairAgain, event: .pairAgain),
+        action: next(ViewerWords.close, .close),
+        help: pairAgainFailed
+      )
     case .otherVersion(newer: true):
-      state.status = ViewerWords.otherVersionState
-      return message("arrow.triangle.2.circlepath", ViewerWords.newerVersion(name), ViewerWords.updateThisMac(name))
+      state.status = ViewerWords.needsUpdateState
+      return ViewerMessage(
+        device: macs.here,
+        badge: grey(ViewerFigure.download),
+        title: ViewerWords.newerThere(name),
+        body: ViewerWords.newerThereBody(name),
+        secondary: close,
+        action: next(ViewerWords.downloadUpdate, .download)
+      )
     case .otherVersion(newer: false):
       state.status = ViewerWords.otherVersionState
-      return message("arrow.triangle.2.circlepath", ViewerWords.olderVersion(name), ViewerWords.updateOtherMac(name))
+      return ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.download),
+        title: ViewerWords.olderThere(name),
+        body: ViewerWords.olderThereBody(name),
+        secondary: close,
+        action: next(ViewerWords.tryAgain, .again)
+      )
     case .cantDraw:
+      // Nothing here can change it, so nothing offers to try again.
       state.status = ViewerWords.noPictureState
-      return message("display.trianglebadge.exclamationmark", ViewerWords.cantDrawTitle, ViewerWords.cantDraw)
+      return ViewerMessage(
+        device: macs.here,
+        badge: grey(ViewerFigure.failed),
+        title: ViewerWords.cantDrawTitle,
+        body: ViewerWords.cantDraw(name),
+        action: next(ViewerWords.close, .close)
+      )
+    case .codesDiffer:
+      state.status = ViewerWords.codesDifferState
+      return ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.differ),
+        title: ViewerWords.nothingShared,
+        body: ViewerWords.codesDifferBody(name),
+        secondary: ViewerAction(title: ViewerWords.tryAgain, event: .again),
+        action: next(ViewerWords.close, .close)
+      )
     }
   }
 
@@ -166,9 +275,11 @@ enum ViewerPresenter {
     _ state: inout ViewerChromeState,
     _ watching: Watching,
     name: String,
+    macs: (other: String, here: String),
     mode: ViewerMode,
     passingNote: String?,
-    connectingShown: Bool
+    connectingShown: Bool,
+    stillWaiting: Bool
   ) {
     if watching.displays.count > 1 {
       state.displays = watching.displays.enumerated()
@@ -179,35 +290,60 @@ enum ViewerPresenter {
     }
     if watching.locked {
       state.status = ViewerWords.lockedState
-      state.message = message("lock", ViewerWords.locked(name), ViewerWords.lockedBody)
+      state.dot = .waiting
+      state.message = ViewerMessage(
+        device: macs.other,
+        badge: orange(ViewerFigure.locked),
+        title: ViewerWords.locked(name),
+        body: ViewerWords.lockedBody(name),
+        waiting: ViewerWords.waitingToUnlock(name)
+      )
       return
     }
-    if let problem = watching.pictureProblem {
+    // Only a Mac without Screen Recording waits on someone there; any other stop can be tried again from here.
+    if watching.pictureProblem == .screenRecordingOff {
+      state.status = ViewerWords.waitingTitle(name)
+      state.dot = .waiting
+      state.message = ViewerMessage(
+        device: macs.other,
+        badge: orange(ViewerFigure.recording),
+        title: ViewerWords.noPicture(name),
+        body: ViewerWords.noPictureBody(name),
+        waiting: ViewerWords.waitingFor(name)
+      )
+      return
+    }
+    if watching.pictureProblem != nil {
       state.status = ViewerWords.noPictureState
-      // Only a Mac without Screen Recording is told to turn it on; any other stop can be tried again from here.
-      if problem == .screenRecordingOff {
-        state.message = message(
-          "display.trianglebadge.exclamationmark",
-          ViewerWords.noPicture(name),
-          ViewerWords.noPictureBody
-        )
-      } else {
-        state.message = retryable(ViewerWords.pictureStopped(name), ViewerWords.pictureStoppedBody)
-      }
+      state.message = ViewerMessage(
+        device: macs.other,
+        badge: grey(ViewerFigure.failed),
+        title: ViewerWords.pictureStopped(name),
+        body: ViewerWords.pictureStoppedBody(name),
+        action: next(ViewerWords.tryAgain, .retryPicture),
+        help: ViewerWords.pictureStoppedHelp(name)
+      )
       return
     }
     if watching.cantDecode {
       state.status = ViewerWords.noPictureState
-      state.message = retryable(ViewerWords.cantDecode(name), ViewerWords.cantDecodeBody)
+      state.message = ViewerMessage(
+        device: macs.here,
+        badge: grey(ViewerFigure.failed),
+        title: ViewerWords.cantDecode(name),
+        body: ViewerWords.cantDecodeBody,
+        action: next(ViewerWords.tryAgain, .retryPicture),
+        help: ViewerWords.cantDecodeHelp
+      )
       return
     }
     // Until a frame is drawn, the stage stays as it was: blank for a quick connect, Connecting once it has taken a
     // moment, so nothing flashes between the two or fades in before there is a picture to show.
     guard watching.display != nil, watching.pictureShown, !watching.retrying else {
       state.status = ViewerWords.connectingState
-      state.message =
-        connectingShown || watching.retrying
-        ? message(nil, busy: true, ViewerWords.connecting(name), ViewerWords.connectingBody) : .blank
+      state.dot = .waiting
+      state.trailing = ViewerWords.cancel
+      state.message = connectingShown || watching.retrying ? connecting(name, still: stillWaiting) : .blank
       return
     }
     state.hasPicture = true
@@ -229,16 +365,50 @@ enum ViewerPresenter {
     }
   }
 
-  private static func retryable(_ title: String, _ body: String) -> ViewerMessage {
-    var stopped = message("display.trianglebadge.exclamationmark", title, body)
-    stopped.action = ViewerAction(title: ViewerWords.tryAgain, event: .retryPicture)
-    return stopped
+  private static func connecting(_ name: String, still: Bool) -> ViewerMessage {
+    ViewerMessage(
+      isBusy: true,
+      title: still ? ViewerWords.stillConnecting(name) : ViewerWords.connecting(name),
+      body: still ? ViewerWords.awakeAndOnline(name) : ViewerWords.connectingBody
+    )
   }
 
-  private static func message(_ symbol: String?, busy: Bool = false, _ title: String, _ body: String)
-    -> ViewerMessage
-  {
-    ViewerMessage(symbol: symbol, isBusy: busy, title: title, body: body)
+  private static func compare(_ name: String, code: PairingCode) -> ViewerMessage {
+    ViewerMessage(
+      title: ViewerWords.checkCode(name),
+      body: ViewerWords.checkCodeBody(name),
+      codeLabel: ViewerWords.thisMacShows,
+      code: code.grouped,
+      secondary: ViewerAction(title: ViewerWords.theyDontMatch, event: .codesDiffer),
+      action: next(ViewerWords.codesMatch, .codesMatch)
+    )
+  }
+
+  private static func allowThere(_ name: String, device: String, code: PairingCode) -> ViewerMessage {
+    ViewerMessage(
+      device: device,
+      badge: orange(ViewerFigure.matched),
+      title: ViewerWords.waitingTitle(name),
+      body: ViewerWords.clickAllowThere(name),
+      waiting: ViewerWords.codeMatched(code.grouped)
+    )
+  }
+
+  private static let close = ViewerAction(title: ViewerWords.close, event: .close)
+
+  // The next step: drawn in the accent, and pressed by Return.
+  private static func next(_ title: String, _ event: ViewerEvent) -> ViewerAction {
+    ViewerAction(title: title, event: event, isDefault: true)
+  }
+
+  // Grey: it ended, and nothing is pending.
+  private static func grey(_ symbol: String) -> ViewerBadge {
+    ViewerBadge(symbol: symbol, tone: .ended)
+  }
+
+  // Orange: waiting on someone, or take care.
+  private static func orange(_ symbol: String) -> ViewerBadge {
+    ViewerBadge(symbol: symbol, tone: .waiting)
   }
 
   /// The stats card: how long a picture takes from screen to screen (the median, and the slowest twentieth), how

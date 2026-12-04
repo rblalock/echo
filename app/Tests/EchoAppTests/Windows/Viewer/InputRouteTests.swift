@@ -12,12 +12,15 @@ struct InputRouteTests {
   private func chrome(_ phase: ViewerPhase, mode: ViewerMode) -> ViewerChromeState {
     ViewerPresenter.chrome(
       name: "a",
+      thisMac: "b",
       phase: phase,
       mode: mode,
       scale: .fit,
       showsStats: false,
       connectingShown: true,
+      stillWaiting: false,
       passingNote: nil,
+      pairAgainFailed: nil,
       fullScreen: false
     )
   }

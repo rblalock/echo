@@ -14,9 +14,10 @@ enum SettingsPresenter {
     permissions: [Permission: Bool],
     openAtLogin: Bool,
     openAtLoginFailed: Bool = false,
-    problem: String?,
+    problem: Problem?,
     reopening: Bool = false,
-    version: (number: String, build: String)
+    version: (number: String, build: String),
+    macOS: OperatingSystemVersion
   ) -> SettingsState {
     let remembered = macs.filter(\.mayConnectHere)
     let opened = macs.filter { $0.address != nil }
@@ -28,7 +29,8 @@ enum SettingsPresenter {
         .keyboard: SettingsWords.keyboard,
         .about: SettingsWords.about,
       ],
-      share: SwitchRowState(title: SettingsWords.share, detail: problem ?? SettingsWords.shareDetail, isOn: sharing),
+      share: SwitchRowState(title: SettingsWords.share, detail: SettingsWords.shareDetail, isOn: sharing),
+      shareProblem: shareProblem(problem),
       nameTitle: SettingsWords.nameTitle,
       name: name,
       newMacsTitle: SettingsWords.newMacs,
@@ -37,13 +39,26 @@ enum SettingsPresenter {
       onlyWatch: SettingsWords.onlyWatch,
       newMacsControl: preferences.newMacsControl,
       permissions: Permission.allCases.map {
-        row($0, on: permissions[$0] ?? false, asked: preferences.asked.contains($0), reopening: reopening)
+        row(
+          $0,
+          on: permissions[$0] ?? false,
+          asked: preferences.asked.contains($0),
+          reopening: reopening,
+          macOS: macOS
+        )
       },
       openAtLogin: SwitchRowState(
         title: SettingsWords.openAtLogin,
-        detail: openAtLoginFailed ? SettingsWords.openAtLoginFailed : SettingsWords.openAtLoginDetail,
+        detail: SettingsWords.openAtLoginDetail,
         isOn: openAtLogin
       ),
+      // macOS refuses a login item mostly for a copy run from outside Applications.
+      openAtLoginProblem: openAtLoginFailed
+        ? WarningRowState(
+          text: SettingsWords.needsApplications,
+          action: RowAction(title: SettingsWords.showInFinder, event: .showInFinder)
+        )
+        : nil,
       // A Mac paired both ways is in both lists, each row with an identity of its own, as one Form holds them all.
       remembered: remembered.map { mac in
         RememberedMac(
@@ -91,41 +106,78 @@ enum SettingsPresenter {
       ),
       takeControlTitle: SettingsWords.takeControl,
       takeControlKeys: ViewerWords.controlKeys,
-      keyboardFootnote: permissions[.accessibility] == true ? SettingsWords.shortcutsOn : SettingsWords.shortcutsOff,
+      keyboardFootnote: keyboardFootnote(on: permissions[.accessibility] == true, macOS: macOS),
       appName: MenuWords.title,
       version: SettingsWords.version(version.number, version.build),
       aboutNote: SettingsWords.aboutNote
     )
   }
 
-  /// A permission's row: On, or Allow… the first time, or Open Settings once asked.
-  static func row(_ permission: Permission, on: Bool, asked: Bool, reopening: Bool = false) -> PermissionRowState {
-    let (symbol, title, detail) =
+  /// A permission's row, named as System Settings names it: On, or Allow…, with Reopen beside it for Screen
+  /// Recording once asked. Asked and still off, it says so in one line, with the rarer fix as a hint.
+  static func row(
+    _ permission: Permission,
+    on: Bool,
+    asked: Bool,
+    reopening: Bool = false,
+    macOS: OperatingSystemVersion
+  ) -> PermissionRowState {
+    let (symbol, detail, offDetail) =
       switch permission {
       case .screenRecording:
-        ("rectangle.dashed.badge.record", SettingsWords.screenRecording, SettingsWords.screenRecordingDetail)
+        ("rectangle.dashed.badge.record", SettingsWords.screenRecordingDetail, SettingsWords.offReopen)
       case .accessibility:
-        ("cursorarrow.click", SettingsWords.accessibility, SettingsWords.accessibilityDetail)
+        ("cursorarrow.click", SettingsWords.accessibilityDetail, SettingsWords.off)
       }
-    // macOS tells a running app about Screen Recording only after it reopens, so once asked it may already be on.
-    let status: PermissionRowState.Status =
-      if on {
-        .on(SettingsWords.on)
-      } else if !asked {
-        .allow(SettingsWords.allow)
-      } else if permission == .screenRecording {
-        reopening
-          ? .reopening(SettingsWords.reopening) : .reopen(SettingsWords.reopen, settings: SettingsWords.openSettings)
-      } else {
-        .openSettings(SettingsWords.openSettings)
-      }
-    let offDetail = permission == .screenRecording ? SettingsWords.turnedDownReopen : SettingsWords.turnedDown
+    let turnedDown = !on && asked
     return PermissionRowState(
       id: permission.rawValue,
       symbol: symbol,
-      title: title,
-      detail: !on && asked ? offDetail : detail,
-      status: status
+      title: permission.title(on: macOS),
+      detail: turnedDown ? offDetail : detail,
+      hint: turnedDown ? SettingsWords.alreadyOn : nil,
+      isWarning: turnedDown,
+      status: status(permission, on: on, asked: asked, reopening: reopening)
     )
+  }
+
+  /// Where a permission stands, with the words of its control: On, or Allow…, with Reopen beside it for Screen
+  /// Recording once asked, as macOS tells a running app about Screen Recording only after it reopens, so once asked it
+  /// may already be on.
+  static func status(
+    _ permission: Permission,
+    on: Bool,
+    asked: Bool,
+    reopening: Bool
+  ) -> PermissionRowState.Status {
+    if on {
+      .on(SettingsWords.on)
+    } else if permission == .screenRecording, asked {
+      reopening ? .reopening(SettingsWords.reopening) : .reopen(SettingsWords.reopen, allow: SettingsWords.allow)
+    } else {
+      .allow(SettingsWords.allow)
+    }
+  }
+
+  /// What went wrong, as its own row under the share switch: Try Again where sharing couldn't start, else the
+  /// problem's sentence alone.
+  static func shareProblem(_ problem: Problem?) -> WarningRowState? {
+    guard let problem else {
+      return nil
+    }
+    return switch problem {
+    case .link(.cantListen):
+      WarningRowState(
+        text: SettingsWords.sharingCouldntStart,
+        action: RowAction(title: SettingsWords.tryAgain, event: .share(true))
+      )
+    default:
+      WarningRowState(text: problem.description, action: nil)
+    }
+  }
+
+  private static func keyboardFootnote(on: Bool, macOS: OperatingSystemVersion) -> String {
+    let name = Permission.accessibility.title(on: macOS)
+    return on ? SettingsWords.shortcutsOn(name) : SettingsWords.shortcutsOff(name)
   }
 }

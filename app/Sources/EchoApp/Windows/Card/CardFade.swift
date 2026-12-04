@@ -39,6 +39,28 @@ final class CardFade {
     }
   }
 
+  /// Changes what the card shows: one on the screen fades out, changes and fades back in, so new content never snaps
+  /// in over the old at a new size; one off the screen changes and fades in. A newer show or hide overtakes it before
+  /// the change, which then never happens.
+  ///
+  /// - Parameter change: What changes the card's content and frame.
+  func swap(_ change: @escaping @MainActor () -> Void) {
+    changes += 1
+    let mine = changes
+    guard window.isVisible, window.alphaValue > 0 else {
+      change()
+      show()
+      return
+    }
+    fade(to: 0, over: Motion.cardOut) { [weak self] in
+      guard let self, self.changes == mine else {
+        return
+      }
+      change()
+      self.fade(to: 1, over: Motion.cardIn)
+    }
+  }
+
   /// Takes the card off the screen at once, with the keyboard if it had it: a card the person clicked never keeps the
   /// keyboard for what it shows next.
   func drop() {

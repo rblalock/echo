@@ -13,9 +13,15 @@ enum MenuWords {
     comment: "Panel: what sharing means while off"
   )
   static let yourMacs = String(localized: "Your Macs", comment: "Panel: the list of the person's other Macs")
-  static let noMacs = String(
-    localized: "No other Mac with Echo found on Tailscale or this network.",
-    comment: "Panel: the Mac list is empty"
+  static let noMacsTitle = String(localized: "No other Macs yet", comment: "Panel: the Mac list is empty")
+  static let noMacsDetail = String(
+    localized: "On your other Mac, open Echo and turn on Share this Mac.",
+    comment: "Panel: what to do when the Mac list is empty"
+  )
+  static let openSetup = String(localized: "Open Setup", comment: "Panel: opens Setup, from the empty Mac list")
+  static let lookingForMacs = String(
+    localized: "Looking for your Macs…",
+    comment: "Panel: the Mac list is empty while a look is under way"
   )
   static let sharing = String(localized: "Sharing", comment: "Panel: a Mac that can be opened")
   static let notSharing = String(localized: "Not sharing", comment: "Panel: a Mac online but not shared")
@@ -26,19 +32,90 @@ enum MenuWords {
     localized: "Not the Mac you paired",
     comment: "Panel: a paired Mac answering with another key"
   )
+  static let offlineHint = String(
+    localized: "Offline. Wake it, or check Tailscale.",
+    comment: "Panel: an offline Mac's row, under the pointer"
+  )
+  static let inWindow = String(localized: "In a window", comment: "Panel: the Mac open in a window here")
   static let reopenFailed = String(
     localized: "Echo couldn't open again. Quit it, then open it yourself.",
-    comment: "Panel: Reopen failed"
+    comment: "Setup and Settings: Reopen failed"
+  )
+  static let sharingCouldntStart = String(
+    localized: "Sharing couldn't start",
+    comment: "Panel: the title of the problem when sharing couldn't start"
+  )
+  static let anotherCopy = String(
+    localized: "Another copy of Echo may be open. Quit it, then try again.",
+    comment: "Panel: why sharing couldn't start, and what to do"
+  )
+  static let tryAgain = String(localized: "Try Again", comment: "Panel: starts sharing again after it couldn't start")
+  static let pairAgainTitle = String(
+    localized: "Pair your Macs again",
+    comment: "Panel: the title of the problem when this Mac's key was made anew"
+  )
+  static let pairAgainDetail = String(
+    localized: "Echo keeps this Mac's key safer now, so earlier pairings ended.",
+    comment: "Panel: why the Macs paired before must pair again"
+  )
+  static let showMacs = String(localized: "Show Macs", comment: "Panel: opens Settings at the Macs")
+  static let done = String(localized: "Done", comment: "Panel: puts away that the Macs must pair again")
+  static let couldntReopen = String(
+    localized: "Echo couldn't reopen",
+    comment: "Panel: the title of the problem when Reopen failed"
+  )
+  static let quitAndOpen = String(
+    localized: "Quit it, then open it again.",
+    comment: "Panel: what to do when Reopen failed"
   )
   static let inUse = String(localized: "In use by another Mac", comment: "Menu bar item, spoken: someone uses this Mac")
   static let off = String(localized: "Not sharing", comment: "Menu bar item, spoken: sharing is off")
   static let open = String(localized: "Open", comment: "Panel: opens a Mac in a window")
+  static let switchTo = String(
+    localized: "Switch",
+    comment: "Panel: leaves the Mac open in a window and opens this one instead"
+  )
+  static let show = String(localized: "Show", comment: "Panel: brings the window of the Mac open here forward")
+  static let check = String(
+    localized: "Check…",
+    comment: "Panel: opens a Mac that answered with another key, which explains"
+  )
   static let stop = String(localized: "Stop", comment: "Panel: ends the session of the Mac using this one")
   static let settings = String(localized: "Settings…", comment: "Panel: opens Settings")
   static let quit = String(localized: "Quit Echo", comment: "Panel: quits the app")
 
+  static let needsScreenRecording = String(
+    localized: "Echo needs Screen Recording to share it.",
+    comment: "Panel: under the Mac connected, when Screen Recording is off for Echo here and it sees no picture"
+  )
+  static let needsAccessibility = String(
+    localized: "To let it control this Mac, turn on Accessibility for Echo.",
+    comment: "Panel: under a Mac allowed to control this one that only watches, as Accessibility is off here"
+  )
+
   static func controlling(since time: String) -> String {
     String(localized: "Controlling · since \(time)", comment: "Panel: a Mac controlling this one, and since when")
+  }
+
+  static func connected(since time: String) -> String {
+    String(
+      localized: "Connected · since \(time)",
+      comment: "Panel: a Mac connected that sees no picture, and since when"
+    )
+  }
+
+  static func watchingOnly(since time: String) -> String {
+    String(
+      localized: "Watching only · since \(time)",
+      comment: "Panel: a Mac allowed to control that only watches, as Accessibility is off here, and since when"
+    )
+  }
+
+  static func turnOnSharing(_ name: String) -> String {
+    String(
+      localized: "Turn on sharing on \(name) to open it",
+      comment: "Panel: a Mac not sharing, under the pointer; the name is that Mac's"
+    )
   }
 
   static func watching(since time: String) -> String {

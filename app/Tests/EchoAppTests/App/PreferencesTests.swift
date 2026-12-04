@@ -32,4 +32,29 @@ struct PreferencesTests {
     #expect(again.pairAgain)
     #expect(again.asked == [.accessibility])
   }
+
+  @Test("the guide's mark is kept across launches until cleared")
+  func guideMarkKept() throws {
+    let suite = "echo-tests-guide-mark"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer {
+      defaults.persistentDomain(forName: suite)?
+        .keys
+        .forEach(defaults.removeObject)
+      defaults.removePersistentDomain(forName: suite)
+    }
+    let mark = GuideMark(
+      permission: .screenRecording,
+      origin: .setup,
+      dropped: true,
+      at: Date(timeIntervalSinceReferenceDate: 1000)
+    )
+    let first = Preferences(defaults)
+    #expect(first.guideMark == nil)
+    first.guideMark = mark
+    #expect(Preferences(defaults).guideMark == mark)
+    first.guideMark = nil
+    #expect(Preferences(defaults).guideMark == nil)
+  }
 }

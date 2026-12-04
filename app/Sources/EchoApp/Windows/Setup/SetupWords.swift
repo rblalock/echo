@@ -11,18 +11,20 @@ enum SetupWords {
   )
   static let finding = String(localized: "Finding your Macs", comment: "Setup: group")
   static let tailscale = String(localized: "Tailscale", comment: "Setup: a way of finding Macs")
-  static let noTailscale = String(
-    localized: "Install Tailscale on your Macs to find them anywhere.",
+  static let findsAnywhere = String(
+    localized: "Finds your Macs anywhere, not only on this network.",
     comment: "Setup: Tailscale is missing"
   )
-  static let noneFound = String(
-    localized: "No other Macs found yet. Sign in with the same account on each.",
-    comment: "Setup: Tailscale found no Mac"
+  static let getTailscale = String(localized: "Get Tailscale", comment: "Setup: opens Tailscale's download page")
+  static let noneOnline = String(
+    localized: "No other Macs online yet. Sign in to the same account on each.",
+    comment: "Setup: Tailscale found no Mac online"
   )
+  static let openTailscale = String(localized: "Open Tailscale", comment: "Setup: opens the Tailscale app")
   static let network = String(localized: "Same network", comment: "Setup: a way of finding Macs")
-  static let noneNearby = String(
-    localized: "No Mac sharing on this network right now.",
-    comment: "Setup: Bonjour found no Mac"
+  static let noneYet = String(
+    localized: "None yet. On the other Mac, open Echo and turn on Share this Mac.",
+    comment: "Setup: no Mac sharing on this network"
   )
   static let findingFootnote = String(
     localized: "Your screen goes straight from Mac to Mac.",

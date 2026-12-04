@@ -34,6 +34,13 @@ final class PictureView: NSView {
   }
   /// The other display's shape: in full screen the picture sits inside the view with bars, and input maps to it.
   var shape = CGSize.zero
+  /// Called as files are dragged over the view, with whether they are over the picture itself; answers whether they
+  /// would go there if let go. Only the kinds of what is dragged are looked at, never the files.
+  var onDragging: (Bool) -> Bool = { _ in false }
+  /// Called when the drag leaves the view or ends.
+  var onDragEnded: () -> Void = {}
+  /// Called with what was let go on the picture and where, as a pointer's place.
+  var onDrop: (_ pasteboard: NSPasteboard, _ x: UInt16, _ y: UInt16) -> Void = { _, _, _ in }
 
   // Where the picture is drawn, as the renderer letterboxes it.
   private var area: CGRect {
@@ -65,6 +72,8 @@ final class PictureView: NSView {
     metalLayer.contentsGravity = .resizeAspect
     wantsLayer = true
     layerContentsPlacement = .scaleProportionallyToFit
+    let promised = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    registerForDraggedTypes([.fileURL] + promised)
   }
 
   @available(*, unavailable)
@@ -107,6 +116,40 @@ final class PictureView: NSView {
 
   override func mouseMoved(with event: NSEvent) {
     move(event)
+  }
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    dragged(sender)
+  }
+
+  override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    dragged(sender)
+  }
+
+  override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+    onDragEnded()
+  }
+
+  override func draggingEnded(_ sender: any NSDraggingInfo) {
+    onDragEnded()
+  }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    let point = convert(sender.draggingLocation, from: nil)
+    guard sender.draggingSource == nil, area.contains(point), onDragging(true) else {
+      return false
+    }
+    let (x, y) = InputMapping.position(point, in: area)
+    onDrop(sender.draggingPasteboard, x, y)
+    return true
+  }
+
+  // A drag Echo itself began, as the drop it posts for a Mac viewing this one, never goes on to a third Mac.
+  private func dragged(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    guard sender.draggingSource == nil else {
+      return []
+    }
+    return onDragging(area.contains(convert(sender.draggingLocation, from: nil))) ? .copy : []
   }
 
   override func mouseExited(with event: NSEvent) {

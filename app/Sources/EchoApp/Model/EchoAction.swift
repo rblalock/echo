@@ -16,4 +16,6 @@ enum EchoAction: Equatable {
   case forget(id: String)
   /// This Mac no longer opens a Mac as paired, by its row's id.
   case forgetOpened(id: String)
+  /// The person read that the Macs paired before must pair again, and put it away.
+  case pairAgainSeen
 }

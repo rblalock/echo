@@ -1,3 +1,4 @@
+import AppKit
 import EchoUI
 
 /// What Setup and Settings do with the person's choices.
@@ -7,8 +8,14 @@ struct SettingsHandler {
   let permissions: PermissionWatch
   let loginItem: LoginItemState
   let configuration: Configuration
+  let guide: GuideController
 
-  func handle(_ event: SettingsEvent) {
+  /// Does what the person chose.
+  ///
+  /// - Parameters:
+  ///   - event: The choice.
+  ///   - origin: The window it came from, which the permission guide counts for and comes back to.
+  func handle(_ event: SettingsEvent, from origin: GuideMark.Origin) {
     switch event {
     case .share(let on):
       echo.send(.share(on))
@@ -18,23 +25,12 @@ struct SettingsHandler {
       guard let permission = Permission(rawValue: id) else {
         return
       }
+      // The guide, never macOS's own prompt: the prompt lists Echo switched off, where dragging it in again may not
+      // turn it on.
       preferences.noteAsked(permission)
-      permission.ask()
-      permissions.refresh()
-    case .openSettings(let id):
-      let permission = Permission(rawValue: id)
-      permission?.openSettings()
+      guide.open(permission, from: origin)
     case .reopen:
-      // Once: a second click, or the other row's, while Echo reopens would open a second copy.
-      guard !echo.reopening else {
-        return
-      }
-      echo.beginReopen()
-      Reopen.now(configuration.app) { [echo] in
-        await echo.letGoForReopen()
-      } failed: { [echo] in
-        echo.reopenFailed()
-      }
+      reopen()
     case .openAtLogin(let on):
       loginItem.set(on)
     case .forget(let id):
@@ -45,6 +41,28 @@ struct SettingsHandler {
       preferences.showStats = on
     case .systemShortcuts(let on):
       preferences.systemShortcuts = on
+    case .getTailscale:
+      if let download = configuration.tailscaleDownload {
+        NSWorkspace.shared.open(download)
+      }
+    case .openTailscale:
+      NSWorkspace.shared.openApplication(at: configuration.tailscaleApp, configuration: NSWorkspace.OpenConfiguration())
+    case .showInFinder:
+      NSWorkspace.shared.activateFileViewerSelecting([configuration.app])
+    }
+  }
+
+  /// Reopens Echo, so it sees Screen Recording turned on: once, as a second click, or another Reopen's, while Echo
+  /// reopens would open a second copy.
+  func reopen() {
+    guard !echo.reopening else {
+      return
+    }
+    echo.beginReopen()
+    Reopen.now(configuration.app) { [echo] in
+      await echo.letGoForReopen()
+    } failed: { [echo] in
+      echo.reopenFailed()
     }
   }
 }

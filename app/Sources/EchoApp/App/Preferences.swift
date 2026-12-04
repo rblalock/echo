@@ -12,6 +12,7 @@ final class Preferences {
     static let setupDone = "setupDone"
     static let pairAgain = "pairAgain"
     static let asked = "askedFor."
+    static let guideMark = "guideMark"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -36,7 +37,7 @@ final class Preferences {
     didSet { defaults.set(systemShortcuts, forKey: Key.systemShortcuts) }
   }
 
-  /// The permissions Echo asked macOS for before, so a second ask opens System Settings instead.
+  /// The permissions the person asked to allow, so a row still off says so in one line.
   private(set) var asked: Set<Permission>
 
   /// Whether the person finished Setup.
@@ -47,6 +48,16 @@ final class Preferences {
   /// Whether this Mac's key was made anew, so the Macs paired before must pair again: said until one is paired.
   var pairAgain: Bool {
     didSet { defaults.set(pairAgain, forKey: Key.pairAgain) }
+  }
+
+  /// Where the permission guide was, so it is picked up after Echo reopens; nil when no guide runs.
+  var guideMark: GuideMark? {
+    didSet {
+      // A mark that can't be written only means the guide isn't picked up after reopening; the rows still say
+      // what's left.
+      let encoder = JSONEncoder()
+      defaults.set(guideMark.flatMap { try? encoder.encode($0) }, forKey: Key.guideMark)
+    }
   }
 
   /// Reads the choices; the first time, control and system shortcuts are on and the stats off.
@@ -62,6 +73,10 @@ final class Preferences {
     setupDone = defaults.bool(forKey: Key.setupDone)
     pairAgain = defaults.bool(forKey: Key.pairAgain)
     asked = Set(Permission.allCases.filter { defaults.bool(forKey: Key.asked + $0.rawValue) })
+    // A mark from another version that no longer reads is dropped, as an old one is.
+    let decoder = JSONDecoder()
+    guideMark = defaults.data(forKey: Key.guideMark)
+      .flatMap { try? decoder.decode(GuideMark.self, from: $0) }
   }
 
   /// The choices now, for a presenter.
@@ -74,7 +89,7 @@ final class Preferences {
     )
   }
 
-  /// Notes that Echo asked for a permission.
+  /// Notes that the person asked to allow a permission.
   func noteAsked(_ permission: Permission) {
     asked.insert(permission)
     defaults.set(true, forKey: Key.asked + permission.rawValue)

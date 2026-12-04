@@ -26,11 +26,21 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   private var inWindow = true
   // The other display changed shape while in full screen: the window takes the new shape on the way out.
   private var reshapedInFullScreen = false
+  // Whether the live resize under way is a corner's.
+  private var cornerResize = false
+  // The window's frame at Fit when the person went to 100%, which Fit gives back; let go when the display's shape
+  // changes, as that frame no longer has it.
+  private var fitFrame: NSRect?
   // What was drawn last, so an update that changes nothing draws nothing.
   private var drawn: (chrome: ViewerChromeState, leading: Double, pulse: Int, note: Bool)?
   private var noteSeen = false
   private let toolbar: NSHostingView<ViewerToolbar>
   private let overlay: PassThroughHostingView<ViewerOverlay>
+  // The transfer card in the picture's bottom-right corner, taking clicks, for its Cancel.
+  private let chip: NSHostingView<TransferChip>
+  private var chipShown = false
+  // How the transfer the chip shows stood when last drawn, so its ending cross-fades in.
+  private var chipMark: TransferState.Mark?
   private let stage: NSHostingView<ViewerMessageView>
   private let input: ViewerInput
   private let preferences: Preferences
@@ -83,6 +93,9 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   ///   - onVisible: Called when the window can be seen, or no longer: minimised, or wholly covered.
   ///   - onFullScreen: Called as the window enters full screen, or leaves it.
   ///   - onEvent: Called with what the person does in the toolbar and messages.
+  ///   - onDragging: Called as files are dragged over the picture, with whether they are over it; whether they'd go.
+  ///   - onDragEnded: Called when the drag leaves or ends.
+  ///   - onDrop: Called with what was let go on the picture, and where.
   ///   - onClose: Called when the person closes the window.
   init(
     chrome: ViewerChromeState,
@@ -93,6 +106,9 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     onVisible: @escaping (Bool) -> Void,
     onFullScreen: @escaping (Bool) -> Void,
     onEvent: @escaping (ViewerEvent) -> Void,
+    onDragging: @escaping (Bool) -> Bool,
+    onDragEnded: @escaping () -> Void,
+    onDrop: @escaping (NSPasteboard, UInt16, UInt16) -> Void,
     onClose: @escaping () -> Void
   ) {
     self.chrome = chrome
@@ -106,6 +122,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     self.onClose = onClose
     toolbar = NSHostingView(rootView: ViewerToolbar(state: chrome, leading: leading, pulse: 0) { _ in })
     overlay = PassThroughHostingView(rootView: ViewerOverlay(state: chrome, showsControlNote: false, inWindow: true))
+    chip = NSHostingView(rootView: TransferChip(state: TransferState(line: "", mark: .going)) { _ in })
     stage = NSHostingView(
       rootView: ViewerMessageView(message: .blank) { _ in }
     )
@@ -124,6 +141,9 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     toolbar.safeAreaRegions = []
     overlay.safeAreaRegions = []
     stage.safeAreaRegions = []
+    chip.safeAreaRegions = []
+    chip.sizingOptions = [.intrinsicContentSize]
+    chip.isHidden = true
     window.title = chrome.name
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
@@ -139,6 +159,9 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     window.contentView = layout()
     picture.input = input
     picture.onWatchingInput = { [weak self] in self?.pulseControl() }
+    picture.onDragging = onDragging
+    picture.onDragEnded = onDragEnded
+    picture.onDrop = onDrop
     window.center()
     picture.frame = NSRect(origin: .zero, size: scroller.contentSize)
     apply(chrome)
@@ -157,7 +180,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     scroller.hasVerticalScroller = true
     scroller.autohidesScrollers = true
     picture.autoresizingMask = [.width, .height]
-    for view in [scroller, stage, overlay, toolbar] as [NSView] {
+    for view in [scroller, stage, overlay, chip, toolbar] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = false
       content.addSubview(view)
     }
@@ -171,6 +194,12 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     }
     NSLayoutConstraint.activate(
       area + [
+        chip.trailingAnchor.constraint(equalTo: scroller.trailingAnchor, constant: -ViewerLayout.transferBottom),
+        chip.bottomAnchor.constraint(equalTo: scroller.bottomAnchor, constant: -ViewerLayout.transferBottom),
+        chip.widthAnchor.constraint(
+          lessThanOrEqualTo: scroller.widthAnchor,
+          constant: -ViewerLayout.transferBottom * 2
+        ),
         scroller.leadingAnchor.constraint(equalTo: content.leadingAnchor),
         scroller.trailingAnchor.constraint(equalTo: content.trailingAnchor),
         scroller.bottomAnchor.constraint(equalTo: content.bottomAnchor),
@@ -211,6 +240,10 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
         fit(display)
       }
     case .actual:
+      // Never mid-fit, when the frame is on its way to another size.
+      if !picture.isScrolling, !fitting, !window.styleMask.contains(.fullScreen) {
+        fitFrame = window.frame
+      }
       sizeActual(display)
     }
     picture.isScrolling = scale == .actual
@@ -309,8 +342,10 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     onFullScreen(false)
   }
 
+  // Leaving full screen, AppKit gives back the frame from before it. That frame is refitted when the display changed
+  // shape, or when it was 100%'s and Fit was chosen meanwhile.
   func windowDidExitFullScreen(_ notification: Notification) {
-    if reshapedInFullScreen, let display, !picture.isScrolling {
+    if reshapedInFullScreen || fitFrame != nil, let display, !picture.isScrolling {
       fit(display)
     }
     reshapedInFullScreen = false
@@ -350,6 +385,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
       [weak self] in self?.onEvent($0)
     }
     showStage(chrome.message)
+    showChip(chrome.transfer)
     overlay.rootView = ViewerOverlay(
       state: chrome,
       showsControlNote: note,
@@ -387,6 +423,38 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     }
   }
 
+  // The chip fades in and out as the stage does; while it shows it follows the transfer, and how it ended cross-fades
+  // in over how far it had got.
+  private func showChip(_ transfer: TransferState?) {
+    if let transfer {
+      if chipShown, let chipMark, chipMark != transfer.mark {
+        chip.crossFadeNextChange(over: Motion.crossFade)
+      }
+      chipMark = transfer.mark
+      chip.rootView = TransferChip(state: transfer) { [weak self] in self?.onEvent($0) }
+    }
+    let shown = transfer != nil
+    guard shown != chipShown else {
+      return
+    }
+    chipShown = shown
+    if shown {
+      chip.alphaValue = 0
+      chip.isHidden = false
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = Motion.crossFade
+      context.timingFunction = .strong
+      chip.animator().alphaValue = shown ? 1 : 0
+    } completionHandler: {
+      MainActor.assumeIsolated {
+        if !self.chipShown {
+          self.chip.isHidden = true
+        }
+      }
+    }
+  }
+
   /// Fits the window to the other Mac's display when its shape changes, and reports the viewport if it changed: the
   /// same display again sends nothing, so the picture isn't started twice. A new connection asks with
   /// ``askForPicture()``.
@@ -396,6 +464,14 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     let reshaped = self.display?.pixelWidth != display.pixelWidth || self.display?.pixelHeight != display.pixelHeight
     self.display = display
     picture.shape = CGSize(width: Int(display.pixelWidth), height: Int(display.pixelHeight))
+    if reshaped {
+      fitFrame = nil
+      // The least size has the display's shape, so an edge dragged to it is never pushed taller by AppKit.
+      // The content runs under the title bar, so its least size is the window's.
+      if let least = shape?.least {
+        window.contentMinSize = least
+      }
+    }
     if reshaped, picture.isScrolling {
       // At 100% the picture takes the new display's size before the one report, so the stream starts once.
       sizeActual(display)
@@ -410,23 +486,22 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     }
   }
 
-  // The window takes the other display's shape, as large as fits its screen, around where it is now and kept on
-  // that screen: a window the person moved stays where they put it. The other Mac is asked for the picture at its
-  // final size at once, and the window moves there without holding anything up.
+  // The window goes back to where Fit had it before 100%, or else takes the other display's shape, as large as fits
+  // its screen, around where it is now and kept on that screen: a window the person moved stays where they put it.
+  // The other Mac is asked for the picture at its final size at once, and the window moves there without holding
+  // anything up.
   private func fit(_ display: DisplayInfo) {
-    let visible = window.screen?.visibleFrame ?? window.frame
-    let size = Self.size(for: display, within: visible.size)
-    let content = NSSize(width: size.width, height: size.height + ViewerLayout.toolbar)
-    let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
-    let x = min(max(window.frame.midX - frame.width / 2, visible.minX), visible.maxX - frame.width)
-    let y = min(max(window.frame.midY - frame.height / 2, visible.minY), visible.maxY - frame.height)
-    report(size)
+    // The kept frame is given back once: Fit again afterwards fits the screen.
+    let frame = keptFrame() ?? fitted(display)
+    fitFrame = nil
+    let content = window.contentRect(forFrameRect: frame).size
+    report(NSSize(width: content.width, height: content.height - ViewerLayout.toolbar))
     fits += 1
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Motion.windowFit
       context.timingFunction = .strong
       let animator = window.animator()
-      animator.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: frame.size), display: true)
+      animator.setFrame(frame, display: true)
     } completionHandler: {
       MainActor.assumeIsolated {
         self.fits -= 1
@@ -440,6 +515,26 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
         self.report()
       }
     }
+  }
+
+  // Fit as the person left it before 100%, while it lies whole on the screen the window is on now: a window moved to
+  // another screen at 100% fits there, and the picture is asked for once, at that screen's scale.
+  private func keptFrame() -> NSRect? {
+    guard let kept = fitFrame, window.screen?.visibleFrame.contains(kept) == true else {
+      return nil
+    }
+    return kept
+  }
+
+  // The display's shape, as large as fits the window's screen, around the window's middle.
+  private func fitted(_ display: DisplayInfo) -> NSRect {
+    let visible = window.screen?.visibleFrame ?? window.frame
+    let size = Self.size(for: display, within: visible.size)
+    let content = NSSize(width: size.width, height: size.height + ViewerLayout.toolbar)
+    let frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+    let x = min(max(window.frame.midX - frame.width / 2, visible.minX), visible.maxX - frame.width)
+    let y = min(max(window.frame.midY - frame.height / 2, visible.minY), visible.maxY - frame.height)
+    return NSRect(origin: NSPoint(x: x, y: y), size: frame.size)
   }
 
   /// Shows the window in front. While it is open, Echo is in the Dock and the app switcher.
@@ -557,6 +652,7 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
   }
 
   func windowDidEndLiveResize(_ notification: Notification) {
+    cornerResize = false
     report()
   }
 
@@ -578,10 +674,18 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     report()
   }
 
-  // Resizing keeps the picture in the other Mac's shape under the toolbar, so Fit never letterboxes: by whichever
-  // edge the person moved more.
+  // Resizing keeps the picture in the other Mac's shape under the toolbar, so Fit never letterboxes: an edge keeps
+  // the length it was dragged to, and a corner takes the shaped size nearest the pointer.
   func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
-    picture.isScrolling ? frameSize : shaped(frameSize, from: sender.frame.size)
+    guard !picture.isScrolling else {
+      return frameSize
+    }
+    // Once a step changes both lengths, a corner is being dragged until the resize ends.
+    let size = sender.frame.size
+    if sender.inLiveResize, WindowShape.dragsCorner(frameSize, from: size) {
+      cornerResize = true
+    }
+    return shaped(frameSize, from: size, corner: cornerResize && sender.inLiveResize)
   }
 
   func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame newFrame: NSRect) -> NSRect {
@@ -590,20 +694,17 @@ final class ViewerWindow: NSObject, NSWindowDelegate {
     return NSRect(origin: NSPoint(x: newFrame.minX, y: newFrame.maxY - fitted.height), size: fitted)
   }
 
-  private func shaped(_ proposed: NSSize, from current: NSSize) -> NSSize {
+  private func shaped(_ proposed: NSSize, from current: NSSize, corner: Bool = false) -> NSSize {
+    shape?.size(for: proposed, from: current, corner: corner) ?? proposed
+  }
+
+  // The display's shape under the toolbar; nil before a display is known.
+  private var shape: WindowShape? {
     guard let display, display.pixelWidth > 0, display.pixelHeight > 0 else {
-      return proposed
+      return nil
     }
     let ratio = CGFloat(display.pixelHeight) / CGFloat(display.pixelWidth)
-    let byHeight = abs(proposed.height - current.height) > abs(proposed.width - current.width)
-    if byHeight {
-      let picture = max(proposed.height - ViewerLayout.toolbar, Self.smallest * ratio)
-      let width = picture / ratio
-      return NSSize(width: width.rounded(), height: proposed.height)
-    }
-    let width = max(proposed.width, Self.smallest)
-    let total = width * ratio + ViewerLayout.toolbar
-    return NSSize(width: width, height: total.rounded())
+    return WindowShape(ratio: ratio, toolbar: ViewerLayout.toolbar, smallest: Self.smallest)
   }
 
   func windowDidResignKey(_ notification: Notification) {

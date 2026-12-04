@@ -5,6 +5,10 @@ import EchoViewer
 /// try again. Every step first asks whether the visit is still the current one, so a visit the person disconnected,
 /// or replaced, never changes what the next one shows.
 struct VisitLoop {
+  // The goodbyes taken as the copy quitting there: the first try waits two seconds, so a copy still there to say one is
+  // slow to quit, and gone by the next.
+  private static let quittingGoodbyes = 1
+
   /// One connection's end: why it ended, and how long it lasted once the Mac let this one in (nil when it never did);
   /// nil once the visit is over.
   typealias Attempt = () async -> (ended: LinkError, inFor: Duration?)?
@@ -31,6 +35,12 @@ struct VisitLoop {
   ) async -> ViewerEnding? {
     var droppedAt: Duration?
     var tries = 0
+    // Held from an end that follows Screen Recording off there until a connection lasts: a try that lands on the copy
+    // still quitting there gets its goodbye, on a session that never knew the picture was off, and that is no Stop.
+    var reopening = false
+    // Goodbyes from connections that got in since. More is a Mac turning this one away after a Stop there: it holds a
+    // Stop for two minutes from the click, so tries for two minutes from the drop would get back in at the end.
+    var goodbyes = 0
     while isCurrent(), !Task.isCancelled {
       guard let (ended, inFor) = await attempt(), isCurrent() else {
         return nil
@@ -44,8 +54,24 @@ struct VisitLoop {
         droppedAt = at
         tries = 0
       }
+      if stayed {
+        reopening = false
+        goodbyes = 0
+      }
+      if ReconnectRule.reopens(wasIn) {
+        reopening = true
+      } else if inFor != nil, wasIn?.ended == true {
+        goodbyes += 1
+      }
       let since = droppedAt.map { at - $0 } ?? .zero
-      let step = rule.next(after: ended, wasIn: wasIn != nil, stopped: wasIn?.ended == true, since: since, tries: tries)
+      let step = rule.next(
+        after: ended,
+        wasIn: wasIn != nil,
+        stopped: wasIn?.ended == true,
+        reopening: reopening && goodbyes <= Self.quittingGoodbyes,
+        since: since,
+        tries: tries
+      )
       tries += 1
       switch step {
       case .end(let ending):

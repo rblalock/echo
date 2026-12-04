@@ -9,12 +9,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
   private let handler: SettingsHandler
   private var following: Following?
   private var activation: (any NSObjectProtocol)?
+  // The pane last asked for, and how many times one was, so the window turns to it even when it is asked for again.
+  private var asked: SettingsPane?
+  private var turn = 0
   // Where the window's place is kept between launches: a fixed name, not the title, which a language changes.
   private static let placeName = "Settings"
 
   init(handler: SettingsHandler) {
     self.handler = handler
-    hosting = NSHostingView(rootView: SettingsView(state: Self.state(handler)) { _ in })
+    hosting = NSHostingView(rootView: SettingsView(state: Self.state(handler), pane: nil, turn: 0) { _ in })
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: SettingsLayout.width, height: SettingsLayout.height),
       styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -35,16 +38,19 @@ final class SettingsController: NSObject, NSWindowDelegate {
   }
 
   /// Brings the window to the front.
-  func show() {
+  ///
+  /// - Parameter pane: The pane to turn to; nil keeps the one the person left it on.
+  func show(pane: SettingsPane? = nil) {
     handler.echo.lookForMacs()
+    asked = pane
+    if pane != nil {
+      turn += 1
+    }
     if following == nil {
       following = follow { [handler] in
         Self.state(handler)
-      } apply: { [weak self] state in
-        guard let self else {
-          return
-        }
-        self.hosting.rootView = SettingsView(state: state) { [handler = self.handler] in handler.handle($0) }
+      } apply: { [weak self] in
+        self?.draw($0)
       }
       handler.permissions.begin()
       handler.loginItem.refresh()
@@ -56,9 +62,17 @@ final class SettingsController: NSObject, NSWindowDelegate {
       ) { [loginItem = handler.loginItem] _ in
         MainActor.assumeIsolated { loginItem.refresh() }
       }
+    } else {
+      draw(Self.state(handler))
     }
     NSApplication.shared.activate()
     window.makeKeyAndOrderFront(nil)
+  }
+
+  private func draw(_ state: SettingsState) {
+    hosting.rootView = SettingsView(state: state, pane: asked, turn: turn) { [handler] in
+      handler.handle($0, from: .settings)
+    }
   }
 
   func windowWillClose(_ notification: Notification) {
@@ -83,7 +97,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
       openAtLoginFailed: handler.loginItem.failed,
       problem: handler.echo.problem,
       reopening: handler.echo.reopening,
-      version: (handler.configuration.version, handler.configuration.build)
+      version: (handler.configuration.version, handler.configuration.build),
+      macOS: handler.configuration.macOS
     )
   }
 }

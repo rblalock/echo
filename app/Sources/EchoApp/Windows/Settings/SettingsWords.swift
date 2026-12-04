@@ -22,34 +22,42 @@ enum SettingsWords {
   )
   static let watchAndControl = String(localized: "Watch and control", comment: "Settings: New Macs can")
   static let onlyWatch = String(localized: "Only watch", comment: "Settings: New Macs can")
-  static let screenRecording = String(localized: "Screen Recording", comment: "A permission")
+  static let screenRecording = String(
+    localized: "Screen & System Audio Recording",
+    comment: "A permission, as System Settings names it"
+  )
   static let screenRecordingDetail = String(
     localized: "So your other Macs can see this screen.",
     comment: "What Screen Recording is for"
   )
-  static let accessibility = String(localized: "Accessibility", comment: "A permission")
+  static let accessibility = String(
+    localized: "Accessibility",
+    comment: "A permission, as System Settings names it before macOS 27"
+  )
+  static let deviceControl = String(
+    localized: "Device Control and Data Access",
+    comment: "Accessibility, as System Settings names it from macOS 27"
+  )
   static let accessibilityDetail = String(
     localized: "So they can click and type here, and ⌘Space reaches them.",
     comment: "What Accessibility is for"
   )
-  // An entry left by an Echo signed differently looks on, but no longer counts.
-  static let turnedDown = String(
-    localized: """
-      Turn on Echo in Privacy & Security. If it already shows as on, remove it with −, then turn it on again.
-      """,
+  static let off = String(
+    localized: "Off. Turn on Echo in Privacy & Security.",
     comment: "A permission asked for and still off"
   )
-  static let turnedDownReopen = String(
-    localized: """
-      Turn on Echo in Privacy & Security, then reopen Echo. If it already shows as on, remove it with −, then turn it \
-      on again.
-      """,
+  static let offReopen = String(
+    localized: "Off. Turn on Echo in Privacy & Security, then reopen.",
     comment: "Screen Recording asked for and not yet seen as on"
+  )
+  // An entry left by an Echo signed differently looks on, but no longer counts.
+  static let alreadyOn = String(
+    localized: "Already on there? Remove Echo with −, then add it again.",
+    comment: "Under a permission that is off: the rarer fix"
   )
   static let reopen = String(localized: "Reopen", comment: "Reopens Echo")
   static let on = String(localized: "On", comment: "A permission that is allowed")
   static let allow = String(localized: "Allow…", comment: "Asks for a permission")
-  static let openSettings = String(localized: "Open Settings", comment: "Opens Privacy & Security")
   static let openAtLogin = String(localized: "Open at login", comment: "Settings switch")
   static let openAtLoginDetail = String(
     localized: "Keeps Echo ready in the menu bar.",
@@ -90,10 +98,16 @@ enum SettingsWords {
   static let canWatch = String(localized: "Can watch", comment: "Settings: a remembered Mac")
   static let forget = String(localized: "Forget", comment: "Settings: forgets a Mac")
   static let reopening = String(localized: "Reopening…", comment: "Settings: Echo is opening again")
-  static let openAtLoginFailed = String(
-    localized: "macOS didn't take the change. Move Echo to Applications, then try again.",
-    comment: "Settings: Open at Login couldn't change"
+  static let needsApplications = String(
+    localized: "Echo needs to be in Applications for this.",
+    comment: "Settings: Open at login couldn't change"
   )
+  static let showInFinder = String(localized: "Show in Finder", comment: "Settings: shows Echo in Finder")
+  static let sharingCouldntStart = String(
+    localized: "Sharing couldn't start. Another copy of Echo may be open.",
+    comment: "Setup and Settings: under the share switch"
+  )
+  static let tryAgain = String(localized: "Try Again", comment: "Setup and Settings: starts sharing again")
   static let forgetDetail = String(
     localized: "It has to ask again, and be allowed here, before it opens this Mac.",
     comment: "Settings: what forgetting a Mac does"
@@ -114,14 +128,21 @@ enum SettingsWords {
     comment: "Settings: under Send system shortcuts"
   )
   static let takeControl = String(localized: "Take or give back control", comment: "Settings: the control shortcut")
-  static let shortcutsOn = String(
-    localized: "Sending system shortcuts needs Accessibility on this Mac. It is on.",
-    comment: "Settings: Keyboard footnote"
-  )
-  static let shortcutsOff = String(
-    localized: "Sending system shortcuts needs Accessibility on this Mac. Turn it on in Sharing.",
-    comment: "Settings: Keyboard footnote"
-  )
+
+  static func shortcutsOn(_ permission: String) -> String {
+    String(
+      localized: "Sending system shortcuts needs \(permission) on this Mac. It is on.",
+      comment: "Settings: Keyboard footnote, with Accessibility's name in System Settings"
+    )
+  }
+
+  static func shortcutsOff(_ permission: String) -> String {
+    String(
+      localized: "Sending system shortcuts needs \(permission) on this Mac. Turn it on in Sharing.",
+      comment: "Settings: Keyboard footnote, with Accessibility's name in System Settings"
+    )
+  }
+
   static let aboutNote = String(
     localized: "Your screen goes straight from Mac to Mac.\nEcho has no account and no servers.",
     comment: "About"

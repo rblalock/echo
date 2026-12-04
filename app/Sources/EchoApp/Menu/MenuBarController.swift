@@ -7,7 +7,8 @@ final class MenuBarController: NSObject {
   private static let breathing = "breathe"
 
   private let echo: EchoController
-  private let openSettings: () -> Void
+  private let openSettings: (SettingsPane?) -> Void
+  private let openSetup: () -> Void
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let hosting: CardHostingView<PanelView>
   private let panel: CardWindow
@@ -18,7 +19,6 @@ final class MenuBarController: NSObject {
   // Open from the person's view: false from the moment it starts fading out, so a click then opens it again.
   private var isOpen = false
   private var motion: (any NSObjectProtocol)?
-  private var resizing: Task<Void, Never>?
   private var contents: Following?
   // The app the person was in, which gets the keyboard back when the panel closes.
   private var previous: NSRunningApplication?
@@ -28,14 +28,20 @@ final class MenuBarController: NSObject {
   ///
   /// - Parameters:
   ///   - echo: The app's state.
-  ///   - openSettings: Opens Settings.
-  init(echo: EchoController, openSettings: @escaping () -> Void) {
+  ///   - openSettings: Opens Settings, at a pane if one is given.
+  ///   - openSetup: Opens Setup.
+  init(echo: EchoController, openSettings: @escaping (SettingsPane?) -> Void, openSetup: @escaping () -> Void) {
     self.echo = echo
     self.openSettings = openSettings
+    self.openSetup = openSetup
     hosting = CardHostingView(rootView: PanelView(state: echo.panel, opening: 0) { _ in })
     hosting.sizingOptions = [.intrinsicContentSize]
-    panel = CardWindow(content: Self.pinnedToTop(hosting))
+    panel = CardWindow(content: hosting.pinnedToTop(), top: PanelLayout.below)
     super.init()
+    hosting.resized = { [weak self] in
+      self?.fit($0)
+    }
+    putAway()
     item.button?.setAccessibilityLabel(MenuWords.title)
     item.button?.target = self
     item.button?.action = #selector(toggle)
@@ -70,13 +76,10 @@ final class MenuBarController: NSObject {
 
   private func open() {
     echo.lookForMacs()
-    // Unsafe: AppKit declares a view's window unowned(unsafe); it is read once, on the main actor, while the status
-    // item's button is on screen.
-    guard let button = item.button, let window = unsafe button.window else {
+    guard let (window, below) = button else {
       return
     }
     glyphWindow = window
-    let below = window.convertToScreen(button.convert(button.bounds, to: nil))
     guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(below) }) else {
       return
     }
@@ -94,7 +97,7 @@ final class MenuBarController: NSObject {
       max(below.midX - size.width / 2, visible.minX + PanelLayout.below),
       visible.maxX - size.width - PanelLayout.below
     )
-    panel.setFrame(
+    panel.setCard(
       NSRect(x: x, y: below.minY - PanelLayout.below - size.height, width: size.width, height: size.height),
       display: true
     )
@@ -109,6 +112,7 @@ final class MenuBarController: NSObject {
     let front = NSWorkspace.shared.frontmostApplication
     previous = front?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : front
     NSApplication.shared.activate()
+    panel.isPutAway = false
     panel.makeKeyAndOrderFront(nil)
     watchClicks()
     resigning = NotificationCenter.default.addObserver(
@@ -124,16 +128,22 @@ final class MenuBarController: NSObject {
   }
 
   // A click anywhere but the panel closes it: in another app, or in one of Echo's windows. The glyph's own click
-  // toggles it.
+  // toggles it, so it is left to that: on macOS 27 it comes as a click outside Echo, and closing on it there had the
+  // toggle open the panel again at once.
   private func watchClicks() {
     let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     if let global = NSEvent.addGlobalMonitorForEvents(
       matching: mask,
-      handler: { [weak self] _ in
+      handler: { [weak self] event in
+        // Outside the app, a click's place is on the screen.
+        let place = event.locationInWindow
         // A click in another app gives it the keyboard: Echo hands nothing back over it.
         MainActor.assumeIsolated {
-          self?.previous = nil
-          self?.close()
+          guard let self, self.button?.frame.contains(place) != true else {
+            return
+          }
+          self.previous = nil
+          self.close()
         }
       }
     ) {
@@ -142,7 +152,8 @@ final class MenuBarController: NSObject {
     if let local = NSEvent.addLocalMonitorForEvents(
       matching: mask,
       handler: { [weak self] event in
-        guard let self, event.window !== self.panel, event.window !== self.glyphWindow else {
+        // A click in the shadow beside the card is a click outside it.
+        guard let self, !self.panel.holds(event), event.window !== self.glyphWindow else {
           return event
         }
         self.close()
@@ -151,6 +162,29 @@ final class MenuBarController: NSObject {
     ) {
       clicks.append(local)
     }
+  }
+
+  // The glyph's button's window and its place on the screen; nil while it isn't shown.
+  private var button: (window: NSWindow, frame: NSRect)? {
+    // Unsafe: AppKit declares a view's window unowned(unsafe); it is read on the main actor, while the status item's
+    // button is on screen, and not kept past the call that asked.
+    guard let button = item.button, let window = unsafe button.window else {
+      return nil
+    }
+    return (window, window.convertToScreen(button.convert(button.bounds, to: nil)))
+  }
+
+  // The closed panel stays on the screen unseen, taking no clicks, so an opening only shows it. Liquid Glass plays its
+  // appearing spring each time its window comes on screen: the card grew in, overshot a pixel and settled back as
+  // every opening's first quarter second. Here it plays unseen, as Echo starts and after each closing.
+  private func putAway() {
+    if panel.frame.isEmpty {
+      // A size, so the glass draws now: one coming in at its first opening would still play its spring then.
+      panel.setCard(NSRect(origin: .zero, size: hosting.fittingSize), display: false)
+    }
+    panel.alphaValue = 0
+    panel.isPutAway = true
+    panel.orderFrontRegardless()
   }
 
   // Fades out; an opening during the fade keeps the panel.
@@ -170,12 +204,14 @@ final class MenuBarController: NSObject {
     let opening = openings
     NSAnimationContext.runAnimationGroup { context in
       context.duration = Motion.panelClose
+      context.timingFunction = .strong
       panel.animator().alphaValue = 0
     } completionHandler: {
       MainActor.assumeIsolated {
         guard self.openings == opening else {
           return
         }
+        // Off the screen, so the keyboard goes where it would; then back, unseen, for the next opening.
         self.panel.orderOut(nil)
         let others = NSApplication.shared.windows.contains { $0 !== self.panel && $0.isVisible && $0.canBecomeMain }
         // Only while Echo still has the keyboard: if the person went elsewhere meanwhile, that's where they are.
@@ -183,6 +219,7 @@ final class MenuBarController: NSObject {
           self.previous?.activate()
         }
         self.previous = nil
+        self.putAway()
       }
     }
   }
@@ -198,7 +235,15 @@ final class MenuBarController: NSObject {
       echo.open(id)
     case .settings:
       close()
-      openSettings()
+      openSettings(nil)
+    case .showMacs:
+      close()
+      openSettings(.macs)
+    case .openSetup:
+      close()
+      openSetup()
+    case .pairAgainSeen:
+      echo.send(.pairAgainSeen)
     case .quit:
       NSApplication.shared.terminate(nil)
     case .close:
@@ -208,50 +253,14 @@ final class MenuBarController: NSObject {
 
   private func draw(_ state: PanelState) {
     hosting.rootView = PanelView(state: state, opening: openings) { [weak self] in self?.handle($0) }
-    if panel.isVisible {
-      track(hosting.fittingSize.height)
-    }
   }
 
-  // The card keeps to the top of the window, under the menu bar, at its own height: the window may be taller while
-  // the card shrinks, and the card is drawn whole meanwhile.
-  private static func pinnedToTop(_ card: NSView) -> NSView {
-    let container = NSView()
-    card.translatesAutoresizingMaskIntoConstraints = false
-    card.setContentHuggingPriority(.required, for: .vertical)
-    container.addSubview(card)
-    NSLayoutConstraint.activate([
-      card.topAnchor.constraint(equalTo: container.topAnchor),
-      card.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-      card.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-    ])
-    return container
-  }
-
-  // The card animates its own height, kept to the window's top: the window grows at once, clear below the card until
-  // it fills it, and shrinks once the card has, so the card is never cut off mid-motion.
-  private func track(_ height: CGFloat) {
-    resizing?.cancel()
-    if height > panel.frame.height {
-      fit(height)
-    }
-    // Unstructured: waits for the card's motion, then fits the window to it; a newer change cancels it.
-    resizing = Task { [weak self] in
-      guard (try? await Task.sleep(for: .seconds(Motion.panelChange))) != nil, let self else {
-        return
-      }
-      self.fit(height)
-    }
-  }
-
-  private func fit(_ height: CGFloat) {
-    guard height.isFinite, height > 0 else {
+  // The card's height follows its rows in step with them, its top kept under the glyph.
+  private func fit(_ size: NSSize) {
+    guard isOpen, size.height.isFinite, size.height > 0 else {
       return
     }
-    var frame = panel.frame
-    frame.origin.y += frame.height - height
-    frame.size.height = height
-    panel.setFrame(frame, display: true)
+    panel.fitCard(size, over: Motion.panelChange)
   }
 
   private func show(_ state: GlyphState, again: Bool = false) {

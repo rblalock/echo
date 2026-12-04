@@ -33,10 +33,10 @@ final class EchoController {
   private(set) var host = HostState()
   /// The paired Macs, the Macs found in the last look and what each answered, and which of them are one Mac.
   private(set) var directory = MacDirectory()
-  private(set) var failure: String?
+  private(set) var failure: Problem?
   /// What went wrong, else that the Macs paired before must pair again.
-  var problem: String? {
-    failure ?? (preferences.pairAgain ? LinkError.keyMoved.description : nil)
+  var problem: Problem? {
+    failure ?? (preferences.pairAgain ? .pairAgain : nil)
   }
   private(set) var prompt = PromptChoice()
   /// Whether Echo is opening a new copy of itself, so Reopen isn't asked twice.
@@ -52,8 +52,13 @@ final class EchoController {
   @ObservationIgnored private let tailnet: Tailnet
   @ObservationIgnored private let nearby: Nearby
   @ObservationIgnored private let preferences: Preferences
-  // The viewer windows open here, which the picture this Mac shares leaves out.
+  // The viewer windows open here, and the drop's panel, which the picture this Mac shares leaves out.
   @ObservationIgnored private let hidden = HiddenWindows()
+  /// The one way Echo's own posted events reach its windows: a drop of files the viewer let go here, while it runs.
+  @ObservationIgnored let opening = DropOpening()
+  // Where files another Mac drops arrive, and where they stay once handed over.
+  @ObservationIgnored private let arrivals: URL
+  @ObservationIgnored private let kept: URL
   @ObservationIgnored private var looking: Task<Void, Never>?
   @ObservationIgnored private var service: HostService?
   @ObservationIgnored private var sharingTask: Task<Void, Never>?
@@ -84,6 +89,7 @@ final class EchoController {
       connection: viewer?.connection ?? .idle,
       problem: problem,
       looking: isLooking,
+      visiting: viewer?.visiting,
       now: .now
     )
   }
@@ -93,29 +99,60 @@ final class EchoController {
     PanelPresenter.glyph(sharing: sharing, host: host, connection: viewer?.connection ?? .idle)
   }
 
-  init(thisMac: Result<ThisMac, LinkError>, tailnet: Tailnet, nearby: Nearby, preferences: Preferences) {
+  /// Creates the model, and starts sharing when the person left it on.
+  ///
+  /// - Parameters:
+  ///   - thisMac: This Mac's name, key and paired Macs, or why they couldn't be read.
+  ///   - tailnet: The Macs on the person's tailnet.
+  ///   - nearby: The Macs on this network.
+  ///   - preferences: What the person chose.
+  ///   - releases: Where a newer Echo is downloaded, which the viewer opens when the other Mac's is newer.
+  ///   - arrivals: Where files another Mac drops arrive; what a session left there goes now.
+  ///   - kept: Where files another Mac dropped stay once handed over; those past their time go now.
+  init(
+    thisMac: Result<ThisMac, LinkError>,
+    tailnet: Tailnet,
+    nearby: Nearby,
+    preferences: Preferences,
+    releases: URL?,
+    arrivals: URL,
+    kept: URL
+  ) {
+    self.arrivals = arrivals
+    self.kept = kept
+    HostService.clearArrivals(arrivals, kept: kept)
     self.nearby = nearby
     self.tailnet = tailnet
     self.preferences = preferences
     switch thisMac {
     case .success(let thisMac):
       self.thisMac = thisMac
-      viewer = ViewerController(thisMac: thisMac, preferences: preferences, hidden: hidden) { [weak self] in
-        // Unstructured: reads the paired Macs again after a connection moved on.
-        Task { await self?.refreshMacs() }
-      }
+      viewer = ViewerController(
+        thisMac: thisMac,
+        preferences: preferences,
+        hidden: hidden,
+        download: {
+          if let releases {
+            NSWorkspace.shared.open(releases)
+          }
+        },
+        onChange: { [weak self] in
+          // Unstructured: reads the paired Macs again after a connection moved on.
+          Task { await self?.refreshMacs() }
+        }
+      )
       // Unstructured: reads the saved list once, at launch.
       Task {
         if PairAgain.starts(keyMoved: thisMac.keyMoved, listLost: thisMac.store.startedOver) {
           preferences.pairAgain = true
         } else if thisMac.store.startedOver {
-          failure = LinkError.pairedMacsUnreadable.description
+          failure = .link(.pairedMacsUnreadable)
         }
         await refreshMacs()
       }
     case .failure(let error):
       self.thisMac = nil
-      failure = error.description
+      failure = .link(error)
     }
     if preferences.shareThisMac {
       startSharing()
@@ -152,6 +189,8 @@ final class EchoController {
     case .forgetOpened(let id):
       failure = nil
       forgetOpened(id)
+    case .pairAgainSeen:
+      preferences.pairAgain = false
     }
   }
 
@@ -165,7 +204,10 @@ final class EchoController {
       name: thisMac.name,
       store: thisMac.store,
       advert: thisMac.advert,
-      hidden: hidden
+      hidden: hidden,
+      opening: opening,
+      arrivals: arrivals,
+      kept: kept
     ) {
       report.yield($0)
     }
@@ -184,7 +226,7 @@ final class EchoController {
             report.yield(HostState())
             report.finish()
             if error != .closed {
-              await MainActor.run { self.failure = error.description }
+              await MainActor.run { self.failure = .link(error) }
             }
           }
         }
@@ -198,7 +240,7 @@ final class EchoController {
           }
           host = state
           if let problem = state.problem {
-            failure = problem.description
+            failure = .link(problem)
           }
           await refreshMacs()
         }
@@ -232,7 +274,7 @@ final class EchoController {
   func reopenFailed() {
     reopening = false
     resumeSharing()
-    failure = MenuWords.reopenFailed
+    failure = .reopenFailed
   }
 
   // Sharing as the person left it: started when it's on and nothing still holds the port, else shown off.
@@ -300,7 +342,7 @@ final class EchoController {
           try await thisMac.store.stopAllowing(mac.key)
         }
       } catch {
-        failure = error.description
+        failure = .link(error)
       }
       await refreshMacs()
     }
@@ -315,7 +357,7 @@ final class EchoController {
       do throws(LinkError) {
         try await thisMac.store.stopOpening(mac.key)
       } catch {
-        failure = error.description
+        failure = .link(error)
       }
       await refreshMacs()
     }

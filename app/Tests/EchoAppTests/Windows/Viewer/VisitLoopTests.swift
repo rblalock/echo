@@ -56,7 +56,7 @@ struct VisitLoopTests {
       watched: { Watching(name: "work") },
       retrying: { _ in }
     )
-    #expect(ending == .cantReach)
+    #expect(ending == .cantReach(afterDrop: true))
     // The first try at once, then one every two seconds.
     #expect(attempts == 62)
   }
@@ -76,7 +76,7 @@ struct VisitLoopTests {
       watched: { Watching(name: "work") },
       retrying: { _ in }
     )
-    #expect(ending == .cantReach)
+    #expect(ending == .cantReach(afterDrop: true))
     // The first try at once, then one every two seconds, as for any drop: the two minutes never start again.
     #expect(attempts == 62)
   }
@@ -100,8 +100,90 @@ struct VisitLoopTests {
       watched: { Watching(name: "work") },
       retrying: { _ in }
     )
-    #expect(ending == .cantReach)
+    #expect(ending == .cantReach(afterDrop: true))
     // Four, then the one that lasted, then a fresh two minutes: one at once and sixty more.
     #expect(attempts == 5 + 1 + 60)
+  }
+
+  @Test("an end that follows Screen Recording off there is taken as a reopen, and the copy quitting there can't end it")
+  func reopenLatch() async {
+    var time = Duration.zero
+    var attempts = 0
+    var shown = Watching(name: "work")
+    let loop = VisitLoop(rule: ReconnectRule(), pause: { time += $0 }, now: { time })
+    let ending = await loop.run(
+      isCurrent: { attempts < 4 },
+      attempt: {
+        attempts += 1
+        shown = Watching(name: "work")
+        switch attempts {
+        case 1:
+          // Screen Recording was off there; turning it on makes Echo there quit, saying goodbye.
+          shown.note(.screenRecordingOff)
+          shown.note(.ended)
+          return (.closed, .seconds(30))
+        case 2:
+          // The copy still quitting there lets this one in and says goodbye at once.
+          shown.note(.ended)
+          return (.closed, .zero)
+        default:
+          return (.unreachable("work"), nil)
+        }
+      },
+      watched: { shown },
+      retrying: { _ in }
+    )
+    #expect(ending == nil)
+    #expect(attempts == 4)
+  }
+
+  @Test("a Mac that says goodbye again while Echo reopens there was stopped, before its hold on this one runs out")
+  func goodbyeAgainIsStop() async {
+    var time = Duration.zero
+    var attempts = 0
+    var shown = Watching(name: "work")
+    let loop = VisitLoop(rule: ReconnectRule(), pause: { time += $0 }, now: { time })
+    let ending = await loop.run(
+      isCurrent: { true },
+      attempt: {
+        attempts += 1
+        shown = Watching(name: "work")
+        if attempts == 1 {
+          // Stop there while Screen Recording was off looks like a reopen.
+          shown.note(.screenRecordingOff)
+        }
+        // Then every try is let in and turned away with a goodbye, as after a Stop.
+        shown.note(.ended)
+        return (.closed, attempts == 1 ? .seconds(30) : .zero)
+      },
+      watched: { shown },
+      retrying: { _ in }
+    )
+    #expect(ending == .stopped)
+    #expect(attempts == 3)
+  }
+
+  @Test("a connection that lasted after a reopen lets a Stop there end the visit")
+  func stopAfterReopen() async {
+    var time = Duration.zero
+    var attempts = 0
+    var shown = Watching(name: "work")
+    let loop = VisitLoop(rule: ReconnectRule(), pause: { time += $0 }, now: { time })
+    let ending = await loop.run(
+      isCurrent: { true },
+      attempt: {
+        attempts += 1
+        shown = Watching(name: "work")
+        if attempts == 1 {
+          shown.note(.screenRecordingOff)
+        }
+        shown.note(.ended)
+        return (.closed, .seconds(30))
+      },
+      watched: { shown },
+      retrying: { _ in }
+    )
+    #expect(ending == .stopped)
+    #expect(attempts == 2)
   }
 }

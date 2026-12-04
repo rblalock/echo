@@ -28,7 +28,7 @@ struct ViewerAndSharedMacTests {
       displays: { Displays(firstOf: []) },
       start: { StreamStarted(generation: 1, display: $0.display, width: $0.width, height: $0.height) },
       acknowledged: { _, _ in acknowledged.withLock { $0 += 1 } },
-      probed: { _, _ in },
+      probed: { _, _, _ in },
       dropped: { _ in },
       blocked: { _ in },
       keyFrame: { _ in },
@@ -60,7 +60,10 @@ struct ViewerAndSharedMacTests {
       post: { _ in },
       show: { _ in },
       mayControl: { true },
+      point: { _, _ in nil },
+      drop: { _, _ in false },
       copied: { copies.withLock { $0.popLast() } },
+      copy: { _ in false },
       locks: locks,
       finish: { report.finish() }
     )
@@ -70,7 +73,8 @@ struct ViewerAndSharedMacTests {
       posting: posting,
       mayControl: true,
       pause: ManualClock.never,
-      ended: AsyncStream { _ in }
+      ended: AsyncStream { _ in },
+      told: { _ in }
     )
     async let watching: Void? = try? session.run(viewer, name: "work")
     for count in 1...3 {
@@ -118,7 +122,7 @@ struct ViewerAndSharedMacTests {
         return StreamStarted(generation: 1, display: viewport.display, width: viewport.width, height: viewport.height)
       },
       acknowledged: { _, _ in },
-      probed: { _, _ in },
+      probed: { _, _, _ in },
       dropped: { _ in },
       blocked: { _ in },
       keyFrame: { _ in },
@@ -135,7 +139,10 @@ struct ViewerAndSharedMacTests {
       post: { _ in },
       show: { _ in },
       mayControl: { true },
+      point: { _, _ in nil },
+      drop: { _, _ in false },
       copied: { nil },
+      copy: { _ in false },
       locks: locks,
       finish: { report.finish() }
     )

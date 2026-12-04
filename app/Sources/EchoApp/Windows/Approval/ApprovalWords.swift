@@ -10,13 +10,24 @@ enum ApprovalWords {
   static let remember = String(localized: "Remember this Mac", comment: "Approval prompt: checkbox")
   static let deny = String(localized: "Don't Allow", comment: "Approval prompt: button")
   static let allow = String(localized: "Allow", comment: "Approval prompt: button")
+  static let noAnswerInTime = String(
+    localized: "No answer in time",
+    comment: "Approval prompt, held a moment after nobody answered: title"
+  )
 
   static func title(_ name: String) -> String {
     String(localized: "\(name) wants to use this Mac", comment: "Approval prompt: title")
   }
 
   static func codeLabel(_ name: String) -> String {
-    String(localized: "Check that \(name) shows", comment: "Approval prompt: above the code")
+    String(localized: "Check that \(name) shows the same code", comment: "Approval prompt: above the code")
+  }
+
+  static func wasntLetIn(_ name: String) -> String {
+    String(
+      localized: "\(name) wasn't let in. It can ask again.",
+      comment: "Approval prompt, held a moment after nobody answered: what happened to the Mac that asked"
+    )
   }
 
   static func confirm(_ name: String) -> String {

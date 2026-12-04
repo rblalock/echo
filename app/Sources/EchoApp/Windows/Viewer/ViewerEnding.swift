@@ -2,8 +2,8 @@ import EchoLink
 
 /// Why a visit ended by itself.
 enum ViewerEnding: Equatable {
-  /// It didn't answer, or stopped answering.
-  case cantReach
+  /// It didn't answer; `afterDrop` when it had let this one in, then two minutes of tries after a drop ran out.
+  case cantReach(afterDrop: Bool)
   /// The person there said no, or didn't answer in time.
   case notApproved
   /// The other Mac still knows this one, but this one lost its pairing: asking again can't help, removing it there
@@ -17,6 +17,8 @@ enum ViewerEnding: Equatable {
   case otherVersion(newer: Bool)
   /// This Mac can't draw the picture.
   case cantDraw
+  /// The person here said the codes differ, so nothing was shared.
+  case codesDiffer
 
   /// The ending for an error.
   init(_ error: LinkError) {
@@ -30,7 +32,7 @@ enum ViewerEnding: Equatable {
     case .otherVersion(let newer):
       self = .otherVersion(newer: newer)
     default:
-      self = .cantReach
+      self = .cantReach(afterDrop: false)
     }
   }
 }

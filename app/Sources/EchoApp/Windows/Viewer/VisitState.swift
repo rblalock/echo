@@ -16,10 +16,14 @@ struct VisitState {
   var pictureVisible = true
   /// Whether connecting has lasted long enough to say so.
   var connectingShown = false
+  /// Whether the wait shown has lasted long enough to say what to check.
+  var stillWaiting = false
+  /// Why Pair Again… couldn't forget the Mac at that address, as the sentence a person reads.
+  var pairAgainFailed: String?
   /// While a reconnect is under way, the picture it paused and whether the person was controlling: the paused picture
   /// stays until the new session draws a frame, and control comes back with it.
   var paused: (picture: Watching, mode: ViewerMode)?
-  /// A note shown for a moment, such as one visit at a time.
+  /// A note shown for a moment, such as that the Mac's clipboard can't be read.
   var passingNote: String?
   /// The display the person chose, shown again after a reconnect.
   var chosenDisplay: UInt32?
@@ -29,6 +33,12 @@ struct VisitState {
   var requested: UInt32?
   /// Whether the window is in full screen, as it reports.
   var fullScreen = false
+  /// Whether files are being dragged over the picture now.
+  var dragging = false
+  /// The first promised file's name, while an app still hands over the files dropped from it.
+  var getting: String?
+  /// The transfer under way, or how the last one ended, for a moment.
+  var transfer: TransferReport?
 
   /// What the person chose: while a reconnect is under way, what comes back with the picture.
   var chosen: ViewerMode {
@@ -124,6 +134,18 @@ struct VisitState {
     paused = nil
     phase = .ended(ending)
     mode = .watching
+  }
+
+  /// The person opens the same Mac again after the visit ended: it shows Connecting at once, with nothing of the
+  /// ending left, and watching, so nothing copied there is written here until control is taken again.
+  mutating func again() {
+    phase = .connecting
+    connectingShown = true
+    stillWaiting = false
+    pairAgainFailed = nil
+    paused = nil
+    mode = .watching
+    tookControl = false
   }
 
   /// Whether text copied on the other Mac is written here: only from a visit in which the person took control, this

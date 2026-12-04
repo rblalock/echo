@@ -13,7 +13,10 @@ final class AppContainer {
       thisMac: Result { () throws(LinkError) in try ThisMac(configuration) },
       tailnet: .live,
       nearby: .live(skipping: configuration.localHost),
-      preferences: preferences
+      preferences: preferences,
+      releases: configuration.releases,
+      arrivals: configuration.arrivals,
+      kept: configuration.kept
     )
   }
 }
