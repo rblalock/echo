@@ -33,7 +33,6 @@ public struct FileIntake: Sendable {
   private var bytes: UInt64 = 0
   private var taken: Set<String> = []
   private var folders: Set<String> = []
-  private var linked: Set<String> = []
   /// The names of the items at the top, in the order they came.
   public private(set) var roots: [String] = []
   /// The links to make once every file is written.
@@ -72,9 +71,11 @@ public struct FileIntake: Sendable {
     guard open == nil, items < offer.items, !taken.contains(place) else {
       return .badEntry
     }
+    // Only the folder it is in is looked up: that folder was let in only once every folder above it had come, and a
+    // place taken by a folder can't be taken again, by a link or anything else. Looking up every folder above
+    // normalized each name once per level below it, so a block of the deepest paths cost 0.78 s of CPU per MiB.
     let folder = Array(path.dropLast())
-    let above = folder.indices.map { Self.key(Array(folder.prefix($0 + 1))) }
-    guard above.allSatisfy({ folders.contains($0) && !linked.contains($0) }) else {
+    guard folder.isEmpty || folders.contains(Self.key(folder)) else {
       return .badEntry
     }
     switch entry.item {
@@ -91,7 +92,6 @@ public struct FileIntake: Sendable {
       let reaches = Array(folder.dropLast(Int(up))) + target.parts
       let written = Array(repeating: "..", count: Int(up)) + target.parts
       links.append(Link(path: path, target: written.joined(separator: "/"), reaches: reaches))
-      linked.insert(place)
     }
     items += 1
     taken.insert(place)

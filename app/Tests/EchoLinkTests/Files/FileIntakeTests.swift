@@ -85,4 +85,36 @@ struct FileIntakeTests {
     #expect(intake.done() == nil)
     #expect(intake.roots == ["p"])
   }
+
+  // Takes a chain of folders this deep, then files in the deepest, as many as fill the count; the least of a few
+  // runs, so a busy moment doesn't count.
+  private static func timed(depth: Int, entries: Int) throws -> Duration {
+    // Long names with accents, which cost the most to normalize.
+    let name = String(repeating: "dossiér", count: 6)
+    let levels = 1...depth
+    let folders = try levels.map { level in try entry(Array(repeating: name, count: level), .folder) }
+    let indices = 0..<(entries - depth)
+    let files = try indices.map { index in
+      try entry(Array(repeating: name, count: depth - 1) + ["\(index)"], .file(size: 0, runs: false))
+    }
+    var least = Duration.seconds(1_000)
+    for _ in 0..<5 {
+      var intake = FileIntake(try offer(items: UInt32(entries)))
+      let began = ContinuousClock.now
+      for entry in folders + files {
+        _ = intake.take(entry)
+      }
+      least = min(least, .now - began)
+    }
+    return least
+  }
+
+  @Test("an entry costs work in proportion to its path, not to its depth squared")
+  func deepPaths() throws {
+    // A path 4 times as deep costs about 4 times as much to read (measured 4.1×); looking up each folder above it cost
+    // 12.3×.
+    let shallow = try Self.timed(depth: 8, entries: 600)
+    let deep = try Self.timed(depth: 32, entries: 600)
+    #expect(deep / shallow < 8)
+  }
 }
