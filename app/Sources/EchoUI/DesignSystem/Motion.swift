@@ -63,7 +63,7 @@ public enum Motion {
   /// A tick landing once a permission is on: a spring with a little give, the one mark that overshoots, as it answers
   /// something the person did.
   static let tickIn = Animation.spring(duration: 0.3, bounce: 0.2)
-  /// A number changing in place, as the prompt's countdown and a transfer's percent: its digits roll to the new one.
+  /// A number changing in place, as the prompt's countdown: its digits roll to the new one.
   static let numberChange = strong(0.25)
 
   /// The strong curve over `duration` seconds, for SwiftUI.

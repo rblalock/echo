@@ -1,12 +1,11 @@
 import SwiftUI
 
 /// The card in the picture's bottom-right corner while files go to the other Mac: what goes and how far, with Cancel,
-/// then for a moment how it ended. Liquid Glass, as the toolbar is, so the picture shows through it. Its percent rolls
-/// as it climbs; the window around it cross-fades the ending in, as it sizes the card to its words at once.
+/// then for a moment how it ended. Liquid Glass, as the toolbar is, so the picture shows through it. Its percent's
+/// digits change in place; the window around it cross-fades the ending in, as it sizes the card to its words at once.
 public struct TransferChip: View {
   let state: TransferState
   let send: (ViewerEvent) -> Void
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   /// Creates the card.
   ///
@@ -40,11 +39,11 @@ public struct TransferChip: View {
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
         if let percent = state.percent {
+          // Digits change in place, as a download's do: rolled, a percent that moves several times a second was always
+          // mid-roll, and 99 to 100 read as the number going blank and coming back.
           Text(percent)
             .font(Typography.small.monospacedDigit())
             .foregroundStyle(.secondary)
-            .contentTransition(numberChange)
-            .animation(Motion.numberChange, value: percent)
         }
       }
       .accessibilityElement(children: .combine)
@@ -99,11 +98,6 @@ public struct TransferChip: View {
       Image(systemName: "exclamationmark.triangle.fill")
         .foregroundStyle(Palette.waiting)
     }
-  }
-
-  // The percent's digits roll up as it goes; with Reduce Motion they cross-fade.
-  private var numberChange: ContentTransition {
-    reduceMotion ? .opacity : .numericText(countsDown: false)
   }
 }
 
