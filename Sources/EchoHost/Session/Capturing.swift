@@ -27,4 +27,7 @@ struct Capturing: Sendable {
   var notices: AsyncStream<Notice>
   /// One element whenever the displays change, so the viewer is told again.
   var displayChanges: AsyncStream<Void>
+  /// Keeps the running picture for the same viewer's next session, these streams ending and nothing encoded until that
+  /// session says what it shows; nil where it can't be kept, so each session starts its own.
+  var keep: (@Sendable () async -> Kept)? = nil
 }

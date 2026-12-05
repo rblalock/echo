@@ -3,6 +3,7 @@ import Dispatch
 import EchoLink
 import EchoWire
 import ScreenCaptureKit
+import Synchronization
 
 /// This Mac's picture, from the screen to encoded frames. Capture, conversion and the start of each encode run on the
 /// capture queue, which is this actor's executor and the queue ScreenCaptureKit delivers on. ``FrameSchedule``
@@ -34,12 +35,11 @@ actor Picture {
   // change already under way; more would only keep another Mac's screen on longer.
   private static let filterTries = 2
 
-  /// Encoded frames, in order.
-  let frames: AsyncStream<EncodedFrame>
-  /// Problems the viewer is told about.
-  let notices: AsyncStream<Notice>
-  private let output: AsyncStream<EncodedFrame>.Continuation
-  private let notify: AsyncStream<Notice>.Continuation
+  // The ends the session using the picture reads its frames and the problems it is told about from: new ones for each
+  // session it is handed over to warm.
+  private let outputs = Mutex<
+    (frames: AsyncStream<EncodedFrame>.Continuation, notices: AsyncStream<Notice>.Continuation)?
+  >(nil)
   private let events: AsyncStream<Event>
   private let send: AsyncStream<Event>.Continuation
   private let queue = DispatchSerialQueue(label: "dev.theiskaa.echo.capture", qos: .userInteractive)
@@ -56,6 +56,9 @@ actor Picture {
   private var finished = false
   // While `start` waits for its stream: a filter change then is applied by `start`, once the stream runs.
   private var starting = false
+  // Kept for a new session since an encode was still out: until a key frame comes, what it brings is of the picture
+  // before and goes nowhere, as the new viewer couldn't decode it.
+  private var awaitingKey = false
   // A filter update running, and whether one is owed: the set changed since it was read, or applying it failed while
   // the stream changed.
   private var updating = false
@@ -83,9 +86,32 @@ actor Picture {
   init(hiding hidden: HiddenWindows, showingPointer: Bool) {
     self.hidden = hidden
     self.showingPointer = showingPointer
-    (frames, output) = AsyncStream.makeStream()
-    (notices, notify) = AsyncStream.makeStream()
     (events, send) = AsyncStream.makeStream()
+  }
+
+  /// Ends for the session that uses the picture from now: its first, or the one a kept picture goes to.
+  ///
+  /// - Returns: Encoded frames, in order, and problems the viewer is told about.
+  nonisolated func attach() -> (frames: AsyncStream<EncodedFrame>, notices: AsyncStream<Notice>) {
+    let (frames, output) = AsyncStream<EncodedFrame>.makeStream()
+    let (notices, notify) = AsyncStream<Notice>.makeStream()
+    let last = outputs.withLock { outputs in
+      defer { outputs = (output, notify) }
+      return outputs
+    }
+    last?.frames.finish()
+    last?.notices.finish()
+    return (frames, notices)
+  }
+
+  /// Keeps the running picture for the same viewer's next session: the last session's ends finish and nothing more is
+  /// encoded, though capture goes on, until that session says what it shows.
+  func hold() {
+    schedule.linkChanged()
+    awaitingKey = true
+    let last = outputs.withLock { $0.take() }
+    last?.frames.finish()
+    last?.notices.finish()
   }
 
   /// The viewer received a frame, at host time `at`.
@@ -140,6 +166,7 @@ actor Picture {
       throw .captureFailed
     }
     listen()
+    schedule.viewerShows()
     if let resized = await resize(for: viewport) {
       return resized
     }
@@ -222,9 +249,9 @@ actor Picture {
     if self.size == size, encoder != nil {
       if viewport == shown {
         schedule.requestKeyFrame()
-        proceed()
       }
       shown = viewport
+      proceed()
       return started(on: display, size: size)
     }
     guard let converter = PixelConverter(width: size.width, height: size.height),
@@ -291,8 +318,9 @@ actor Picture {
     halt()
     await stopStream()
     send.finish()
-    output.finish()
-    notify.finish()
+    let last = outputs.withLock { $0.take() }
+    last?.frames.finish()
+    last?.notices.finish()
   }
 
   /// The next frame of this stream decodes alone. Handed over without waiting, as acknowledgements are, so the
@@ -357,7 +385,7 @@ actor Picture {
     }
     Log.picture.error("The picture couldn't leave out a window showing another Mac, so it stopped")
     halt()
-    notify.yield(.pictureFailed)
+    notify(.pictureFailed)
     await stopStream()
     return false
   }
@@ -369,7 +397,7 @@ actor Picture {
       return
     }
     halt()
-    notify.yield(reason == .screenRecordingOff ? .screenRecordingOff : .pictureFailed)
+    notify(reason == .screenRecordingOff ? .screenRecordingOff : .pictureFailed)
     await stopStream()
   }
 
@@ -564,6 +592,15 @@ actor Picture {
       return
     }
     failures = 0
+    // An encode begun before the picture was kept: of no use to the viewer it is now for, which has no frame before.
+    if awaitingKey {
+      guard frame.isKey else {
+        schedule.failed(step, changed: 0)
+        proceed()
+        return
+      }
+      awaitingKey = false
+    }
     if !request.sharpening {
       last = held
     }
@@ -576,7 +613,8 @@ actor Picture {
       key: frame.isKey,
       at: frame.encodedAt
     )
-    output.yield(frame)
+    let output = outputs.withLock { $0?.frames }
+    output?.yield(frame)
     // The second before this frame first: after a still spell it may have ended long before this frame came.
     let size = self.size.map { "\($0.width)×\($0.height)" } ?? "-"
     let line = tally.line(
@@ -600,6 +638,11 @@ actor Picture {
       at: frame.encodedAt
     )
     proceed()
+  }
+
+  private func notify(_ notice: Notice) {
+    let notify = outputs.withLock { $0?.notices }
+    notify?.yield(notice)
   }
 
   // One timer, set to the schedule's next moment; an earlier moment replaces it.
@@ -637,7 +680,7 @@ actor Picture {
       // as on every other way a picture fails. A new viewport from the viewer starts it again.
       Log.picture.error("A new encoder couldn't be made; the picture stops")
       halt()
-      notify.yield(.pictureFailed)
+      notify(.pictureFailed)
       // Taken now, so a start that is under way keeps the stream it is making.
       let stream = stream
       self.stream = nil

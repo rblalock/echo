@@ -22,6 +22,8 @@ struct FrameSchedule {
   private var lastNew: UInt64 = 0
   private var encoding = false
   private(set) var keyNext = true
+  // Kept for the next session, which hasn't said what it shows.
+  private var held = false
 
   /// The link's rate as it is believed now, in bytes a second.
   var linkRate: Int {
@@ -67,6 +69,23 @@ struct FrameSchedule {
     self = next
   }
 
+  /// The picture is kept for the same viewer's next session, on a new link: nothing goes until that session says what
+  /// it shows, the frames still out on the old link count no more, and what was learned of the link holds.
+  mutating func linkChanged() {
+    pacer.linkChanged()
+    held = true
+  }
+
+  /// The session the picture was kept for says what it shows: its first frame is a key frame, as it has none of what
+  /// went before.
+  mutating func viewerShows() {
+    guard held else {
+      return
+    }
+    held = false
+    keyNext = true
+  }
+
   /// One of this Mac's clock probes came back, which times the path to the viewer.
   ///
   /// - Parameters:
@@ -104,7 +123,7 @@ struct FrameSchedule {
   /// - Parameter now: Host time.
   /// - Returns: The step.
   mutating func next(at now: UInt64) -> Step {
-    guard !encoding else {
+    guard !encoding, !held else {
       return .wait(until: nil)
     }
     let rate = pacer.link.bytesPerSecond

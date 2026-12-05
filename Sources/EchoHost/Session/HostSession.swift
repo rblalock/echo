@@ -1,5 +1,6 @@
 import EchoLink
 import EchoWire
+import Synchronization
 
 /// One viewer's session on this Mac, from the moment it is let in until it leaves: the displays, the picture for
 /// what the viewer shows, its acknowledgements, its input, clock replies, this Mac's own clock probes, which time the
@@ -20,8 +21,10 @@ enum HostSession {
   ///   - posting: This Mac's input.
   ///   - mayControl: Whether the person here let this viewer control the Mac, or only watch.
   ///   - pause: Waits between checks of Accessibility, and for the viewer to close; the clock's sleep outside tests.
-  ///   - ended: Finishes when this Mac ends the session (Stop, Forget, a newer session, sharing off): input stops for
-  ///     good and the picture stops at once, then the viewer is told, on lanes still open, and given a moment to close.
+  ///   - ended: Says when and how this Mac ends the session (Stop, Forget, a newer session, sharing off), a goodbye
+  ///     when it finishes without saying: input stops for good, and the viewer is told on lanes still open, for at
+  ///     most ``goodbye``; the picture stops alongside, never waiting on it, or, handing over, is left to `retire` for
+  ///     the same viewer's next session.
   ///   - told: Hears each notice the session sends but the goodbye, once sent, so the shared Mac can say what it
   ///     can't give.
   ///   - landing: Where files the viewer drops arrive, and go; whatever is still arriving is thrown away as the
@@ -35,6 +38,10 @@ enum HostSession {
   ///   - files: Where files copied here are read; the disk outside tests.
   ///   - paceWait: Waits between pieces of the files the viewer fetches, at the side pace; the clock's sleep outside
   ///     tests.
+  ///   - retire: What becomes of the picture when the session ends without stopping it: stopped unless said, or kept
+  ///     a moment for the same viewer coming back.
+  ///   - after: Returns once the session this one replaced has let go of everything: nothing is posted before, so a
+  ///     key it held is never let go after this one pressed it.
   /// - Throws: ``LinkError/closed`` when the viewer leaves, ``LinkError/garbled`` when it sends what only this Mac may.
   static func run(
     _ link: Link,
@@ -42,7 +49,7 @@ enum HostSession {
     posting: Posting,
     mayControl: Bool,
     pause: @escaping @Sendable (Duration) async throws -> Void,
-    ended: AsyncStream<Void>,
+    ended: AsyncStream<Closing>,
     told: @escaping @Sendable (Notice) async -> Void,
     landing: Landing = .refusing,
     arrived: @escaping @Sendable (String, Int) async -> Void = { _, _ in },
@@ -50,15 +57,18 @@ enum HostSession {
     drops: HeldTransfers<HeldDrop>? = nil,
     fetches: HeldTransfers<Offered>? = nil,
     files: FileSource = .disk,
-    paceWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    paceWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    retire: @escaping @Sendable (Capturing) async -> Void = { await $0.finish() },
+    after: (@Sendable () async -> Void)? = nil
   ) async throws(LinkError) {
     // Whether input is posted now: set once a second by `followAccessibility`, read for every event.
-    let allowed = InputGate(mayControl && posting.mayControl())
+    let allowed = InputGate(mayControl && posting.mayControl(), waiting: after != nil)
     let (viewports, show) = AsyncStream<Viewport>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let (copies, copy) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, Arrivals.Opening)>.makeStream()
     let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, Offers.Opening)>.makeStream()
     let pacing = SidePacing()
+    let stoppedPicture = Mutex(false)
     // What QUIC believes of the path is read and logged in a task of its own, so a slow report never holds a probe up.
     let (healthAsks, askHealth) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let arrivals = Arrivals(
@@ -108,7 +118,17 @@ enum HostSession {
         }
         group.addTask { try await forward(capturing.notices, on: link, told: told) }
         group.addTask { try await locks(posting.locks, on: link, gate: allowed, told: told) }
-        group.addTask { try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) }
+        group.addTask {
+          try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) {
+            stoppedPicture.withLock { $0 = true }
+          }
+        }
+        if let after {
+          group.addTask {
+            await after()
+            allowed.open()
+          }
+        }
         group.addTask { await FileDoor.sort(link.fileStreams(), pause: pause, arriving: arrive, leaving: leave) }
         group.addTask { await arrivals.take(arriving) }
         group.addTask { await offers.serve(leaving, sent: sent) }
@@ -124,7 +144,10 @@ enum HostSession {
     show.finish()
     copy.finish()
     await posting.finish()
-    await capturing.finish()
+    // Stopped on a goodbye already; otherwise the viewer may be back on a new link at once.
+    if !stoppedPicture.withLock({ $0 }) {
+      await retire(capturing)
+    }
     landing.folder.clear()
     throw why
   }
@@ -344,29 +367,66 @@ enum HostSession {
     } while (try? await pause(recheck)) != nil && !Task.isCancelled
   }
 
-  // Ended from here: nothing more is posted or shown, held keys are let go, and then the viewer is told, while every
-  // lane is still open, as a cancelled read would end its stream and the notice with it. Ending the group after the
-  // goodbye cancels the readers.
+  // Ended from here: input stops for good and held keys are let go. The goodbye is said while every lane is still open,
+  // as a cancelled read would end its stream and the notice with it, with the picture stopping alongside: a link that
+  // doesn't take the notice, as a stalled one doesn't, never keeps the capture running (one replaced so ran 30–40 s
+  // longer). Handing over, the picture is left running, and nothing waits on the notice. Ending the group then cancels
+  // the readers.
   private static func end(
-    when ended: AsyncStream<Void>,
+    when ended: AsyncStream<Closing>,
     _ link: Link,
     _ capturing: Capturing,
     _ posting: Posting,
     allowed: InputGate,
-    pause: @escaping @Sendable (Duration) async throws -> Void
+    pause: @escaping @Sendable (Duration) async throws -> Void,
+    stoppingPicture: @Sendable () -> Void
   ) async throws(LinkError) {
-    for await _ in ended {}
+    var closing = Closing.goodbye
+    // Ended without saying how is a goodbye.
+    for await next in ended {
+      closing = next
+      break
+    }
     guard !Task.isCancelled else {
       return
     }
     allowed.withdraw()
     await posting.finish()
-    // Told before the stream stops, so a slow stop never holds the notice back. What other tasks send after it, the
-    // viewer ignores: it leaves on the notice.
-    try? await link.control.send(.notice(.ended))
-    await capturing.finish()
+    guard closing == .goodbye else {
+      // Unstructured: the same viewer is on its new link already and its picture waits for it, so nothing waits on
+      // the notice; it goes once the old link clears, if it ever does, and ends a second visit still on it.
+      Task { try? await link.control.send(.notice(.ended)) }
+      throw .closed
+    }
+    stoppingPicture()
+    async let stopped: Void = capturing.finish()
+    // What other tasks send after it, the viewer ignores: it leaves on the notice.
+    await within(goodbye, pause: pause) {
+      try? await link.control.send(.notice(.ended))
+    }
+    await stopped
     await awaitClose(of: link, within: goodbye, pause: pause)
     throw .closed
+  }
+
+  /// Runs `work` for at most `limit`, then goes on without it: `work` must stop when cancelled, as a send and a wait
+  /// on a stream do.
+  ///
+  /// - Parameters:
+  ///   - limit: How long it is given.
+  ///   - pause: The clock's sleep.
+  ///   - work: The work.
+  static func within(
+    _ limit: Duration,
+    pause: @escaping @Sendable (Duration) async throws -> Void,
+    _ work: @escaping @Sendable () async -> Void
+  ) async {
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask { await work() }
+      group.addTask { try? await pause(limit) }
+      await group.next()
+      group.cancelAll()
+    }
   }
 
   /// Tells a viewer the session ended, then gives it a moment to close: for one turned away before any session.
@@ -390,11 +450,8 @@ enum HostSession {
     within limit: Duration,
     pause: @escaping @Sendable (Duration) async throws -> Void
   ) async {
-    await withTaskGroup(of: Void.self) { group in
-      group.addTask { await link.untilClosed() }
-      group.addTask { try? await pause(limit) }
-      await group.next()
-      group.cancelAll()
+    await within(limit, pause: pause) {
+      await link.untilClosed()
     }
   }
 

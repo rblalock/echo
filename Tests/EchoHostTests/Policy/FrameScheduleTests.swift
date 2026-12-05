@@ -150,4 +150,20 @@ struct FrameScheduleTests {
     #expect(alone > 0)
     #expect(delivered(beside: true) == 2 * alone)
   }
+
+  @Test("a picture kept for the next session sends nothing until that session says what it shows, then a key frame")
+  func keptForNextSession() {
+    var schedule = FrameSchedule(pixels: screen)
+    schedule.captured(changed: 1_000, at: 0)
+    _ = schedule.next(at: 0)
+    schedule.encoded(id: 1, bytes: 10_000, qp: 30, changed: 1_000, sharpened: false, key: true, at: 0)
+    schedule.linkChanged()
+    schedule.captured(changed: 1_000, at: millisecond)
+    #expect(schedule.next(at: millisecond) == .wait(until: nil))
+    schedule.viewerShows()
+    guard case .new(_, key: true) = schedule.next(at: 2 * millisecond) else {
+      Issue.record("the next session's first frame wasn't a key frame")
+      return
+    }
+  }
 }

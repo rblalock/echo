@@ -16,7 +16,12 @@ public actor HostService {
   private struct Current {
     let number: Int
     let key: KeyHash
-    let end: AsyncStream<Void>.Continuation
+    let showingPointer: Bool
+    let end: AsyncStream<Closing>.Continuation
+    // Finishes once the session has let go of everything it held.
+    let letGo: AsyncStream<Void>
+    // Finishes once the session has ended and its picture is stopped or kept.
+    let done: AsyncStream<Void>
   }
 
   /// What the person chose beyond allowing a Mac.
@@ -61,11 +66,16 @@ public actor HostService {
   private var current: Current?
   private var stopping: [CheckedContinuation<Void, Never>] = []
   // Set once sharing is being turned off: a service is used once, so a Mac let in from then on is told it ended.
-  private var closing = false
+  private var sharingStops = false
   // Macs past admission whose serve hasn't finished: stop() waits for them too, so each is told before the task ends.
   private var letIn = 0
   // Macs the person here stopped, and when.
   private var stopped: [KeyHash: Duration] = [:]
+  // The picture a session left running, a moment, for its viewer's next session.
+  private var warm = WarmCapture()
+  // How long a new session of the same viewer waits for the one it replaces to leave its picture: that takes a turn
+  // or two once the old session's input has let go, so this only bounds one slow to end.
+  private static let keptWait = Duration.milliseconds(500)
   // Sessions this Mac ended, by number, and when, so how long each took to finish is logged: one that keeps capturing
   // after it was replaced runs two pictures at once.
   private var ending: [Int: Duration] = [:]
@@ -161,6 +171,7 @@ public actor HostService {
       answer(false)
       endSession()
       forgetHeld()
+      stopWarm()
     }
     // Any Mac may reach the hello: an unknown one is asked about, within the limit on tries.
     let listener = LinkListener(identity: identity, advert: advert)
@@ -190,23 +201,37 @@ public actor HostService {
     if let key = current?.key {
       stopped[key] = elapsed()
       forget(key)
+      stopWarm(for: key)
     }
     endSession()
   }
 
   /// Ends the current session: the person here sees it end at once, as the viewer is told.
   public func endSession() {
-    if let current {
+    end(.goodbye)
+  }
+
+  // Ends the session running as `closing` says.
+  private func end(_ closing: Closing) {
+    guard let current else {
+      return
+    }
+    if ending[current.number] == nil {
       ending[current.number] = elapsed()
     }
-    current?.end.finish()
-    clearViewer()
+    current.end.yield(closing)
+    current.end.finish()
+    // Handing over, the same viewer's next session follows at once: this Mac's banner doesn't flicker for it.
+    if closing == .goodbye {
+      clearViewer()
+    }
   }
 
   /// Ends the current session, telling the viewer, and returns once it is over: what turning sharing off does before
   /// it stops listening, so the viewer hears the session ended instead of trying to reconnect.
   public func stop() async {
-    closing = true
+    sharingStops = true
+    stopWarm()
     await drops.close()
     await fetches.close()
     guard current != nil || letIn > 0 else {
@@ -227,6 +252,7 @@ public actor HostService {
     try await store.stopAllowing(key)
     await drops.drop(key)
     await fetches.drop(key)
+    stopWarm(for: key)
     if current?.key == key {
       endSession()
     }
@@ -268,28 +294,69 @@ public actor HostService {
       stopped[link.peer] = nil
     }
     let control = known?.mayControl ?? choices.removeValue(forKey: number)?.control ?? false
+    // Made before the checks below, so nothing waits between them and the session being registered.
+    var posting = await posting()
     // Sharing turned off, or the Mac forgotten, while it was being let in.
     let still = await store.mac(with: link.peer)
     let forgotten = known != nil && still?.mayConnectHere != true
     let now = elapsed()
     stopped = stopped.filter { now - $0.value < Self.stopHolds }
     let isStopped = stopped[link.peer] != nil
-    guard !closing, !forgotten, !isStopped else {
+    guard !sharingStops, !forgotten, !isStopped else {
       choices[number] = nil
+      await posting.finish()
       await HostSession.sayGoodbye(on: link, pause: pause)
       return
     }
-    endSession()
-    let (ended, end) = AsyncStream<Void>.makeStream()
-    current = Current(number: number, key: link.peer, end: end)
-    state.viewer = viewer
-    state.viewerMayControl = control
-    Log.sharing.notice("A session started")
     // A viewer that can only watch, by its leave or because this Mac can't post without Accessibility, sees this Mac's
     // pointer; one that can control draws its own. A viewer that may control but chooses Watch sees none: the
     // pointer is set as the stream starts, for the session.
-    let posting = await posting()
-    let capturing = capturing(!(control && posting.mayControl()))
+    let showingPointer = !(control && posting.mayControl())
+    // The session running gives way, its picture kept for this one when it is the same viewer's with the same pointer.
+    // This one is registered at once, so Stop, Forget, sharing off or a newer session reach it while it waits.
+    let previous = current
+    let closing = previous.map {
+      HandoverRule.closing(($0.key, $0.showingPointer), for: link.peer, showingPointer: showingPointer)
+    }
+    end(closing ?? .goodbye)
+    let (ended, end) = AsyncStream<Closing>.makeStream()
+    let (letGo, lettingGo) = AsyncStream<Void>.makeStream()
+    let (done, finished) = AsyncStream<Void>.makeStream()
+    defer {
+      lettingGo.finish()
+      finished.finish()
+    }
+    let finishing = posting.finish
+    posting.finish = {
+      await finishing()
+      lettingGo.finish()
+    }
+    current = Current(
+      number: number,
+      key: link.peer,
+      showingPointer: showingPointer,
+      end: end,
+      letGo: letGo,
+      done: done
+    )
+    state.viewer = viewer
+    state.viewerMayControl = control
+    if let previous {
+      await HostSession.within(Self.keptWait, pause: pause) {
+        for await _ in previous.done {}
+      }
+    }
+    // Ended from here while it waited: it never starts.
+    guard ending[number] == nil else {
+      await posting.finish()
+      await HostSession.sayGoodbye(on: link, pause: pause)
+      return
+    }
+    let (taken, unfit) = warm.take(for: link.peer, showingPointer: showingPointer)
+    await unfit?.finish()
+    let kept = taken?.handOver()
+    let capturing = kept ?? capturing(showingPointer)
+    Log.sharing.notice("A session started\(kept == nil ? "" : ", its picture kept running", privacy: .public)")
     let pause = pause
     // While a Mac watches, this one stays awake with its display on, or the picture would stop as it idled.
     let awake = ProcessInfo.processInfo.beginActivity(
@@ -313,7 +380,16 @@ public actor HostService {
         sent: { [weak self] name, count in await self?.transferred(name, count, .sent, number) },
         drops: drops,
         fetches: fetches,
-        paceWait: pause
+        paceWait: pause,
+        retire: { [weak self] capturing in
+          guard let self else {
+            await capturing.finish()
+            return
+          }
+          await self.keep(capturing, for: link.peer, showingPointer: showingPointer)
+        },
+        after: previous.map(\.letGo)
+          .map { letGo in { @Sendable in for await _ in letGo {} } }
       )
     } catch {
       Log.sharing.notice("A session ended: \(String(describing: error), privacy: .public)")
@@ -326,6 +402,42 @@ public actor HostService {
       current = nil
       clearViewer()
     }
+  }
+
+  // A picture its session left running is kept a moment for the same viewer, unless sharing is stopping, the viewer
+  // was stopped or forgotten, or it can't be kept; whatever it took the place of, or whatever is still kept when its
+  // time runs out, stops.
+  private func keep(_ capturing: Capturing, for key: KeyHash, showingPointer: Bool) async {
+    let allowed = await store.mac(with: key)?.mayConnectHere == true
+    guard !sharingStops, stopped[key] == nil, allowed, let keeping = capturing.keep else {
+      await capturing.finish()
+      return
+    }
+    let kept = await keeping()
+    let pause = pause
+    // Unstructured: the keeping's time, cancelled once the picture is taken or stops.
+    let timer = Task { [weak self] in
+      guard (try? await pause(WarmCapture.keptFor)) != nil, !Task.isCancelled else {
+        return
+      }
+      await self?.ranOut()
+    }
+    let replaced = warm.keep(kept, for: key, showingPointer: showingPointer, timer: timer)
+    await replaced?.finish()
+  }
+
+  private func ranOut() async {
+    let expired = warm.clear()
+    await expired?.finish()
+  }
+
+  // Sharing stops, or the person here stops or forgets the viewer it was kept for: a kept picture stops too.
+  private func stopWarm(for key: KeyHash? = nil) {
+    guard let kept = key.map({ warm.clear(for: $0) }) ?? warm.clear() else {
+      return
+    }
+    // Unstructured: a picture's stop from a path that can't wait, which runs to its end on its own.
+    Task { await kept.finish() }
   }
 
   // Stop: what that Mac's transfers left is thrown away, and so is what its ended session hands over.

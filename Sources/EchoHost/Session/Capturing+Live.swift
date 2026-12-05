@@ -9,6 +9,14 @@ extension Capturing {
   /// - Returns: The capture.
   static func live(hiding hidden: HiddenWindows, showingPointer: Bool) -> Capturing {
     let picture = Picture(hiding: hidden, showingPointer: showingPointer)
+    return live(picture, streams: picture.attach())
+  }
+
+  // The picture as one session uses it: its own streams, and its own watch on the displays.
+  private static func live(
+    _ picture: Picture,
+    streams: (frames: AsyncStream<EncodedFrame>, notices: AsyncStream<Notice>)
+  ) -> Capturing {
     let watch = DisplayWatch()
     return Capturing(
       displays: { () async throws(HostError) in try await Screen.current().described },
@@ -23,9 +31,14 @@ extension Capturing {
         watch.stop()
         await picture.finish()
       },
-      frames: picture.frames,
-      notices: picture.notices,
-      displayChanges: watch.changes
+      frames: streams.frames,
+      notices: streams.notices,
+      displayChanges: watch.changes,
+      keep: {
+        watch.stop()
+        await picture.hold()
+        return Kept(finish: { await picture.finish() }, handOver: { live(picture, streams: picture.attach()) })
+      }
     )
   }
 }

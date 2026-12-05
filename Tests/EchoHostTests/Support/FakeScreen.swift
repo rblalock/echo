@@ -14,6 +14,10 @@ final class FakeScreen: Sendable {
   let sideSent = Mutex(0)
   let keyFrames = Mutex<[UInt32]>([])
   let starts = Mutex(0)
+  /// How many times the picture was kept for a next session, and how many sessions took it over.
+  let kept = Mutex(0)
+  let handedOver = Mutex(0)
+  private let keeps: Bool
   /// How many listings of the displays fail, as a busy capture service may, before they work.
   let failedListings = Mutex(0)
   private let output: AsyncStream<EncodedFrame>.Continuation
@@ -24,7 +28,9 @@ final class FakeScreen: Sendable {
   private let changes: AsyncStream<Void>
   private let change: AsyncStream<Void>.Continuation
 
-  init() {
+  /// A screen, whose picture can be kept for the next session when `keeps`.
+  init(keeps: Bool = false) {
+    self.keeps = keeps
     (frames, output) = AsyncStream.makeStream()
     (notices, notify) = AsyncStream.makeStream()
     (changes, change) = AsyncStream.makeStream()
@@ -67,8 +73,23 @@ final class FakeScreen: Sendable {
       },
       frames: frames,
       notices: notices,
-      displayChanges: changes
+      displayChanges: changes,
+      keep: keeps ? keep : nil
     )
+  }
+
+  // The same screen kept for the next session, counted.
+  private var keep: @Sendable () async -> Kept {
+    {
+      self.kept.withLock { $0 += 1 }
+      return Kept(
+        finish: { self.finished.withLock { $0 = true } },
+        handOver: {
+          self.handedOver.withLock { $0 += 1 }
+          return self.capturing
+        }
+      )
+    }
   }
 
   func send(isKey: Bool, units: Data = Data([0, 0, 0, 1, 2])) {

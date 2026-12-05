@@ -123,6 +123,14 @@ struct Pacer {
     gone = []
   }
 
+  /// The frames went over to a new link of the same viewer: those out on the old one, and its stall, count no more;
+  /// what was learned of the link holds.
+  mutating func linkChanged() {
+    out = []
+    gone = []
+    stalledFrom = nil
+  }
+
   /// When the next frame out turns overdue after `now`, so the picture can go on if its acknowledgement never comes.
   /// One already overdue no longer counts, and a moment past would only wake the picture again at once.
   ///

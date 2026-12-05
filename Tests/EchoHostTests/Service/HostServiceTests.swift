@@ -270,29 +270,24 @@ struct HostServiceTests {
     #expect(states.last?.viewer == nil)
   }
 
-  @Test("a newer session ends the older one, which is told it ended rather than left to reconnect")
+  @Test("another viewer's session ends the older one, which is told it ended rather than left to reconnect")
   func newerSession() async throws {
     let (service, store, _, states) = try make()
+    let otherKey = KeyHash(bytes: Data(SHA256.hash(data: Data("other".utf8))))
     try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
+    try await store.remember(PairedMac(name: "Studio", address: nil, key: otherKey, mayConnectHere: true))
     let older = Link.memoryPair(viewer: viewerKey, host: hostKey)
     async let servedOlder: Void = service.serve(older.host)
-    _ = try await Admission.enter(
-      older.viewer,
-      calling: "work",
-      as: "Home",
-      knowsMac: true,
-      pause: ManualClock.never
-    ) { _ in true }
+    _ = try await Admission.enter(older.viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
+      _ in true
+    }
     await eventually { states.last?.viewer != nil }
-    let newer = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    let newer = Link.memoryPair(viewer: otherKey, host: hostKey)
     async let servedNewer: Void = service.serve(newer.host)
-    _ = try await Admission.enter(
-      newer.viewer,
-      calling: "work",
-      as: "Home",
-      knowsMac: true,
-      pause: ManualClock.never
-    ) { _ in true }
+    _ = try await Admission.enter(newer.viewer, calling: "work", as: "Studio", knowsMac: true, pause: ManualClock.never)
+    {
+      _ in true
+    }
     var told = false
     while !told {
       guard case .notice(let notice) = try await older.viewer.control.receive() else {
@@ -305,6 +300,52 @@ struct HostServiceTests {
     newer.close()
     await servedNewer
     #expect(told)
+  }
+
+  @Test("the same viewer back on a new link takes its running picture, kept as its old session ended")
+  func sameViewerAgain() async throws {
+    let screen = FakeScreen(keeps: true)
+    let (service, store, _, states) = try make(screen: screen)
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
+    let older = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let servedOlder: Void = service.serve(older.host)
+    _ = try await Admission.enter(older.viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
+      _ in true
+    }
+    await eventually { states.last?.viewer != nil }
+    let newer = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let servedNewer: Void = service.serve(newer.host)
+    _ = try await Admission.enter(newer.viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
+      _ in true
+    }
+    await servedOlder
+    await eventually { screen.handedOver.withLock { $0 } == 1 }
+    #expect(screen.kept.withLock { $0 } == 1)
+    #expect(!screen.finished.withLock { $0 })
+    older.close()
+    newer.close()
+    await servedNewer
+  }
+
+  @Test("a picture kept for a viewer that doesn't come back stops once its time runs out, and as sharing stops")
+  func keptRunsOut() async throws {
+    let screen = FakeScreen(keeps: true)
+    let (service, store, clock, states) = try make(screen: screen)
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
+    let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let served: Void = service.serve(host)
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) {
+      _ in true
+    }
+    await eventually { states.last?.viewer != nil }
+    close()
+    await served
+    #expect(screen.kept.withLock { $0 } == 1)
+    #expect(!screen.finished.withLock { $0 })
+    await eventually { clock.sleeping >= 1 }
+    clock.advance(by: WarmCapture.keptFor)
+    await eventually { screen.finished.withLock { $0 } }
+    #expect(screen.handedOver.withLock { $0 } == 0)
   }
 
   @Test("forgetting the connected Mac ends its session")

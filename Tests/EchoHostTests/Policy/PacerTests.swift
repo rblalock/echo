@@ -169,4 +169,17 @@ struct PacerTests {
     #expect(!pacer.mayEncode(3_000, at: 3))
     #expect(!pacer.mayEncode(5_000, at: 3))
   }
+
+  @Test("frames out on a link the viewer left count no more, nor its stall, and what was learned of the link holds")
+  func linkChanged() {
+    var pacer = Pacer()
+    pacer.sent(1, bytes: 50_000, at: 0)
+    pacer.sent(2, bytes: 50_000, at: 2 * Pacer.overdue)
+    let rate = pacer.link.bytesPerSecond
+    #expect(pacer.stalledSince(at: 2 * Pacer.overdue) != nil)
+    pacer.linkChanged()
+    #expect(pacer.stalledSince(at: 2 * Pacer.overdue) == nil)
+    #expect(pacer.inFlight(at: 2 * Pacer.overdue) == 0)
+    #expect(pacer.link.bytesPerSecond == rate)
+  }
 }

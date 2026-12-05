@@ -113,7 +113,7 @@ struct HostSessionTests {
   func endedHere() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
     let screen = FakeScreen()
-    let (ended, end) = AsyncStream<Void>.makeStream()
+    let (ended, end) = AsyncStream<Closing>.makeStream()
     async let session: Void? = try? HostSession.run(
       host,
       capturing: screen.capturing,
@@ -136,6 +136,99 @@ struct HostSessionTests {
     _ = await session
     #expect(told)
     #expect(screen.starts.withLock { $0 } == 0)
+  }
+
+  @Test("ended from here on a link that doesn't take the goodbye, the picture stops without waiting for it")
+  func goodbyeNeverHoldsThePicture() async throws {
+    let (_, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let fault = LinkFault()
+    let screen = FakeScreen()
+    let (ended, end) = AsyncStream<Closing>.makeStream()
+    async let session: Void? = try? HostSession.run(
+      host.held(by: fault),
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: ended,
+      told: { _ in }
+    )
+    fault.hold()
+    end.yield(.goodbye)
+    await eventually { screen.finished.withLock { $0 } }
+    #expect(screen.finished.withLock { $0 })
+    close()
+    fault.release()
+    _ = await session
+  }
+
+  @Test("handed over to the same viewer's next session, the picture is left running for it, the goodbye still told")
+  func handedOver() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    let (ended, end) = AsyncStream<Closing>.makeStream()
+    let retired = Mutex(0)
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: ended,
+      told: { _ in },
+      retire: { _ in retired.withLock { $0 += 1 } }
+    )
+    end.yield(.handOver)
+    _ = await session
+    var told = false
+    while !told {
+      guard case .notice(let notice) = try await viewer.control.receive() else {
+        continue
+      }
+      told = notice == .ended
+    }
+    close()
+    #expect(retired.withLock { $0 } == 1)
+    #expect(!screen.finished.withLock { $0 })
+  }
+
+  @Test("nothing the viewer sends is posted until the session this one replaced has let go of everything")
+  func inputWaitsForTheOldSession() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let hands = FakeHands()
+    let screen = FakeScreen()
+    let (letGo, lettingGo) = AsyncStream<Void>.makeStream()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in },
+      after: { for await _ in letGo {} }
+    )
+    // The lane is read in order: once the acknowledgement behind it is in, the key before it was judged.
+    try await viewer.input.send(.key(try #require(Key(code: 1, down: true, modifiers: []))))
+    try await viewer.input.send(.frameAck(FrameAck(id: 1, received: 1)))
+    await eventually { screen.acknowledged.withLock { $0 } == 1 }
+    #expect(hands.posted.withLock { $0 }.isEmpty)
+    lettingGo.finish()
+    var acknowledged = 1
+    while hands.posted.withLock({ $0 }).isEmpty, acknowledged < 1_000 {
+      try await viewer.input.send(.key(try #require(Key(code: 2, down: true, modifiers: []))))
+      try await viewer.input.send(.frameAck(FrameAck(id: 1, received: 1)))
+      acknowledged += 1
+      await eventually { screen.acknowledged.withLock { $0 } == acknowledged }
+    }
+    guard case .key(let key) = hands.posted.withLock({ $0 }).first else {
+      Issue.record("nothing posted once the old session let go")
+      close()
+      return
+    }
+    #expect(key.code == 2)
+    close()
+    _ = await session
   }
 
   @Test("a key frame the viewer asks for reaches the picture, for the stream it names")
