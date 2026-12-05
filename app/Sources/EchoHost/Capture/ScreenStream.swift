@@ -2,9 +2,9 @@ import AppKit
 import CoreMedia
 import ScreenCaptureKit
 
-/// ScreenCaptureKit's stream of one display in sRGB, without Echo's viewer windows, and with the pointer only for a
-/// viewer that watches. Each new picture goes to `deliver` on the capture queue, with the host time it was on screen
-/// and what changed in it; a still screen delivers nothing.
+/// ScreenCaptureKit's stream of one display in sRGB, without Echo's windows showing another Mac, and with the pointer
+/// only for a viewer that watches. Each new picture goes to `deliver` on the capture queue, with the host time it was
+/// on screen and what changed in it; a still screen delivers nothing.
 final class ScreenStream: NSObject, SCStreamOutput {
   // Sixty a second: what a desktop's changes need, and more than the link carries anyway, as frames are paced to it;
   // faster, on a 120 Hz display, would only spend power.

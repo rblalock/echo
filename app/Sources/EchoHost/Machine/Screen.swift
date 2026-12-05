@@ -19,8 +19,8 @@ struct Screen {
   static func current(hiding: Set<UInt32> = []) async throws(HostError) -> Screen {
     let content: SCShareableContent
     do {
-      // Every window when some are to be left out, not only those on screen: a viewer window minimised, or full screen
-      // on another Space, is left out before it shows. With none to leave out, the lighter list does.
+      // Every window when some are to be left out, not only those on screen: a window showing another Mac minimised,
+      // or full screen on another Space, is left out before it shows. With none to leave out, the lighter list does.
       content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: hiding.isEmpty)
     } catch {
       throw CGPreflightScreenCaptureAccess() ? .captureFailed : .screenRecordingOff

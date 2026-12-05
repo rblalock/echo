@@ -4,7 +4,9 @@ import Testing
 @testable import EchoHost
 
 struct HiddenWindowsTests {
-  @Test("a viewer window is left out while open, and a watcher hears each real change, until it stops watching")
+  @Test(
+    "a window showing another Mac is left out while open, and a watcher hears each real change, until it stops watching"
+  )
   func changes() {
     let hidden = HiddenWindows()
     let heard = Mutex(0)

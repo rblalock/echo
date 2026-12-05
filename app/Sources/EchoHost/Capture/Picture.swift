@@ -29,8 +29,8 @@ actor Picture {
   // How soon a picture that couldn't be converted is tried again: about three frames at 60 Hz, as a conversion fails
   // only while its buffer pool is spent, which frees as the frames before it go. Not measured; a guess on that basis.
   private static let retryAfter: UInt64 = 50_000_000
-  // Tries at leaving out a viewer window before the picture stops: one retry covers a stream busy with a change
-  // already under way; more would only keep another Mac's screen on longer.
+  // Tries at leaving out a window showing another Mac before the picture stops: one retry covers a stream busy with a
+  // change already under way; more would only keep another Mac's screen on longer.
   private static let filterTries = 2
 
   /// Encoded frames, in order.
@@ -345,7 +345,7 @@ actor Picture {
     guard number == streamNumber else {
       return false
     }
-    Log.picture.error("The picture couldn't leave out a viewer window, so it stopped")
+    Log.picture.error("The picture couldn't leave out a window showing another Mac, so it stopped")
     halt()
     notify.yield(.pictureFailed)
     await stopStream()
