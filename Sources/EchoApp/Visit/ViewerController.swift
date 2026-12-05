@@ -63,6 +63,8 @@ final class ViewerController {
   @ObservationIgnored private var gate: PictureGate?
   // Whether the sidebar or the switch prompt is over the picture, or the window is changing Space.
   @ObservationIgnored private var covered = false
+  // Whether the window is key, where the person reads the transfer card.
+  @ObservationIgnored private var isKey = false
   // Bumped by a click on the picture while watching, so Control bounces once.
   @ObservationIgnored private var pulse = 0
   @ObservationIgnored private var session: ViewerSession?
@@ -169,6 +171,7 @@ final class ViewerController {
       changed: { [weak self] in self?.redraw() }
     )
     files.covered = covered
+    files.isKey = isKey
     self.files = files
     connects += 1
     let opened = connects
@@ -258,6 +261,14 @@ final class ViewerController {
     self.covered = covered
     files?.covered = covered
     pane.cover(covered)
+  }
+
+  /// Whether the window is key: how a transfer or a fetch ended stays on the card until the person is back to read it.
+  ///
+  /// - Parameter isKey: Whether it is key.
+  func keyChanged(_ isKey: Bool) {
+    self.isKey = isKey
+    files?.isKey = isKey
   }
 
   /// Whether the window can be seen: minimised or wholly covered, the picture pauses.

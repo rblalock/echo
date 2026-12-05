@@ -20,6 +20,8 @@ public struct TransferState: Equatable, Sendable {
   public var progress: Double?
   /// "40%", while sending.
   public var percent: String?
+  /// The widest ``percent`` gets, "100%", which the card keeps room for so it holds its width as the digits count up.
+  public var widestPercent: String?
   /// The button that asks for files waiting, "Bring"; nil for none.
   public var action: String?
   /// The cancel button's name, while cancelling still changes anything.
@@ -38,6 +40,7 @@ public struct TransferState: Equatable, Sendable {
     detail: String? = nil,
     progress: Double? = nil,
     percent: String? = nil,
+    widestPercent: String? = nil,
     action: String? = nil,
     cancel: String? = nil,
     mark: Mark
@@ -46,6 +49,7 @@ public struct TransferState: Equatable, Sendable {
     self.detail = detail
     self.progress = progress
     self.percent = percent
+    self.widestPercent = widestPercent
     self.action = action
     self.cancel = cancel
     self.mark = mark

@@ -7,10 +7,6 @@ extension ViewerWords {
     localized: "Bring",
     comment: "Viewer: fetches files copied on the other Mac that didn't come by themselves"
   )
-  static let tooBigToBringAlong = String(
-    localized: "Too big to bring along.",
-    comment: "Viewer: files copied on the other Mac are over what comes by itself"
-  )
   static let fetchCancelled = String(
     localized: "Cancelled. Nothing was kept on this Mac.",
     comment: "Viewer: the person cancelled files coming from the other Mac"
@@ -39,16 +35,23 @@ extension ViewerWords {
       )
   }
 
-  static func offeredSize(_ file: String, items: UInt32, size: String, on name: String) -> String {
+  static func bringHere(_ file: String, items: UInt32) -> String {
     items == 1
       ? String(
-        localized: "\(file) on \(name) is \(size).",
-        comment: "Viewer: a file copied on the other Mac waits for Bring"
+        localized: "Bring \(file) here?",
+        comment: "Viewer: a file copied on the other Mac is too large to come by itself, and waits for Bring"
       )
       : String(
-        localized: "\(items) items on \(name) are \(size).",
-        comment: "Viewer: files copied on the other Mac wait for Bring"
+        localized: "Bring \(items) items here?",
+        comment: "Viewer: files copied on the other Mac are too large to come by themselves, and wait for Bring"
       )
+  }
+
+  static func offeredSize(_ size: String, on name: String) -> String {
+    String(
+      localized: "\(size) on \(name)",
+      comment: "Viewer: under a copy waiting for Bring, how large it is and which Mac it is on"
+    )
   }
 
   static func copiedFrom(_ name: String) -> String {

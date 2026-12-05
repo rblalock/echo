@@ -50,9 +50,13 @@ extension MainController {
     }
   }
 
-  /// The window became key or stopped being key: input is routed again.
-  func keyChanged() {
+  /// The window became key or stopped being key: input is routed again, and a visit's card learns whether it can be
+  /// read.
+  ///
+  /// - Parameter isKey: Whether the window is key now.
+  func keyChanged(isKey: Bool) {
     pane.route()
+    echo.viewer?.keyChanged(isKey)
   }
 
   /// Whether the window can be seen: minimised or wholly covered, a visit's picture pauses.

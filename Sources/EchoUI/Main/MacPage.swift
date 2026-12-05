@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A Mac's page on the card: the Mac drawn large, thin and grey with its state on its corner, its name, how it is
-/// reached, the tinted glass button that opens it, and a note under it. An offline Mac's page is faded.
+/// reached, the button that opens it, and a note under it. An offline Mac's page is faded.
 struct MacPage: View {
   let page: MacPageState
   let send: (MainEvent) -> Void
@@ -18,17 +18,10 @@ struct MacPage: View {
           .font(Typography.body)
           .foregroundStyle(.secondary)
       }
-      Button {
+      Button(page.open) {
         send(.open(id: page.id))
-      } label: {
-        Text(page.open)
-          .font(Typography.pageButton)
-          .frame(minWidth: MainLayout.openMinWidth, minHeight: MainLayout.openHeight)
       }
-      .buttonStyle(.glassProminent)
-      .buttonBorderShape(.capsule)
-      .tint(.accentColor)
-      .controlSize(.large)
+      .buttonStyle(.capsule(.primary, .page))
       .disabled(!page.canOpen)
       .padding(.top, MainLayout.openGap)
       if let note = page.note {

@@ -18,6 +18,10 @@ enum ControlLayout {
   static let smallButton: CGFloat = 24
   static let largeButton: CGFloat = 28
   static let largeButtonPadding: CGFloat = 18
+  /// A page's main action, such as opening the Mac it shows: its height, its words' inset, and the least it spreads.
+  static let pageButton: CGFloat = 38
+  static let pageButtonPadding: CGFloat = 24
+  static let pageButtonMinWidth: CGFloat = 180
   static let buttonShadow = 0.06
   static let buttonShadowRadius: CGFloat = 0.75
   /// How far a control's shadow falls.

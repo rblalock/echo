@@ -41,10 +41,17 @@ public struct TransferChip: View {
         .fixedSize(horizontal: false, vertical: true)
         if let percent = state.percent {
           // Digits change in place, as a download's do: rolled, a percent that moves several times a second was always
-          // mid-roll, and 99 to 100 read as the number going blank and coming back.
-          Text(percent)
-            .font(Typography.small.monospacedDigit())
-            .foregroundStyle(.secondary)
+          // mid-roll, and 99 to 100 read as the number going blank and coming back. Laid over the widest it gets, so
+          // the card keeps its width and its line doesn't wrap again as the percent gains a digit.
+          ZStack(alignment: .trailing) {
+            if let widest = state.widestPercent {
+              Text(widest)
+                .hidden()
+            }
+            Text(percent)
+          }
+          .font(Typography.small.monospacedDigit())
+          .foregroundStyle(.secondary)
         }
       }
       .accessibilityElement(children: .combine)
@@ -53,8 +60,7 @@ public struct TransferChip: View {
         Button(action) {
           send(.bringFiles)
         }
-        .buttonStyle(.glassProminent)
-        .controlSize(.small)
+        .buttonStyle(.capsule(.quietDefault, .small))
       }
       if let cancel = state.cancel {
         Button {
@@ -63,11 +69,8 @@ public struct TransferChip: View {
           Image(systemName: "xmark")
             .font(Typography.small.weight(.semibold))
             .foregroundStyle(.secondary)
-            .frame(width: ViewerLayout.transferClose, height: ViewerLayout.transferClose)
-            .contentShape(Circle())
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .buttonStyle(.circle(.quiet, .small))
         .help(cancel)
         .accessibilityLabel(cancel)
       }

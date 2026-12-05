@@ -173,12 +173,12 @@ final class MainWindow: NSWindow, NSWindowDelegate {
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
-    controller.keyChanged()
+    controller.keyChanged(isKey: true)
     settleEdges()
   }
 
   func windowDidResignKey(_ notification: Notification) {
-    controller.keyChanged()
+    controller.keyChanged(isKey: false)
   }
 
   // Closing during a visit ends it without asking, its let go first. The window is taken off the screen before the

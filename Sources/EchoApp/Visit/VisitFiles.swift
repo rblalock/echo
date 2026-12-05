@@ -5,7 +5,8 @@ import EchoViewer
 
 /// A visit's files: those dropped on its picture and those it pastes, sent on each of its sessions' links in turn,
 /// those copied on the other Mac and brought here, and how each goes, shown as it moves on. One card shows whichever of
-/// a transfer and a fetch began last. Made fresh for each visit, so nothing of one reaches the next.
+/// a transfer and a fetch began last, whether or not the window is key, and how each ended stays until it has been seen
+/// (``EndSeen``). Made fresh for each visit, so nothing of one reaches the next.
 @MainActor
 final class VisitFiles {
   // Each drop goes one way: as files here, or as promises an app keeps until it hands them over.
@@ -39,10 +40,16 @@ final class VisitFiles {
   /// Whether the card shows the fetch rather than the transfer: whichever began last.
   private(set) var fetchFirst = false
   /// Whether the sidebar or the switch prompt is over the picture, or the window is changing Space, when nothing
-  /// dragged there is the picture's.
-  var covered = false
+  /// dragged there is the picture's, and the card can't be read.
+  var covered = false {
+    didSet { seenChanged() }
+  }
   /// The visit's input, with which a paste that never landed goes again.
   weak var input: ViewerInput?
+  /// Whether the window is key, without which the person isn't reading the card.
+  var isKey = false {
+    didSet { seenChanged() }
+  }
 
   private let takesDrops: () -> Bool
   private let changed: () -> Void
@@ -52,6 +59,8 @@ final class VisitFiles {
   private var endShown: Task<Void, Never>?
   private var fetchWait: Task<Void, Never>?
   private var fetchEndShown: Task<Void, Never>?
+  private var transferEnd = EndSeen()
+  private var fetchEnd = EndSeen()
   private var ended = false
 
   /// Creates the visit's files and follows its transfers and fetches.
@@ -198,9 +207,9 @@ final class VisitFiles {
     }
   }
 
-  // A transfer moved on: shown as it goes, and how it ended for a few seconds, unless another begins. A paste that
-  // never reached the other Mac's clipboard, in time or late, goes again with the next ⌘V when it may land then. One
-  // that landed late with a ⌘V waiting for it is pasted by that ⌘V, and shows nothing, as one in time.
+  // A transfer moved on: shown as it goes, and how it ended for a few seconds once seen, unless another begins. A
+  // paste that never reached the other Mac's clipboard, in time or late, goes again with the next ⌘V when it may land
+  // then. One that landed late with a ⌘V waiting for it is pasted by that ⌘V, and shows nothing, as one in time.
   private func transferred(_ report: TransferReport) {
     transfer = report
     endShown?.cancel()
@@ -216,20 +225,17 @@ final class VisitFiles {
       fetchFirst = false
     }
     if case .ended = report.stage {
-      // Unstructured: clears how the transfer ended after a moment; cancelled by the next report or the visit's end.
-      endShown = Task { [weak self] in
-        guard (try? await Task.sleep(for: Motion.passingNote)) != nil, let self else {
-          return
-        }
-        self.transfer = nil
-        self.changed()
+      if transferEnd.ended(seen: isSeen) {
+        endShown = passing { $0.transfer = nil }
       }
+    } else {
+      transferEnd.clear()
     }
     changed()
   }
 
   // An offer or a fetch moved on. One that begins takes the card; coming, it shows only after a moment, while waiting
-  // for Bring, and how it ended, show at once, the end for a few seconds, unless another begins.
+  // for Bring, and how it ended, show at once, the end for a few seconds once seen, unless another begins.
   private func fetched(_ report: FetchReport?) {
     // A new one begins with waiting for Bring, coming, or a picture too big to bring, after none or one that is over.
     let began = (fetched?.isOver ?? true) && report.map { !$0.isOver || $0.stage == .tooBig } ?? false
@@ -257,15 +263,41 @@ final class VisitFiles {
       break
     }
     if report?.isOver == true {
-      // Unstructured: clears how the fetch ended after a moment; cancelled by the next report or the visit's end.
-      fetchEndShown = Task { [weak self] in
-        guard (try? await Task.sleep(for: Motion.passingNote)) != nil, let self else {
-          return
-        }
-        self.fetched = nil
-        self.changed()
+      if fetchEnd.ended(seen: isSeen) {
+        fetchEndShown = passing { $0.fetched = nil }
       }
+    } else {
+      fetchEnd.clear()
     }
     changed()
+  }
+
+  // Whether the person can read the card now: the window is key and nothing covers the picture.
+  private var isSeen: Bool {
+    isKey && !covered
+  }
+
+  // The card came into sight or went out of it: an end that waited for it starts its few seconds.
+  private func seenChanged() {
+    if transferEnd.seenChanged(isSeen) {
+      endShown?.cancel()
+      endShown = passing { $0.transfer = nil }
+    }
+    if fetchEnd.seenChanged(isSeen) {
+      fetchEndShown?.cancel()
+      fetchEndShown = passing { $0.fetched = nil }
+    }
+  }
+
+  // How a transfer or a fetch ended goes after a few seconds, by `clear`.
+  private func passing(_ clear: @escaping (VisitFiles) -> Void) -> Task<Void, Never> {
+    // Unstructured: clears how it ended after a moment; cancelled by the next report or the visit's end.
+    Task { [weak self] in
+      guard (try? await Task.sleep(for: Motion.passingNote)) != nil, let self else {
+        return
+      }
+      clear(self)
+      self.changed()
+    }
   }
 }

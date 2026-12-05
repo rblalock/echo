@@ -4,6 +4,7 @@
       line: "Sending report.pdf to Studio…",
       progress: 0.4,
       percent: "40%",
+      widestPercent: "100%",
       cancel: "Cancel",
       mark: .going
     )
@@ -12,6 +13,7 @@
       detail: "and 1 more after it",
       progress: 0.72,
       percent: "72%",
+      widestPercent: "100%",
       cancel: "Cancel",
       mark: .going
     )
@@ -32,12 +34,13 @@
       line: "Sending Picture.png to Studio…",
       progress: 0.55,
       percent: "55%",
+      widestPercent: "100%",
       cancel: "Cancel",
       mark: .going
     )
     static let offeredToBring = TransferState(
-      line: "movie.mov on Studio is 1.2 GB.",
-      detail: "Too big to bring along.",
+      line: "Bring movie.mov here?",
+      detail: "1.2 GB on Studio",
       action: "Bring",
       cancel: "Cancel",
       mark: .offered
@@ -46,6 +49,7 @@
       line: "Getting report.pdf from Studio…",
       progress: 0.4,
       percent: "40%",
+      widestPercent: "100%",
       cancel: "Cancel",
       mark: .going
     )

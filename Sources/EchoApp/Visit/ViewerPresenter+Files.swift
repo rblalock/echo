@@ -147,6 +147,7 @@ extension ViewerPresenter {
       detail: detail,
       progress: share,
       percent: ViewerWords.percent(Int(whole.rounded(.down))),
+      widestPercent: ViewerWords.percent(percentScale),
       cancel: cancel,
       mark: .going
     )

@@ -26,8 +26,7 @@ struct EmptyPage: View {
           Button(lookAgain) { send(.lookAgain) }
         }
       }
-      .buttonStyle(.glass)
-      .controlSize(.large)
+      .buttonStyle(.capsule(.plain, .large))
       .padding(.top, MainLayout.openGap)
     }
     .multilineTextAlignment(.center)

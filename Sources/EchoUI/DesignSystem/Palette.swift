@@ -23,10 +23,15 @@ enum Palette {
   )
   /// A selected segment.
   static let segment = adaptive(light: .white, dark: .white.withAlphaComponent(0.17))
-  /// The person using this Mac, in the panel.
+  /// The person using this Mac, in the panel; and the one thing to do on glass.
   static let accentSoft = adaptive(
     light: NSColor.controlAccentColor.withAlphaComponent(0.10),
     dark: NSColor.controlAccentColor.withAlphaComponent(0.18)
+  )
+  /// The one thing to do on glass while pressed, a step past ``accentSoft``.
+  static let accentHeld = adaptive(
+    light: NSColor.controlAccentColor.withAlphaComponent(0.18),
+    dark: NSColor.controlAccentColor.withAlphaComponent(0.28)
   )
   /// The stats and notes drawn on the picture: solid, never blurred.
   static let overlay = Color(nsColor: ink.withAlphaComponent(0.82))

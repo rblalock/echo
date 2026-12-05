@@ -20,8 +20,8 @@ extension ViewerPresenter {
     switch report.stage {
     case .asking:
       return TransferState(
-        line: ViewerWords.offeredSize(report.name, items: report.items, size: size, on: name),
-        detail: ViewerWords.tooBigToBringAlong,
+        line: ViewerWords.bringHere(report.name, items: report.items),
+        detail: ViewerWords.offeredSize(size, on: name),
         action: ViewerWords.bring,
         cancel: ViewerWords.cancelTransfer,
         mark: .offered

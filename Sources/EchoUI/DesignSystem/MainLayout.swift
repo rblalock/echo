@@ -62,9 +62,6 @@ public enum MainLayout {
   /// Above the page's name, and above its button.
   static let pageTitleGap = Spacing.s
   static let openGap: CGFloat = 10
-  /// The button that opens a Mac.
-  static let openHeight: CGFloat = 38
-  static let openMinWidth: CGFloat = 180
   /// The connecting mark's rings, the mark in them, and their line.
   static let rings: CGFloat = 84
   static let ringMark: CGFloat = 52

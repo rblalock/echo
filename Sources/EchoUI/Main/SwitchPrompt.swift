@@ -23,18 +23,16 @@ struct SwitchPrompt: View {
           Text(prompt.stay)
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.capsule(.quiet, .large, fills: true))
         Button {
           send(.confirmSwitch)
         } label: {
           Text(prompt.confirm)
             .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.glassProminent)
-        .tint(.accentColor)
+        .buttonStyle(.capsule(.quietDefault, .large, fills: true))
         .keyboardShortcut(.defaultAction)
       }
-      .controlSize(.large)
     }
     .multilineTextAlignment(.center)
     .padding(MainLayout.promptPadding)

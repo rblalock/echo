@@ -75,12 +75,13 @@ struct ViewerFilesTests {
     #expect(dragged(watchOnly, .watchOnly).note == ViewerWords.watchOnly("work"))
   }
 
-  @Test("the chip names one file, and counts several, with how far and what waits")
+  @Test("the chip names one file, and counts several, with how far, room for a hundred percent, and what waits")
   func chipNames() {
     let one = TransferReport(name: "report.pdf", count: 1, stage: .sending(sent: 40, of: 100))
     let shown = ViewerPresenter.transfer(one, to: "work", control: .allowed)
     #expect(shown.line == ViewerWords.sending("report.pdf", count: 1, to: "work"))
     #expect(shown.percent == ViewerWords.percent(40))
+    #expect(shown.widestPercent == ViewerWords.percent(100))
     #expect(shown.progress == 0.4)
     #expect(shown.cancel == ViewerWords.cancelTransfer)
     let many = TransferReport(name: "a", count: 12, stage: .sending(sent: 0, of: 9), waiting: 1)

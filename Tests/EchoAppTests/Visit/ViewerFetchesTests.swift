@@ -41,8 +41,8 @@ struct ViewerFetchesTests {
   @Test("an offer over the limit shows its size and Bring, with Cancel to put it away")
   func asking() throws {
     let card = Self.card(try Self.report(.asking))
-    #expect(card.line == ViewerWords.offeredSize("a.mov", items: 1, size: "1.2 GB", on: "work"))
-    #expect(card.detail == ViewerWords.tooBigToBringAlong)
+    #expect(card.line == ViewerWords.bringHere("a.mov", items: 1))
+    #expect(card.detail == ViewerWords.offeredSize("1.2 GB", on: "work"))
     #expect(card.action == ViewerWords.bring)
     #expect(card.cancel == ViewerWords.cancelTransfer)
   }
