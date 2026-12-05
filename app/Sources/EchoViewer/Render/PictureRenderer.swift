@@ -64,13 +64,19 @@ public struct PictureRenderer: @unchecked Sendable {
     self.smooth = smooth
   }
 
-  /// Draws a picture and calls `presented` with the host time it reached the screen.
+  /// Draws a picture and calls `presented` with the host time it reached the screen. Only the last step, sending it to
+  /// the screen, goes through `gate`, so whatever shuts the gate never waits on a drawable the layer holds back.
   ///
   /// - Parameters:
   ///   - picture: A decoded 4:4:4 picture.
+  ///   - gate: Runs the step that sends the picture to the screen, or doesn't, and says whether it did.
   ///   - presented: Called once it is on screen, on no particular thread.
   /// - Returns: Whether it was drawn; when not, `presented` is never called.
-  public func draw(_ picture: CVPixelBuffer, presented: @escaping @Sendable (UInt64) -> Void) -> Bool {
+  public func draw(
+    _ picture: CVPixelBuffer,
+    through gate: (_ present: () -> Void) -> Bool,
+    presented: @escaping @Sendable (UInt64) -> Void
+  ) -> Bool {
     guard let luma = texture(picture, plane: 0, format: .r8Unorm),
       let chroma = texture(picture, plane: 1, format: .rg8Unorm),
       let lumaTexture = CVMetalTextureGetTexture(luma),
@@ -109,12 +115,14 @@ public struct PictureRenderer: @unchecked Sendable {
       let time = drawable.presentedTime > 0 ? drawable.presentedTime : CACurrentMediaTime()
       presented(UInt64(time * 1_000_000_000))
     }
-    commands.present(drawable)
-    commands.commit()
+    let drawn = gate {
+      commands.present(drawable)
+      commands.commit()
+    }
     // The cache's housekeeping, which CoreVideo asks for periodically: textures of pools gone, as after a resize or a
     // display switch, are let go rather than kept.
     CVMetalTextureCacheFlush(textures, 0)
-    return true
+    return drawn
   }
 
   /// Where the picture goes in the drawable: centred at its own size when it is the drawable's within a pixel or two,
