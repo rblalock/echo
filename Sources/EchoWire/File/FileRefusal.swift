@@ -1,4 +1,5 @@
-/// Why the receiver won't take an offer, or the shared Mac won't serve a fetch. Nothing of it was sent.
+/// Why the receiver won't take an offer, or the shared Mac won't serve a fetch, or the other Mac won't take up a
+/// transfer the viewer resumes. Nothing more of it is sent.
 public enum FileRefusal: UInt8, WireMessage {
   /// The viewer may only watch this Mac.
   case notAllowed = 1
@@ -10,7 +11,8 @@ public enum FileRefusal: UInt8, WireMessage {
   case cantUseFolder = 4
   /// More items than the receiver takes at once.
   case tooManyItems = 5
-  /// What was fetched is no longer offered: a newer copy took its place, or it was fetched already.
+  /// What was fetched is no longer offered, as a newer copy took its place or it was fetched already; or what was
+  /// resumed is no longer held.
   case gone = 6
 
   static let kind: UInt8 = 3

@@ -28,6 +28,9 @@ extension FileMessage: LaneMessage {
     case FileLanding.kind: .landed(try Framing.decode(FileLanding.self, from: body))
     case FileFailure.kind: .failed(try Framing.decode(FileFailure.self, from: body))
     case FileCredit.kind: .credit(try Framing.decode(FileCredit.self, from: body))
+    case FileResume.kind: .resume(try Framing.decode(FileResume.self, from: body))
+    case FileHeld.kind: .held(try Framing.decode(FileHeld.self, from: body))
+    case FileFrom.kind: .from(try Framing.decode(FileFrom.self, from: body))
     default: throw .unknownKind(kind)
     }
   }
@@ -47,6 +50,9 @@ extension FileMessage: LaneMessage {
     case .landed(let message): Framing.encode(message)
     case .failed(let message): Framing.encode(message)
     case .credit(let message): Framing.encode(message)
+    case .resume(let message): Framing.encode(message)
+    case .held(let message): Framing.encode(message)
+    case .from(let message): Framing.encode(message)
     }
   }
 

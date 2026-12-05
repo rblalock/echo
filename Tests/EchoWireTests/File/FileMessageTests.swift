@@ -123,8 +123,8 @@ struct FileMessageTests {
     #expect(throws: WireError.leftover(1)) {
       try FileMessage.decode(kind: 2, body: Data([0]))
     }
-    #expect(throws: WireError.unknownKind(13)) {
-      try FileMessage.decode(kind: 13, body: Data())
+    #expect(throws: WireError.unknownKind(16)) {
+      try FileMessage.decode(kind: 16, body: Data())
     }
   }
 

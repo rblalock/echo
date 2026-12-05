@@ -124,6 +124,14 @@ struct Sample: Sendable, CustomTestStringConvertible {
     Sample("file-block") {
       FileMessage.block(try #require(FileBlock(method: .lzma, unpacked: 1_048_656, packed: 262_144)))
     },
+    Sample("file-resume") {
+      let offer = try #require(FileOffer(purpose: .pastedFiles, items: 3, bytes: 5_000_000_123, name: "report.pdf"))
+      return FileMessage.resume(FileResume(offer: offer))
+    },
+    Sample("file-held") {
+      FileMessage.held(FileHeld(item: 2, offset: 1_048_576, digest: FileDigest(InlineArray { UInt8($0) })))
+    },
+    Sample("file-from") { FileMessage.from(FileFrom(offset: 1_048_576)) },
   ]
 
   // 2025-12-04, in seconds since 1970.
