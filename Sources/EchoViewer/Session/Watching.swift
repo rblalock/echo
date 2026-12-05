@@ -62,6 +62,8 @@ public struct Watching: Equatable, Sendable {
       control = .allowed
     case .clipboardNotAllowed:
       clipboardNotAllowed = true
+    case .filesUnreadable:
+      break
     case .ended:
       ended = true
     }

@@ -55,7 +55,7 @@ enum FileStep: Sendable, Equatable {
         add(.entry(entry), to: &parts)
       case .data(let data):
         add(.bytes(data.bytes), to: &parts)
-      case .offer, .accept, .refuse, .packed, .block, .done, .landed, .failed, .credit:
+      case .offer, .fetch, .accept, .refuse, .packed, .block, .done, .landed, .failed, .credit:
         return nil
       }
     }

@@ -14,10 +14,9 @@ public actor Transfers {
     var wake: AsyncStream<Void>.Continuation?
     var cancel: (@Sendable () -> Void)?
     var cancelled = false
-    // The bytes of files the transfer under way handed to the link so far, the bytes on the wire that carried them,
-    // and when its sending was over, if the other Mac was then given time to end its side.
+    // The bytes of files the transfer under way handed to the link so far, and when its sending was over, if the
+    // other Mac was then given time to end its side.
     var handed: UInt64 = 0
-    var wire: UInt64 = 0
     var over: ContinuousClock.Instant?
     // Each paste's hold until its transfer ends, by the paste's number, the last one given, and the one under way.
     var holds: [Int: Holding] = [:]
@@ -40,10 +39,8 @@ public actor Transfers {
   private let source: FileSource
   private let report: @Sendable (TransferReport) -> Void
   private let pause: @Sendable (Duration) async throws -> Void
-  private let pace = Mutex(SidePace())
+  private let pacing = SidePacing()
   private let queue = Mutex(Queue())
-  // The pace through the transfer under way, for its log line.
-  private let trace = Mutex<PaceTrace?>(nil)
 
   /// Creates the visit's transfers, none yet.
   ///
@@ -115,13 +112,7 @@ public actor Transfers {
   ///   - roundTrip: Its round trip, without the time the other Mac held it.
   ///   - at: When it came back, in host time.
   public nonisolated func heard(_ roundTrip: Duration, at: UInt64) {
-    let nanoseconds = roundTrip / .nanoseconds(1)
-    let now = pace.withLock { pace in
-      pace.heard(UInt64(max(0, nanoseconds)), at: at)
-      return pace
-    }
-    let wire = queue.withLock { $0.wire }
-    trace.withLock { $0?.note(now, wire: wire, at: at) }
+    pacing.heard(roundTrip, at: at)
   }
 
   /// Sends what is dropped on the link of one session, until it is cancelled; then whatever was under way or waiting
@@ -287,108 +278,29 @@ public actor Transfers {
       return .dropped
     }
     update(&shown, .sending(sent: 0, of: walk.bytes))
-    let began = (at: ContinuousClock.now, cuts: pace.withLock { $0.cuts })
-    trace.withLock { $0 = PaceTrace(cuts: began.cuts) }
     let end = await FileSending.send(
       walk,
       as: offer,
       on: stream,
       source: source,
-      pace: pacing(),
+      pace: pacing.begin(pause: pause, cancelled: { [weak self] in self?.isCancelled ?? true }),
       cancelling: { [weak self] cancel in self?.cancelling(cancel) },
       lingering: { [weak self, pause] in
         self?.over()
         try? await pause(Self.lingering)
       },
-      progress: { [weak self] sent, wire in self?.sent(sent, wire: wire, of: walk.bytes) }
+      progress: { [weak self] sent in self?.sent(sent, of: walk.bytes) }
     )
-    let over = queue.withLock { $0.over } ?? .now
+    let (over, handed) = queue.withLock { ($0.over ?? .now, $0.handed) }
     await stream.end()
     let ended = Task.isCancelled ? FileEnd.dropped : end
-    logPace(ended, of: walk.bytes, from: began, until: over)
-    let line = trace.withLock { trace in
-      defer { trace = nil }
-      return trace?.line ?? ""
-    }
-    Log.files.notice(
-      "Files paced, a second each as rate/sent KB/s, queue/target+base ms, cuts: \(line, privacy: .public)"
-    )
+    pacing.ended(ended, handed: handed, of: walk.bytes, over: over)
     return ended
-  }
-
-  // How fast a transfer went, by the bytes it handed to the link until its sending was over and the bytes on the wire
-  // that carried them, packed or not, how it ended, and where the pace ended with the cuts it made meanwhile, so a
-  // slow one can be told from the link's own speed and a cancelled one isn't counted whole: sizes and rates only,
-  // never a name.
-  private nonisolated func logPace(
-    _ end: FileEnd,
-    of total: UInt64,
-    from began: (at: ContinuousClock.Instant, cuts: Int),
-    until over: ContinuousClock.Instant
-  ) {
-    let taken = over - began.at
-    let milliseconds = max(1, taken.components.seconds * 1000 + taken.components.attoseconds / 1_000_000_000_000_000)
-    let (handed, wire) = queue.withLock { ($0.handed, $0.wire) }
-    let megabytes = Double(wire) / 1_000_000
-    let (rate, cuts) = pace.withLock { ($0.bytesPerSecond, $0.cuts - began.cuts) }
-    let outcome =
-      switch end {
-      case .landed: "sent"
-      case .failed(.cancelled): "cancelled"
-      case .refused, .failed, .dropped, .notOpened: "failed"
-      }
-    Log.files.notice(
-      """
-      Files \(outcome, privacy: .public): \(handed, privacy: .public) of \(total, privacy: .public) bytes in \
-      \(milliseconds, privacy: .public) ms, \(Int64(clamping: handed) / milliseconds, privacy: .public) KB/s; \
-      \(megabytes, format: .fixed(precision: 1), privacy: .public) MB on the wire; \
-      pace now \(rate / 1000, privacy: .public) KB/s, \(cuts, privacy: .public) cuts
-      """
-    )
-  }
-
-  // The side pace, kept between transfers, and a wait the person's cancel cuts short.
-  private func pacing() -> FileSending.Pace {
-    FileSending.Pace(
-      piece: { [weak self] in self?.piece() ?? SidePace().piece },
-      sent: { [weak self] bytes in self?.paced(bytes) ?? 0 },
-      wait: { [weak self, pause] nanoseconds in
-        guard self?.isCancelled == false else {
-          throw CancellationError()
-        }
-        try await pause(.nanoseconds(Int64(clamping: nanoseconds)))
-        guard self?.isCancelled == false else {
-          throw CancellationError()
-        }
-      },
-      unread: { [weak self] in self?.unread() ?? SidePace().unread },
-      cancelled: { [weak self] in self?.isCancelled ?? true },
-      rate: { [weak self] in self?.rate() ?? SidePace().bytesPerSecond }
-    )
   }
 
   // The transfer's sending is over, and the other Mac is given time to end its side.
   private nonisolated func over() {
     queue.withLock { $0.over = .now }
-  }
-
-  private nonisolated func piece() -> Int {
-    pace.withLock { $0.piece }
-  }
-
-  private nonisolated func unread() -> Int {
-    pace.withLock { $0.unread }
-  }
-
-  private nonisolated func rate() -> Int {
-    pace.withLock { $0.bytesPerSecond }
-  }
-
-  private nonisolated func paced(_ bytes: Int) -> UInt64 {
-    pace.withLock { pace in
-      pace.sent(bytes)
-      return pace.gap(after: bytes)
-    }
   }
 
   private nonisolated var isCancelled: Bool {
@@ -406,10 +318,9 @@ public actor Transfers {
     }
   }
 
-  private nonisolated func sent(_ bytes: UInt64, wire: UInt64, of total: UInt64) {
+  private nonisolated func sent(_ bytes: UInt64, of total: UInt64) {
     let shown = queue.withLock { queue -> TransferReport? in
       queue.handed = bytes
-      queue.wire = wire
       guard var current = queue.current, case .sending(let before, _) = current.stage,
         Self.whole(before, of: total) != Self.whole(bytes, of: total) || bytes == total
       else {
@@ -430,7 +341,6 @@ public actor Transfers {
       queue.cancelled = false
       queue.cancel = nil
       queue.handed = 0
-      queue.wire = 0
       queue.over = nil
       queue.holding = holding
     }

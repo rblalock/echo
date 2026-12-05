@@ -33,7 +33,7 @@ public struct SideCredit: Sendable, Equatable {
       Framing.headerSize + packed.bytes.count
     case .entry, .block:
       message.encoded().count
-    case .offer, .accept, .refuse, .done, .landed, .failed, .credit:
+    case .offer, .fetch, .accept, .refuse, .done, .landed, .failed, .credit:
       0
     }
   }

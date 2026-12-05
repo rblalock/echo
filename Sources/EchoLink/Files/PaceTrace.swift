@@ -1,5 +1,3 @@
-import EchoLink
-
 /// The side pace through one transfer, a second at a time, for its log line: the rate it allowed, what went on the
 /// wire, the queue it read against its target over its base, and its cuts, so a slow transfer shows what held it.
 struct PaceTrace {

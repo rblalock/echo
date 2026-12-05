@@ -87,8 +87,7 @@ public enum FileSending {
   ///   - pace: The side pace.
   ///   - cancelling: Handed the call that cancels this transfer; a cancel after done changes nothing.
   ///   - lingering: Waits as long as the receiver is given to end its direction once the transfer is over.
-  ///   - progress: Told the bytes of files handed to the link so far, and the bytes on the wire that carried them and
-  ///     their entries.
+  ///   - progress: Told the bytes of files handed to the link so far; the pace is told the bytes on the wire.
   /// - Returns: How it ended.
   public static func send(
     _ walk: FileWalk,
@@ -98,14 +97,15 @@ public enum FileSending {
     pace: Pace,
     cancelling: (@escaping @Sendable () -> Void) -> Void,
     lingering: @escaping @Sendable () async -> Void,
-    progress: @escaping @Sendable (_ handed: UInt64, _ wire: UInt64) -> Void
+    progress: @escaping @Sendable (_ handed: UInt64) -> Void
   ) async -> FileEnd {
     do {
       try await stream.send(.offer(offer))
       switch try await stream.next() {
       case .accept:
         break
-      case .refuse(let refusal):
+      // No longer offered answers only a fetch.
+      case .refuse(let refusal) where refusal != .gone:
         return .refused(refusal)
       case .failed(let failure):
         return .failed(failure)
@@ -186,19 +186,18 @@ public enum FileSending {
     let stream: SideStream<FileMessage>
     var heard: AsyncStream<Heard>.Iterator
     let pace: Pace
-    let progress: @Sendable (UInt64, UInt64) -> Void
+    let progress: @Sendable (UInt64) -> Void
     var credit = SideCredit()
     // When the next piece is due by the pace.
     var due: ContinuousClock.Instant?
     var handed: UInt64 = 0
-    var wire: UInt64 = 0
     var times = FileTimes()
 
     init(
       stream: SideStream<FileMessage>,
       heard: AsyncStream<Heard>.Iterator,
       pace: Pace,
-      progress: @escaping @Sendable (UInt64, UInt64) -> Void
+      progress: @escaping @Sendable (UInt64) -> Void
     ) {
       self.stream = stream
       self.heard = heard
@@ -315,8 +314,7 @@ public enum FileSending {
       times.left(cost)
       // Counted as it leaves, so a piece the person cancels in the wait after it still counts.
       handed = total ?? handed
-      wire += UInt64(cost)
-      progress(handed, wire)
+      progress(handed)
       _ = credit.add(cost)
       // Each piece is due a gap after the one before was due, not a gap after it left: time spent sending, reading and
       // past a sleep's end then counts against the gap. Waiting a gap after each piece sent half the pace's rate on

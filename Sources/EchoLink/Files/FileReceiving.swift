@@ -7,21 +7,76 @@ import Foundation
 /// every file, and each folder left as it came once everything in it is. A failure throws everything away, with the
 /// block it was collecting.
 public enum FileReceiving {
+  // What the receiver hears: the message it asked the stream for, the person cancelling, or the wait for a sender to
+  // answer a cancel running out.
+  private enum Heard {
+    case read(Result<FileMessage?, LinkError>)
+    case cancelled
+    case overdue
+  }
+
   /// Receives a transfer, after its accept was sent.
+  ///
+  /// The person cancels through the call `cancelling` is handed: the sender is told at once, even while it sends
+  /// nothing, and everything is thrown away. A read then still waiting on the sender is left to come back, as the
+  /// sender ends its direction once told, until `lingering` returns: cutting it short would end the stream under the
+  /// failure just sent. Never by cancelling the task, which would end the stream before the other Mac is told;
+  /// cancelling the task, as the session ending does, drops the transfer.
   ///
   /// - Parameters:
   ///   - offer: What was offered.
   ///   - stream: The transfer's stream; the caller answers and ends it after.
   ///   - store: Where it is written.
+  ///   - cancelling: Handed the call that cancels this transfer; a cancel once it has ended changes nothing.
+  ///   - lingering: Waits as long as a sender is given to end its direction once the person cancelled.
+  ///   - progress: Told the bytes of files taken so far.
   /// - Returns: How it ended; on a failure here, the sender was told.
   public static func receive(
     _ offer: FileOffer,
     on stream: SideStream<FileMessage>,
-    into store: FileStore
+    into store: FileStore,
+    cancelling: (@escaping @Sendable () -> Void) -> Void = { _ in },
+    lingering: @escaping @Sendable () async -> Void = {},
+    progress: @escaping @Sendable (UInt64) -> Void = { _ in }
   ) async -> FileArrival {
-    var receiver = Receiver(offer: offer, stream: stream, store: store)
-    let arrival = await receiver.run()
-    Log.files.notice("Files timed, receiving \(receiver.times.receiving, privacy: .public)")
+    let (asks, ask) = AsyncStream<Void>.makeStream()
+    let (heard, hear) = AsyncStream<Heard>.makeStream()
+    cancelling { hear.yield(.cancelled) }
+    let arrival = await withTaskGroup(of: Void.self) { group in
+      // The one reader of the stream: a message each time the receiver asks, so at most one waits unread here, and a
+      // read is under way only while the receiver waits for it. So ending the reader once the receiver has decided
+      // cuts short no read, but one a cancel overtook that didn't come back in time.
+      group.addTask {
+        for await _ in asks {
+          do throws(LinkError) {
+            hear.yield(.read(.success(try await stream.next())))
+          } catch {
+            hear.yield(.read(.failure(error)))
+          }
+        }
+      }
+      var receiver = Receiver(
+        offer: offer,
+        stream: stream,
+        store: store,
+        ask: ask,
+        heard: heard.makeAsyncIterator(),
+        progress: progress
+      )
+      let arrival = await receiver.run()
+      Log.files.notice("Files timed, receiving \(receiver.times.receiving, privacy: .public)")
+      ask.finish()
+      if receiver.asking {
+        group.addTask {
+          await lingering()
+          hear.yield(.overdue)
+        }
+        await receiver.answered()
+      }
+      hear.finish()
+      group.cancelAll()
+      return arrival
+    }
     if case .arrived = arrival {
       return arrival
     }
@@ -32,7 +87,14 @@ public enum FileReceiving {
   private struct Receiver {
     let stream: SideStream<FileMessage>
     let store: FileStore
+    let ask: AsyncStream<Void>.Continuation
+    var heard: AsyncStream<Heard>.Iterator
+    let progress: @Sendable (UInt64) -> Void
+    // Whether a read was asked for that hasn't come back.
+    var asking = false
     var intake: FileIntake
+    // The bytes of files written so far.
+    var taken: UInt64 = 0
     var credit = SideCredit()
     var times = FileTimes()
     var writing: FileWrite?
@@ -41,9 +103,19 @@ public enum FileReceiving {
     // Folders, in the order they came, to be left as they came once everything is in them.
     var folders: [(path: [String], changed: UInt64)] = []
 
-    init(offer: FileOffer, stream: SideStream<FileMessage>, store: FileStore) {
+    init(
+      offer: FileOffer,
+      stream: SideStream<FileMessage>,
+      store: FileStore,
+      ask: AsyncStream<Void>.Continuation,
+      heard: AsyncStream<Heard>.Iterator,
+      progress: @escaping @Sendable (UInt64) -> Void
+    ) {
       self.stream = stream
       self.store = store
+      self.ask = ask
+      self.heard = heard
+      self.progress = progress
       intake = FileIntake(offer)
     }
 
@@ -51,11 +123,23 @@ public enum FileReceiving {
       while true {
         let message: FileMessage?
         let waited = ContinuousClock.now
-        do {
-          message = try await stream.next()
-        } catch .garbled {
+        ask.yield()
+        asking = true
+        let answer = await heard.next(isolation: #isolation)
+        if case .read = answer {
+          asking = false
+        }
+        switch answer {
+        case .read(.success(let read)):
+          message = read
+        case .read(.failure(.garbled)):
           return await fail(.badEntry)
-        } catch {
+        case .cancelled:
+          let failed = await fail(.cancelled)
+          try? await stream.finish()
+          return failed
+        // The stream closed, or the session ended under the transfer; overdue is heard only once the receiver decided.
+        case .read(.failure), .overdue, nil:
           return .dropped
         }
         times.waiting += .now - waited
@@ -90,7 +174,7 @@ public enum FileReceiving {
           return .failed(failure)
         case nil:
           return .dropped
-        case .offer, .accept, .refuse, .landed, .credit:
+        case .offer, .fetch, .accept, .refuse, .landed, .credit:
           return await fail(.badEntry)
         }
         times.handing += .now - handing
@@ -105,6 +189,13 @@ public enum FileReceiving {
             return .dropped
           }
         }
+      }
+    }
+
+    // Waits for the read a cancel overtook to come back, or for the wait for it to run out.
+    mutating func answered() async {
+      while case .cancelled = await heard.next(isolation: #isolation) {
+        continue
       }
     }
 
@@ -148,6 +239,8 @@ public enum FileReceiving {
       guard writing?.write(bytes) == true else {
         return .couldntWrite
       }
+      taken += UInt64(bytes.count)
+      progress(taken)
       guard intake.open == nil else {
         return nil
       }

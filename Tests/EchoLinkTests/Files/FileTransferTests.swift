@@ -30,7 +30,8 @@ struct FileTransferTests {
     into target: FileTree,
     pace: FileSending.Pace = Self.pace,
     before: @escaping @Sendable () -> Void = {},
-    progress: @escaping @Sendable (UInt64, UInt64) -> Void = { _, _ in }
+    progress: @escaping @Sendable (UInt64) -> Void = { _ in },
+    taken: @escaping @Sendable (UInt64) -> Void = { _ in }
   ) async throws -> (sent: FileEnd, received: FileArrival) {
     let walk = FileWalk(dropped.map { URL(filePath: $0) }, source: source.source)
     let offer = try offer(walk)
@@ -51,7 +52,7 @@ struct FileTransferTests {
       return (await sent, .dropped)
     }
     try await host.send(.accept)
-    let received = await FileReceiving.receive(offered, on: host, into: target.store(at: "/in"))
+    let received = await FileReceiving.receive(offered, on: host, into: target.store(at: "/in"), progress: taken)
     if case .arrived(let roots) = received {
       try await host.send(.landed(FileLanding(outcome: .saved, name: roots.first ?? "")))
     }
@@ -154,7 +155,7 @@ struct FileTransferTests {
       pace: pace,
       cancelling: { _ in },
       lingering: Self.never,
-      progress: { _, _ in }
+      progress: { _ in }
     )
     _ = try await host.next()
     try await host.send(.accept)
@@ -167,6 +168,30 @@ struct FileTransferTests {
     await host.end()
     #expect(await sent == .failed(.cancelled))
     await viewer.end()
+  }
+
+  @Test("a refusal of what is no longer offered, in answer to an offer, fails the transfer as a bad entry")
+  func goneAnswersOnlyAFetch() async throws {
+    let source = FileTree(["/d": .folder, "/d/a": .file(Data("x".utf8), runs: false)])
+    let walk = FileWalk([URL(filePath: "/d/a")], source: source.source)
+    let offer = try Self.offer(walk)
+    let (viewer, host, _) = SideStream<FileMessage>.memoryPair()
+    async let sent = FileSending.send(
+      walk,
+      as: offer,
+      on: viewer,
+      source: source.source,
+      pace: Self.pace,
+      cancelling: { _ in },
+      lingering: Self.never,
+      progress: { _ in }
+    )
+    _ = try await host.next()
+    try await host.send(.refuse(.gone))
+    #expect(await sent == .failed(.badEntry))
+    #expect(try await host.next() == .failed(.badEntry))
+    await viewer.end()
+    await host.end()
   }
 
   @Test("a sender waiting for credit hears the person cancel, and tells the other Mac")
@@ -185,7 +210,7 @@ struct FileTransferTests {
       pace: wide,
       cancelling: { cancel.yield($0) },
       lingering: Self.never,
-      progress: { _, _ in }
+      progress: { _ in }
     )
     _ = try await host.next()
     try await host.send(.accept)
@@ -239,7 +264,7 @@ struct FileTransferTests {
       pace: pace,
       cancelling: { _ in },
       lingering: Self.never,
-      progress: { _, _ in }
+      progress: { _ in }
     )
     _ = try await host.next()
     try await host.send(.accept)
@@ -283,7 +308,7 @@ struct FileTransferTests {
           break
         }
       },
-      progress: { _, _ in }
+      progress: { _ in }
     )
     _ = try await host.next()
     try await host.send(.accept)
@@ -301,6 +326,16 @@ struct FileTransferTests {
   // Pieces of the largest size, with no wait.
   private static let wide = FileSending.Pace(piece: { FileData.longest }, sent: { _ in 0 }, wait: { _ in })
 
+  // The pace, also counting the bytes it is told left: those on the wire.
+  private static func counting(_ pace: FileSending.Pace, into wire: Recorder<Int>) -> FileSending.Pace {
+    var counting = pace
+    counting.sent = { bytes in
+      wire.record(bytes)
+      return pace.sent(bytes)
+    }
+    return counting
+  }
+
   // Sends one file of these bytes and says how each side ended, what arrived, and the bytes of files handed and on
   // the wire.
   private static func roundTrip(
@@ -309,16 +344,16 @@ struct FileTransferTests {
   ) async throws -> (sent: FileEnd, arrived: FileTree.Node?, handed: UInt64, wire: UInt64) {
     let source = FileTree(["/d": .folder, "/d/a": .file(bytes, runs: false)])
     let target = FileTree()
-    let counts = Mutex((handed: UInt64(0), wire: UInt64(0)))
+    let handed = Recorder<UInt64>()
+    let wire = Recorder<Int>()
     let (sent, _) = try await Self.transfer(
       ["/d/a"],
       from: source,
       into: target,
-      pace: pace,
-      progress: { handed, wire in counts.withLock { $0 = (handed, wire) } }
+      pace: Self.counting(pace, into: wire),
+      progress: handed.record
     )
-    let (handed, wire) = counts.withLock { $0 }
-    return (sent, target.node("/in/a"), handed, wire)
+    return (sent, target.node("/in/a"), handed.last ?? 0, UInt64(wire.all.reduce(0, +)))
   }
 
   @Test(
@@ -370,19 +405,19 @@ struct FileTransferTests {
     }
     let source = FileTree(nodes)
     let target = FileTree()
-    let counts = Mutex((handed: UInt64(0), wire: UInt64(0)))
+    let handed = Recorder<UInt64>()
+    let wire = Recorder<Int>()
     let (sent, _) = try await Self.transfer(
       ["/d/src"],
       from: source,
       into: target,
-      pace: Self.wide,
-      progress: { handed, wire in counts.withLock { $0 = (handed, wire) } }
+      pace: Self.counting(Self.wide, into: wire),
+      progress: handed.record
     )
     #expect(sent == .landed(FileLanding(outcome: .saved, name: "src")))
     let walk = FileWalk([URL(filePath: "/d/src")], source: source.source)
-    let (handed, wire) = counts.withLock { $0 }
-    #expect(handed == walk.bytes)
-    #expect(wire * 3 < handed)
+    #expect(handed.last == walk.bytes)
+    #expect(UInt64(wire.all.reduce(0, +)) * 3 < walk.bytes)
     for (path, node) in nodes where path.hasPrefix("/d/src/") {
       #expect(target.node("/in" + path.dropFirst(2)) == node)
     }
@@ -416,7 +451,7 @@ struct FileTransferTests {
       from: source,
       into: target,
       pace: Self.wide,
-      progress: { handed, _ in seen.withLock { $0.append(handed) } }
+      progress: { handed in seen.withLock { $0.append(handed) } }
     )
     #expect(sent == .landed(FileLanding(outcome: .saved, name: "f")))
     #expect(target.node("/in/f/mixed") == .file(mixed, runs: false))
@@ -425,6 +460,28 @@ struct FileTransferTests {
     #expect(handed.last == total)
     let steps = zip(handed, handed.dropFirst())
     #expect(steps.allSatisfy { $0 <= $1 })
+  }
+
+  @Test("a receiver's progress counts the files' bytes it wrote, through packed blocks and plain ones, to the offer's")
+  func receiverProgress() async throws {
+    let mixed = Data.noise(1_200_000) + Data.logLines(1_500_000)
+    let source = FileTree([
+      "/d": .folder, "/d/f": .folder, "/d/f/mixed": .file(mixed, runs: false),
+      "/d/f/notes": .file(.prose(200_000), runs: false),
+    ])
+    let seen = Recorder<UInt64>()
+    let (_, received) = try await Self.transfer(
+      ["/d/f"],
+      from: source,
+      into: FileTree(),
+      pace: Self.wide,
+      taken: seen.record
+    )
+    #expect(received == .arrived(["f"]))
+    let taken = seen.all
+    #expect(taken.last == FileWalk([URL(filePath: "/d/f")], source: source.source).bytes)
+    let steps = zip(taken, taken.dropFirst())
+    #expect(steps.allSatisfy { $0 < $1 })
   }
 
   @Test("a block over three credit windows arrives, as credit comes back for each slice taken")
@@ -480,7 +537,7 @@ struct FileTransferTests {
       pace: pace,
       cancelling: { _ in },
       lingering: Self.never,
-      progress: { _, _ in }
+      progress: { _ in }
     )
     _ = try await host.next()
     try await host.send(.accept)
@@ -524,10 +581,13 @@ struct FileTransferTests {
     let (viewer, host, _) = SideStream<FileMessage>.memoryPair()
     let cancelled = Mutex(false)
     // Nothing of the block goes once it comes: not even its header.
-    let onWire = Mutex(UInt64(0))
+    let onWire = Mutex(0)
     let pace = FileSending.Pace(
       piece: { FileData.longest },
-      sent: { _ in 0 },
+      sent: { bytes in
+        onWire.withLock { $0 += bytes }
+        return 0
+      },
       wait: { _ in },
       cancelled: { cancelled.withLock { $0 } }
     )
@@ -539,7 +599,7 @@ struct FileTransferTests {
       pace: pace,
       cancelling: { _ in },
       lingering: Self.never,
-      progress: { _, wire in onWire.withLock { $0 = wire } }
+      progress: { _ in }
     )
     _ = try await host.next()
     try await host.send(.accept)
@@ -570,7 +630,7 @@ struct FileTransferTests {
       from: source,
       into: FileTree(),
       pace: pace,
-      progress: { handed, _ in seen.withLock { $0.append(handed) } }
+      progress: { handed in seen.withLock { $0.append(handed) } }
     )
     #expect(sent == .landed(FileLanding(outcome: .saved, name: "a")))
     let handed = seen.withLock { $0 }
