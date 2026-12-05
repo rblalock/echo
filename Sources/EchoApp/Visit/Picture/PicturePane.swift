@@ -364,12 +364,14 @@ final class PicturePane: NSView {
     scroller.backgroundColor = .black
   }
 
-  // The chip in the picture's bottom-trailing corner, as wide as its words need up to the picture's width.
+  // The chip in the picture's bottom-trailing corner, as large as its words need in the room the picture leaves it;
+  // measured only while it shows, as a transfer coming or changing lays the pane out again.
   private func placeChip(in area: NSRect) {
-    let inset = ViewerLayout.transferBottom
-    let fitting = chip.fittingSize
-    let width = min(fitting.width, max(area.width - inset * 2, .zero))
-    chip.frame = NSRect(x: area.maxX - inset - width, y: area.minY + inset, width: width, height: fitting.height)
+    guard !chip.isHidden else {
+      return
+    }
+    let size = chip.size(in: TransferChipPlace.room(in: area))
+    chip.frame = TransferChipPlace.frame(size: size, in: area)
   }
 
   // Tells the other Mac the picture's viewport, if it is to be told now.

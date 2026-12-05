@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// The card in the picture's bottom-right corner while files go to the other Mac: what goes and how far, with Cancel,
-/// then for a moment how it ended. Liquid Glass, as the header's controls are, so the picture shows through it. Its
-/// percent's digits change in place; the window around it cross-fades the ending in, as it sizes the card to its words
-/// at once.
+/// then for a moment how it ended. Liquid Glass, as the header's controls are, so the picture shows through it. As wide
+/// as its words need in the width offered, which its host keeps to ``ViewerLayout/transferWidth`` at most, its words
+/// wrapping beyond it. Its percent's digits change in place; the view hosting it cross-fades the ending in, as it sizes
+/// the card to its words at once.
 public struct TransferChip: View {
   let state: TransferState
   let send: (ViewerEvent) -> Void
@@ -38,7 +39,6 @@ public struct TransferChip: View {
           }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
         if let percent = state.percent {
           // Digits change in place, as a download's do: rolled, a percent that moves several times a second was always
           // mid-roll, and 99 to 100 read as the number going blank and coming back.
@@ -66,7 +66,6 @@ public struct TransferChip: View {
       }
     }
     .padding(ViewerLayout.transferPadding)
-    .frame(maxWidth: ViewerLayout.transferWidth)
     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
     .onChange(of: state.announcement) { _, said in
       if let said {
@@ -105,6 +104,7 @@ public struct TransferChip: View {
 #if DEBUG
   #Preview("Sending one file, light") {
     TransferChip(state: PreviewStates.sendingOne) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
       .preferredColorScheme(.light)
@@ -112,6 +112,7 @@ public struct TransferChip: View {
 
   #Preview("Sending one file, dark") {
     TransferChip(state: PreviewStates.sendingOne) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
       .preferredColorScheme(.dark)
@@ -119,18 +120,21 @@ public struct TransferChip: View {
 
   #Preview("Sending several, one more waiting") {
     TransferChip(state: PreviewStates.sendingSeveral) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
   }
 
   #Preview("Getting promised files") {
     TransferChip(state: PreviewStates.gettingPromised) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
   }
 
   #Preview("Dropped where it was let go, light") {
     TransferChip(state: PreviewStates.droppedThere) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
       .preferredColorScheme(.light)
@@ -138,6 +142,7 @@ public struct TransferChip: View {
 
   #Preview("Dropped where it was let go, dark") {
     TransferChip(state: PreviewStates.droppedThere) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
       .preferredColorScheme(.dark)
@@ -145,24 +150,28 @@ public struct TransferChip: View {
 
   #Preview("Saved into the folder there, links left out") {
     TransferChip(state: PreviewStates.savedThere) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
   }
 
   #Preview("Shown in Finder there") {
     TransferChip(state: PreviewStates.shownThere) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
   }
 
   #Preview("A paste still going after its ⌘V stopped waiting") {
     TransferChip(state: PreviewStates.pasteSendingLate) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
   }
 
   #Preview("Pasted late: press ⌘V there, light") {
     TransferChip(state: PreviewStates.copiedThere) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
       .preferredColorScheme(.light)
@@ -170,6 +179,7 @@ public struct TransferChip: View {
 
   #Preview("Pasted late: press ⌘V there, dark") {
     TransferChip(state: PreviewStates.copiedThere) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
       .preferredColorScheme(.dark)
@@ -177,6 +187,7 @@ public struct TransferChip: View {
 
   #Preview("Not sent") {
     TransferChip(state: PreviewStates.transferFailed) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
       .padding()
       .background(.teal)
   }

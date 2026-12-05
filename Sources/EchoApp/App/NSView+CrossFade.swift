@@ -3,9 +3,9 @@ import EchoUI
 import QuartzCore
 
 extension NSView {
-  /// Cross-fades what the view draws next from what it draws now, on the strong curve. For hosted SwiftUI that Auto
-  /// Layout sizes from its intrinsic size, as the transfer chip over the picture: a change is applied inside that
-  /// measurement, where its parts don't animate, and a small view changing whole reads better as one fade.
+  /// Cross-fades what the view draws next from what it draws now, on the strong curve. For hosted SwiftUI sized from a
+  /// measurement of it, as the transfer chip over the picture: a change is applied inside that measurement, where its
+  /// parts don't animate, and a small view changing whole reads better as one fade.
   ///
   /// - Parameter duration: The fade's duration in seconds.
   func crossFadeNextChange(over duration: Double) {
