@@ -1,5 +1,4 @@
 import Foundation
-import Synchronization
 
 extension FileSource {
   /// One file held in memory, as a copied picture is sent: nothing is read from the disk, and nothing else is there.
@@ -19,23 +18,8 @@ extension FileSource {
         guard isIt(opened) else {
           return nil
         }
-        let cursor = Cursor()
-        return FileRead(read: { cursor.next($0, of: bytes) }, close: {})
+        return .bytes(bytes)
       }
     )
-  }
-
-  // How far a read of bytes in memory has got. A class, as its `Mutex` can't be copied.
-  private final class Cursor: Sendable {
-    private let offset = Mutex(0)
-
-    func next(_ count: Int, of bytes: Data) -> Data {
-      offset.withLock { offset in
-        let start = bytes.startIndex + offset
-        let end = min(start + max(0, count), bytes.endIndex)
-        offset = end - bytes.startIndex
-        return Data(bytes[start..<end])
-      }
-    }
   }
 }

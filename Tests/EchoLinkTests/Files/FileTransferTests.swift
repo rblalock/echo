@@ -49,7 +49,7 @@ struct FileTransferTests {
     )
     guard case .offer(let offered) = try await host.next() else {
       Issue.record("no offer came")
-      return (await sent, .dropped)
+      return (await sent, .failed(.badEntry))
     }
     try await host.send(.accept)
     let received = await FileReceiving.receive(offered, on: host, into: target.store(at: "/in"), progress: taken)
@@ -111,8 +111,8 @@ struct FileTransferTests {
     #expect(target.events.last == "discard /in")
   }
 
-  @Test("nothing is kept when the sender goes before done")
-  func dropped() async throws {
+  @Test("a transfer whose sender goes before done keeps what was written, standing at the file and its bytes")
+  func cut() async throws {
     let target = FileTree()
     let (viewer, host, _) = SideStream<FileMessage>.memoryPair()
     let offer = try #require(FileOffer(purpose: .dropped, items: 1, bytes: 9, name: "a"))
@@ -121,9 +121,14 @@ struct FileTransferTests {
     try await viewer.send(.entry(entry))
     try await viewer.send(.data(try #require(FileData(Data("1234".utf8)))))
     try await viewer.finish()
-    #expect(await FileReceiving.receive(offer, on: host, into: target.store(at: "/in")) == .dropped)
-    #expect(target.node("/in/a") == nil)
-    #expect(target.events.last == "discard /in")
+    let arrival = await FileReceiving.receive(offer, on: host, into: target.store(at: "/in"))
+    guard case .cut(let partial) = arrival else {
+      Issue.record("not cut: \(arrival)")
+      return
+    }
+    #expect(partial.held == (0, 4) && partial.written == 4)
+    #expect(target.node("/in/a") == .file(Data("1234".utf8), runs: false))
+    #expect(!target.events.contains("discard /in"))
   }
 
   @Test("cancelling tells the other Mac, and nothing is kept there")
@@ -136,6 +141,7 @@ struct FileTransferTests {
     let (stalls, stall) = AsyncStream<Void>.makeStream()
     let (cancels, cancel) = AsyncStream<Void>.makeStream()
     // The sender waits after its first piece until the person cancels, as one paced to a slow link would.
+    let cancelled = Mutex(false)
     let pace = FileSending.Pace(
       piece: { 4 },
       sent: { _ in 3_000_000 },
@@ -144,8 +150,10 @@ struct FileTransferTests {
         for await _ in cancels {
           break
         }
+        cancelled.withLock { $0 = true }
         throw CancellationError()
-      }
+      },
+      cancelled: { cancelled.withLock { $0 } }
     )
     async let sent = FileSending.send(
       walk,
@@ -509,6 +517,7 @@ struct FileTransferTests {
     let (stalls, stall) = AsyncStream<Void>.makeStream()
     let (cancels, cancel) = AsyncStream<Void>.makeStream()
     let waits = Mutex(0)
+    let cancelled = Mutex(false)
     // The block's header and two of its slices go; the sender then waits until the person cancels.
     let pace = FileSending.Pace(
       piece: { 1_000 },
@@ -526,8 +535,10 @@ struct FileTransferTests {
         for await _ in cancels {
           break
         }
+        cancelled.withLock { $0 = true }
         throw CancellationError()
-      }
+      },
+      cancelled: { cancelled.withLock { $0 } }
     )
     async let sent = FileSending.send(
       walk,

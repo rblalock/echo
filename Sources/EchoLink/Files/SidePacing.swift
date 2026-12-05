@@ -99,6 +99,7 @@ public final class SidePacing: Sendable {
       switch end {
       case .landed: "sent"
       case .failed(.cancelled): "cancelled"
+      case .cut: "cut"
       case .refused, .failed, .dropped, .notOpened: "failed"
       }
     Log.files.notice(

@@ -117,4 +117,75 @@ struct FileIntakeTests {
     let deep = try Self.timed(depth: 32, entries: 600)
     #expect(deep / shallow < 8)
   }
+
+  @Test("a transfer cut inside a file holds that file's place and the bytes taken, and one cut between items the next")
+  func held() throws {
+    var intake = FileIntake(try Self.offer())
+    #expect(intake.held == (0, 0))
+    #expect(intake.take(try Self.folder("p")) == nil)
+    #expect(intake.held == (1, 0))
+    #expect(intake.take(try Self.file("p", "a", size: 10)) == nil)
+    #expect(intake.held == (1, 0))
+    #expect(intake.take(data: 4) == nil)
+    #expect(intake.held == (1, 4))
+    #expect(intake.take(data: 6) == nil)
+    #expect(intake.held == (2, 0))
+  }
+
+  @Test("the sender goes on from the offset held or from the start of the item, and nowhere else")
+  func resumeWhere() throws {
+    var intake = FileIntake(try Self.offer())
+    #expect(intake.take(try Self.file("a", size: 10)) == nil)
+    #expect(intake.take(data: 4) == nil)
+    for wrong: UInt64 in [3, 5] {
+      var tried = intake
+      #expect(tried.resume(from: wrong) == .badEntry)
+    }
+    var again = intake
+    #expect(again.resume(from: 0) == nil)
+    #expect(again.held == (0, 0))
+    #expect(intake.resume(from: 4) == nil)
+    #expect(intake.held == (0, 4))
+  }
+
+  @Test("the file held must come again, the same, before its bytes")
+  func entryAgain() throws {
+    var intake = FileIntake(try Self.offer())
+    #expect(intake.take(try Self.file("a", size: 10)) == nil)
+    #expect(intake.take(data: 4) == nil)
+    #expect(intake.resume(from: 4) == nil)
+    var early = intake
+    #expect(early.take(data: 1) == .badEntry)
+    for other in [
+      try Self.file("b", size: 10), try Self.file("a", size: 11), try Self.entry(["a"], .file(size: 10, runs: true)),
+    ] {
+      var tried = intake
+      #expect(tried.take(other) == .badEntry)
+    }
+    #expect(intake.take(try Self.file("a", size: 10)) == nil)
+    #expect(intake.take(data: 6) == nil)
+    #expect(intake.held == (1, 0))
+  }
+
+  @Test("a file taken up takes no more bytes than were left of it")
+  func resumedSize() throws {
+    var intake = FileIntake(try Self.offer())
+    #expect(intake.take(try Self.file("a", size: 10)) == nil)
+    #expect(intake.take(data: 4) == nil)
+    #expect(intake.resume(from: 4) == nil)
+    #expect(intake.take(try Self.file("a", size: 10)) == nil)
+    #expect(intake.take(data: 7) == .badEntry)
+  }
+
+  @Test("a transfer cut between items goes on with a new entry, from no offset but 0")
+  func resumeBetween() throws {
+    var intake = FileIntake(try Self.offer())
+    #expect(intake.take(try Self.file("a", size: 2)) == nil)
+    #expect(intake.take(data: 2) == nil)
+    var past = intake
+    #expect(past.resume(from: 1) == .badEntry)
+    #expect(intake.resume(from: 0) == nil)
+    #expect(intake.take(try Self.file("a", size: 2)) == .badEntry)
+    #expect(intake.take(try Self.file("b", size: 2)) == nil)
+  }
 }

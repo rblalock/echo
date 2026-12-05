@@ -33,6 +33,17 @@ public final class HeldPicture: Sendable {
     state.withLock { $0.bytes }
   }
 
+  // Writes at the picture's end.
+  private var appending: FileWrite {
+    FileWrite(
+      write: { bytes in
+        self.state.withLock { $0.bytes.append(bytes) }
+        return true
+      },
+      close: { true }
+    )
+  }
+
   /// Where the transfer is written: one file, in memory.
   public var store: FileStore {
     FileStore(
@@ -45,13 +56,24 @@ public final class HeldPicture: Sendable {
         guard path.count == 1, first else {
           return nil
         }
-        return FileWrite(
-          write: { bytes in
-            self.state.withLock { $0.bytes.append(bytes) }
-            return true
-          },
-          close: { true }
-        )
+        return self.appending
+      },
+      reopen: { path, length in
+        guard path.count == 1 else {
+          return nil
+        }
+        let kept = self.state.withLock { state in
+          guard state.made, UInt64(state.bytes.count) >= length else {
+            return false
+          }
+          state.bytes = state.bytes.prefix(Int(length))
+          return true
+        }
+        return kept ? self.appending : nil
+      },
+      read: { path in
+        let (made, bytes) = self.state.withLock { ($0.made, $0.bytes) }
+        return path.count == 1 && made ? .bytes(bytes) : nil
       },
       link: { _, _ in false },
       settle: { _, _, _ in true },

@@ -11,6 +11,8 @@ enum FileStep: Sendable, Equatable {
     case bytes(Data)
   }
 
+  /// Where a transfer taken up goes on from, first, and the bytes of files the receiver holds from there.
+  case from(FileFrom, handed: UInt64)
   /// Entries and file bytes that go as they are, and the bytes they come to on the lane.
   case plain([Part], size: Int)
   /// A block's header and its packed bytes, and how many bytes of files it holds.
@@ -24,7 +26,7 @@ enum FileStep: Sendable, Equatable {
     switch self {
     case .plain(_, let size): size
     case .packed(_, let bytes, _): bytes.count
-    case .unreadable: 0
+    case .from, .unreadable: 0
     }
   }
 
@@ -55,7 +57,7 @@ enum FileStep: Sendable, Equatable {
         add(.entry(entry), to: &parts)
       case .data(let data):
         add(.bytes(data.bytes), to: &parts)
-      case .offer, .fetch, .accept, .refuse, .packed, .block, .done, .landed, .failed, .credit:
+      case .offer, .fetch, .accept, .refuse, .packed, .block, .done, .landed, .failed, .credit, .resume, .held, .from:
         return nil
       }
     }

@@ -54,7 +54,7 @@ struct FileMakingTests {
         these = plain
       case .packed:
         these = try #require(FileStep.parts(of: try messages(in: step)))
-      case .unreadable:
+      case .from, .unreadable:
         continue
       }
       for part in these {

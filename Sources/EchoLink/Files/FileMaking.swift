@@ -4,8 +4,39 @@ import Foundation
 /// The maker of one transfer's steps: it walks the entries, reads each file to exactly the size it was offered at, and
 /// fills blocks of whole entry and data messages, across files, up to ``FileBlock/longest`` bytes. Each block goes
 /// packed as ``PackChoice`` says, or as it is. It runs beside the sender, so packing works while the sender waits on
-/// the pace.
+/// the pace. A transfer taken up starts at the item the receiver held, in new blocks.
 struct FileMaking {
+  /// Where a transfer taken up starts: the receiver's place, and the digest of the bytes it holds there.
+  struct Start: Sendable {
+    /// The item the receiver held, by its place in the walk.
+    let item: Int
+    /// The bytes of it the receiver holds.
+    let offset: UInt64
+    /// Their SHA-256.
+    let digest: FileDigest
+
+    /// The receiver's place, when the walk has it: an item at most the item count, and an offset under its size for a
+    /// file, else 0. Nil otherwise: a bad entry.
+    ///
+    /// - Parameters:
+    ///   - held: Where the receiver stands.
+    ///   - walk: The entries.
+    init?(_ held: FileHeld, in walk: FileWalk) {
+      let item = Int(held.item)
+      guard item <= walk.items.count else {
+        return nil
+      }
+      let size: UInt64 =
+        if item < walk.items.count, case .file(let size, _) = walk.items[item].entry.item { size } else { 0 }
+      guard held.offset == 0 || held.offset < size else {
+        return nil
+      }
+      self.item = item
+      offset = held.offset
+      digest = held.digest
+    }
+  }
+
   /// What the maker did, for the transfer's log line: counts, sizes and times, never a name.
   struct Tally: Sendable {
     /// Blocks that went as they are.
@@ -40,6 +71,7 @@ struct FileMaking {
   private let walk: FileWalk
   private let source: FileSource
   private let rate: @Sendable () -> Int
+  private let start: Start?
   private var choice = PackChoice()
   private var tally = Tally()
   // The block being filled: its messages, the same as parts to go as they are, their bytes on the lane, and the bytes
@@ -55,32 +87,48 @@ struct FileMaking {
   ///   - walk: The entries.
   ///   - source: Where files are read.
   ///   - rate: The link's speed now, in bytes a second: the side pace's rate.
-  init(_ walk: FileWalk, source: FileSource, rate: @escaping @Sendable () -> Int) {
+  ///   - start: Where a transfer taken up starts; nil for one from the beginning.
+  init(_ walk: FileWalk, source: FileSource, rate: @escaping @Sendable () -> Int, from start: Start? = nil) {
     self.walk = walk
     self.source = source
     self.rate = rate
+    self.start = start
   }
 
   /// Makes every step and hands it on, until the last, a file that can't be read, the sender closing the way, or the
-  /// task being cancelled.
+  /// task being cancelled. A transfer taken up first says where it goes on from.
   ///
   /// - Parameter maker: The way ahead's maker end.
   /// - Returns: What it did.
   mutating func make(into maker: inout FileAhead.Maker) async -> Tally {
     defer { maker.finish() }
-    for item in walk.items {
+    // The file the receiver held part of, open where it goes on, taken by the first item.
+    var resumed: (file: FileRead, offset: UInt64)?
+    defer { resumed?.file.close() }
+    if let start {
+      guard let (step, file) = goOn(from: start) else {
+        _ = await maker.hand(.unreadable)
+        return tally
+      }
+      resumed = file
+      guard await maker.hand(step) else {
+        return tally
+      }
+    }
+    for item in walk.items[(start?.item ?? 0)...] {
       guard await add(.entry(item.entry), as: .entry(item.entry), into: &maker) else {
         return tally
       }
       guard case .file(let size, _) = item.entry.item, size > 0 else {
         continue
       }
-      guard let url = item.source, let file = source.open(url) else {
+      let opened = resumed.take() ?? fresh(item)
+      guard let (file, offset) = opened else {
         _ = await maker.hand(.unreadable)
         return tally
       }
       defer { file.close() }
-      var left = size
+      var left = size - offset
       while left > 0 {
         if FileBlock.longest - filled < FileBlock.shortest, !(await flush(into: &maker)) {
           return tally
@@ -100,6 +148,53 @@ struct FileMaking {
     }
     _ = await flush(into: &maker)
     return tally
+  }
+
+  // Where a transfer taken up goes on: the step that says so, with the bytes of files held before it, and the file the
+  // receiver held part of, open where it goes on. Nil when that file can't be read as it was offered.
+  private func goOn(from start: Start) -> (step: FileStep, file: (file: FileRead, offset: UInt64)?)? {
+    var file: (file: FileRead, offset: UInt64)?
+    if start.item < walk.items.count, case .file(let size, _) = walk.items[start.item].entry.item, size > 0 {
+      guard let opened = resumedFile(walk.items[start.item], at: start) else {
+        return nil
+      }
+      file = opened
+    }
+    let offset = file?.offset ?? 0
+    let before = walk.items.prefix(start.item)
+      .reduce(UInt64(0)) { sum, item in
+        if case .file(let size, _) = item.entry.item { sum + size } else { sum }
+      }
+    return (.from(FileFrom(offset: offset), handed: before + offset), file)
+  }
+
+  private func fresh(_ item: FileWalk.Item) -> (file: FileRead, offset: UInt64)? {
+    item.source
+      .flatMap(source.open)
+      .map { ($0, 0) }
+  }
+
+  // Opens the file the receiver holds part of, after the bytes it holds when the file still looks as it was walked and
+  // the digest of its first bytes is the receiver's; else at its start, to be sent whole again. Nil when it can't be
+  // opened, or is no longer a file of the size offered, which can't be sent as offered.
+  private func resumedFile(_ item: FileWalk.Item, at start: Start) -> (file: FileRead, offset: UInt64)? {
+    guard let url = item.source, case .file(let size, let runs) = item.entry.item else {
+      return nil
+    }
+    guard start.offset > 0 else {
+      return fresh(item)
+    }
+    let look = source.look(url)
+    guard case .file(size, _, _)? = look, let file = source.open(url) else {
+      return nil
+    }
+    if look == .file(size: size, runs: runs, changed: item.entry.changed),
+      FilePrefix.digest(of: file, count: start.offset) == start.digest
+    {
+      return (file, start.offset)
+    }
+    file.close()
+    return fresh(item)
   }
 
   // Exactly `count` bytes, or nil when the file couldn't be read or ended first.

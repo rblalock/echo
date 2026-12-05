@@ -1,5 +1,6 @@
 import EchoWire
 import Foundation
+import System
 
 extension FileStore {
   // What an item may be: read by all and written by its owner, and run by all when it came able to run. Never a
@@ -36,9 +37,30 @@ extension FileStore {
         else {
           return nil
         }
-        return FileWrite(
-          write: { (try? handle.write(contentsOf: $0)) != nil },
-          close: { (try? handle.close()) != nil }
+        return written(handle)
+      },
+      reopen: { path, length in
+        // Truncating leaves the handle at the new end, where the rest is written.
+        guard let url = place(path), let handle = opened(url, .writeOnly), let size = try? handle.seekToEnd(),
+          size >= length, (try? handle.truncate(atOffset: length)) != nil
+        else {
+          return nil
+        }
+        return written(handle)
+      },
+      read: { path in
+        guard let url = place(path), let handle = opened(url, .readOnly) else {
+          return nil
+        }
+        return FileRead(
+          read: { count in
+            do {
+              return try handle.read(upToCount: count) ?? Data()
+            } catch {
+              return nil
+            }
+          },
+          close: { try? handle.close() }
         )
       },
       link: { path, target in
@@ -79,6 +101,25 @@ extension FileStore {
         try? FileManager.default.removeItem(at: root)
       }
     )
+  }
+
+  private static func written(_ handle: FileHandle) -> FileWrite {
+    FileWrite(
+      write: { (try? handle.write(contentsOf: $0)) != nil },
+      close: { (try? handle.close()) != nil }
+    )
+  }
+
+  // Opens a file made earlier, never through a link and never anything but a plain file: a link put in its place since
+  // is refused, not followed, and a pipe there neither blocks the open, which doesn't wait, nor is used.
+  private static func opened(_ url: URL, _ mode: FileDescriptor.AccessMode) -> FileHandle? {
+    let path = url.path(percentEncoded: false)
+    guard let descriptor = try? FileDescriptor.open(FilePath(path), mode, options: [.noFollow, .nonBlocking]) else {
+      return nil
+    }
+    let handle = FileHandle(fileDescriptor: descriptor.rawValue, closeOnDealloc: true)
+    let type = (try? FileManager.default.attributesOfItem(atPath: path))?[.type] as? FileAttributeType
+    return type == .typeRegular ? handle : nil
   }
 
   // Everything that arrives is quarantined, as a download is, so macOS checks a program the first time it is opened.

@@ -79,6 +79,38 @@ public struct Link: Sendable {
     arrivals.take()
   }
 
+  /// Whether the connection has ended, asked without waiting.
+  public var hasEnded: Bool {
+    ending.hasEnded
+  }
+
+  /// Whether the connection has ended, or ends within `limit`: what a transfer whose stream failed asks, to tell a link
+  /// that went from a stream the other Mac ended, as the connection's state follows its streams' failure only by a
+  /// moment.
+  ///
+  /// - Parameters:
+  ///   - limit: How long the connection is given to show it ended.
+  ///   - pause: The clock's sleep.
+  /// - Returns: Whether it ended.
+  public func ends(within limit: Duration, pause: @escaping @Sendable (Duration) async throws -> Void) async -> Bool {
+    guard !ending.hasEnded else {
+      return true
+    }
+    return await withTaskGroup(of: Bool.self) { group in
+      group.addTask {
+        await ending.wait()
+        return true
+      }
+      group.addTask {
+        try? await pause(limit)
+        return false
+      }
+      let ended = await group.next() ?? false
+      group.cancelAll()
+      return ended
+    }
+  }
+
   /// Returns once the connection has ended, without reading from any lane, or when this task is cancelled.
   ///
   /// A pending receive must never be cancelled on a lane that is still in use: on QUIC that ends the stream. This
