@@ -17,8 +17,8 @@ public struct FileOffer: WireMessage {
   /// The first item's name, as it may be sent and shown.
   public let name: String
 
-  /// Creates an offer; nil when it names no items or more than ``mostItems``, or a point for files that weren't
-  /// dropped.
+  /// Creates an offer; nil when it names no items or more than ``mostItems``, a picture of more than one, or a point
+  /// for files that weren't dropped.
   ///
   /// - Parameters:
   ///   - purpose: Why the files are offered.
@@ -64,6 +64,7 @@ public struct FileOffer: WireMessage {
   }
 
   private static func isAllowed(_ purpose: FilePurpose, x: UInt16, y: UInt16, items: UInt32) -> Bool {
-    items > 0 && items <= mostItems && (purpose == .dropped || x == 0 && y == 0)
+    let counted = purpose == .pastedPicture ? items == 1 : items > 0 && items <= mostItems
+    return counted && (purpose == .dropped || x == 0 && y == 0)
   }
 }

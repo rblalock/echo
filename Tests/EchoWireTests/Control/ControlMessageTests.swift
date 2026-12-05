@@ -32,6 +32,43 @@ struct ControlMessageTests {
     }
   }
 
+  @Test("files offered have a number, copied files or a picture, 1 to 100,000 items, and one item for a picture")
+  func filesOffered() throws {
+    let most = FileOffer.mostItems
+    #expect(FilesOffered(id: 1, purpose: .pastedFiles, items: most, bytes: 0, name: "a") != nil)
+    #expect(FilesOffered(id: 1, purpose: .pastedPicture, items: 1, bytes: 0, name: "a") != nil)
+    #expect(FilesOffered(id: 0, purpose: .pastedFiles, items: 1, bytes: 0, name: "a") == nil)
+    #expect(FilesOffered(id: 1, purpose: .dropped, items: 1, bytes: 0, name: "a") == nil)
+    #expect(FilesOffered(id: 1, purpose: .pastedFiles, items: 0, bytes: 0, name: "a") == nil)
+    #expect(FilesOffered(id: 1, purpose: .pastedFiles, items: most + 1, bytes: 0, name: "a") == nil)
+    #expect(FilesOffered(id: 1, purpose: .pastedPicture, items: 2, bytes: 0, name: "a") == nil)
+    // The same, read: id 0, then a dropped purpose, then a picture of two items.
+    let offered = try #require(FilesOffered(id: 1, purpose: .pastedFiles, items: 2, bytes: 0, name: "a"))
+    let body = ControlMessage.filesOffered(offered)
+      .encoded()
+      .dropFirst(Framing.headerSize)
+    for (at, value) in [(0, UInt8(0)), (4, FilePurpose.dropped.rawValue), (4, FilePurpose.pastedPicture.rawValue)] {
+      var changed = Data(body)
+      changed[at] = value
+      #expect(throws: WireError.unknownValue) {
+        try ControlMessage.decode(kind: 18, body: changed)
+      }
+    }
+  }
+
+  @Test("only the shared Mac may offer files")
+  func filesOfferedSender() throws {
+    let offered = try #require(FilesOffered(id: 1, purpose: .pastedFiles, items: 1, bytes: 0, name: "a"))
+    #expect(ControlMessage.filesOffered(offered).sender == .sharedMac)
+  }
+
+  @Test("a notice that files copied there couldn't be read is value 10")
+  func filesUnreadable() {
+    let bytes = Data([1, 0, 0, 0, 11, 10])
+    let notice = ControlMessage.notice(.filesUnreadable)
+    #expect(notice.encoded() == bytes)
+  }
+
   @Test("clipboard text longer than 256 KiB is refused when read, before its bytes are")
   func clipboardTooLong() {
     let length = UInt32(ClipboardText.longest + 1)

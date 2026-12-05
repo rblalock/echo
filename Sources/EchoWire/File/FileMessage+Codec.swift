@@ -17,6 +17,7 @@ extension FileMessage: LaneMessage {
   public static func decode(kind: UInt8, body: Data) throws(WireError) -> FileMessage {
     switch kind {
     case FileOffer.kind: .offer(try Framing.decode(FileOffer.self, from: body))
+    case FileFetch.kind: .fetch(try Framing.decode(FileFetch.self, from: body))
     case acceptKind: try accept(body)
     case FileRefusal.kind: .refuse(try Framing.decode(FileRefusal.self, from: body))
     case FileEntry.kind: .entry(try Framing.decode(FileEntry.self, from: body))
@@ -35,6 +36,7 @@ extension FileMessage: LaneMessage {
   public func encoded() -> Data {
     switch self {
     case .offer(let message): Framing.encode(message)
+    case .fetch(let message): Framing.encode(message)
     case .accept: Framing.encode(kind: Self.acceptKind)
     case .refuse(let message): Framing.encode(message)
     case .entry(let message): Framing.encode(message)

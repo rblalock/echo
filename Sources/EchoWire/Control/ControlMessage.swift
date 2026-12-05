@@ -28,4 +28,6 @@ public enum ControlMessage: Sendable, Equatable {
   case clockReply(ClockReply)
   /// Text copied on the shared Mac, sent when the viewer lets go.
   case clipboard(ClipboardText)
+  /// Files or a picture copied on the shared Mac, offered when the viewer lets go.
+  case filesOffered(FilesOffered)
 }

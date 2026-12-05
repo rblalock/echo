@@ -20,6 +20,9 @@ public enum Notice: UInt8, WireMessage {
   /// Text was copied on the shared Mac, but macOS there would ask before Echo reads it, and nobody is there to
   /// answer: copying from it needs Echo set to Allow in Paste from Other Apps there.
   case clipboardNotAllowed = 9
+  /// Files were copied on the shared Mac, but Echo there couldn't read them all, or they were more than a transfer
+  /// carries, so they aren't offered.
+  case filesUnreadable = 10
 
   static let kind: UInt8 = 11
 

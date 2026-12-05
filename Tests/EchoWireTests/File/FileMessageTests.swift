@@ -71,9 +71,10 @@ struct FileMessageTests {
     }
   }
 
-  @Test("an offer of no items, or of more than a hundred thousand, can't be made or read")
+  @Test("an offer of no items, of more than a hundred thousand, or of a picture and more, can't be made or read")
   func offerItems() throws {
     #expect(FileOffer(purpose: .dropped, items: 0, bytes: 0, name: "a") == nil)
+    #expect(FileOffer(purpose: .pastedPicture, items: 2, bytes: 0, name: "a") == nil)
     #expect(FileOffer(purpose: .dropped, items: FileOffer.mostItems + 1, bytes: 0, name: "a") == nil)
     let offer = try #require(FileOffer(purpose: .dropped, items: 1, bytes: 0, name: "a"))
     var body = FileMessage.offer(offer)
@@ -83,6 +84,21 @@ struct FileMessageTests {
     #expect(throws: WireError.unknownValue) {
       try FileMessage.decode(kind: FileOffer.kind, body: body)
     }
+  }
+
+  @Test("a fetch of number 0 can't be made or read")
+  func fetchZero() {
+    #expect(FileFetch(id: 0) == nil)
+    #expect(throws: WireError.unknownValue) {
+      try FileMessage.decode(kind: 9, body: Data(count: 4))
+    }
+  }
+
+  @Test("a refusal of what is no longer offered is value 6")
+  func refusedGone() {
+    let bytes = Data([1, 0, 0, 0, 3, 6])
+    let refusal = FileMessage.refuse(.gone)
+    #expect(refusal.encoded() == bytes)
   }
 
   @Test("only dropped files say where they were dropped")
@@ -107,8 +123,8 @@ struct FileMessageTests {
     #expect(throws: WireError.leftover(1)) {
       try FileMessage.decode(kind: 2, body: Data([0]))
     }
-    #expect(throws: WireError.unknownKind(9)) {
-      try FileMessage.decode(kind: 9, body: Data())
+    #expect(throws: WireError.unknownKind(13)) {
+      try FileMessage.decode(kind: 13, body: Data())
     }
   }
 

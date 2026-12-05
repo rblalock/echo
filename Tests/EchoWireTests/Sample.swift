@@ -39,6 +39,11 @@ struct Sample: Sendable, CustomTestStringConvertible {
     },
     Sample("control-key-frame-request") { ControlMessage.keyFrameRequest(KeyFrameRequest(generation: 7)) },
     Sample("control-notice") { ControlMessage.notice(.locked) },
+    Sample("control-files-offered") {
+      ControlMessage.filesOffered(
+        try #require(FilesOffered(id: 7, purpose: .pastedFiles, items: 3, bytes: 5_000_000_123, name: "report.pdf"))
+      )
+    },
     Sample("control-clock-probe") { ControlMessage.clockProbe(ClockProbe(id: 9, sent: 1_000_000_123)) },
     Sample("control-clock-reply") {
       ControlMessage.clockReply(ClockReply(id: 9, sent: 1_000_000_123, received: 2_000_000_456, replied: 2_000_000_789))
@@ -108,6 +113,7 @@ struct Sample: Sendable, CustomTestStringConvertible {
       )
     },
     Sample("file-data") { FileMessage.data(try #require(FileData(Data("hello".utf8)))) },
+    Sample("file-fetch") { FileMessage.fetch(try #require(FileFetch(id: 7))) },
     Sample("file-done") { FileMessage.done },
     Sample("file-landed") { FileMessage.landed(FileLanding(outcome: .opened, name: "report 2.pdf")) },
     Sample("file-failed") { FileMessage.failed(.cancelled) },
