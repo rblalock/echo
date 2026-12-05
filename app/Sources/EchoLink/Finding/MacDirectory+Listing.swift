@@ -37,7 +37,15 @@ extension MacDirectory {
         let elsewhere = answered.map { $0 != mac.key && pairedKeys.contains($0) } ?? false
         guard !elsewhere, listed.insert(shown).inserted else {
           let away = "away " + mac.key.bytes.base64EncodedString()
-          return ListedMac(id: away, name: mac.name, address: nil, online: false, sharing: nil, otherKey: false)
+          return ListedMac(
+            id: away,
+            name: mac.name,
+            address: nil,
+            online: false,
+            sharing: nil,
+            otherKey: false,
+            pairedKey: mac.key
+          )
         }
         return ListedMac(
           id: shown,
@@ -45,7 +53,8 @@ extension MacDirectory {
           address: shown,
           online: seen?.online,
           sharing: isSharing(shown),
-          otherKey: answered.map { $0 != mac.key } ?? false
+          otherKey: answered.map { $0 != mac.key } ?? false,
+          pairedKey: mac.key
         )
       }
     }

@@ -35,7 +35,7 @@ public enum LinkError: Error, Equatable, Sendable, CustomStringConvertible {
   /// The sentence a person reads.
   public var description: String {
     switch self {
-    // What the app shows of this Mac's own problems; how a visit ended, the viewer window says in its own words.
+    // What the app shows of this Mac's own problems; how a visit ended, the main window says in its own words.
     case .identityUnavailable:
       String(
         localized:

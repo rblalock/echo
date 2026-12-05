@@ -14,6 +14,9 @@ public struct ListedMac: Equatable, Sendable {
   /// Whether a paired Mac answered at its address with another key: Echo was installed there again, or it is
   /// another Mac.
   public var otherKey: Bool
+  /// The key it was paired with; nil for a Mac found but never paired. Unlike its address, it stays the same wherever
+  /// the Mac is found.
+  public var pairedKey: KeyHash?
 
   /// Creates a listed Mac.
   ///
@@ -24,12 +27,22 @@ public struct ListedMac: Equatable, Sendable {
   ///   - online: Whether it is online, if known.
   ///   - sharing: Whether it answered as sharing, if asked.
   ///   - otherKey: Whether a paired Mac answered at its address with another key.
-  public init(id: String, name: String, address: String?, online: Bool?, sharing: Bool?, otherKey: Bool) {
+  ///   - pairedKey: The key it was paired with, if it was.
+  public init(
+    id: String,
+    name: String,
+    address: String?,
+    online: Bool?,
+    sharing: Bool?,
+    otherKey: Bool,
+    pairedKey: KeyHash? = nil
+  ) {
     self.id = id
     self.name = name
     self.address = address
     self.online = online
     self.sharing = sharing
     self.otherKey = otherKey
+    self.pairedKey = pairedKey
   }
 }
