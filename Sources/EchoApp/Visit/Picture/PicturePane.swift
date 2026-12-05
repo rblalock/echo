@@ -1,6 +1,7 @@
 import AppKit
 import EchoHost
 import EchoUI
+import EchoViewer
 import EchoWire
 import SwiftUI
 
@@ -69,7 +70,10 @@ final class PicturePane: NSView {
   /// The window the pane is in, which routing asks whether it is key. Kept here, as AppKit's own reference from a view
   /// to its window is unsafe to read.
   weak var hostWindow: NSWindow? {
-    didSet { input.window = hostWindow }
+    didSet {
+      input.window = hostWindow
+      picture.hostWindow = hostWindow
+    }
   }
 
   /// The layer the picture is drawn into.
@@ -199,6 +203,21 @@ final class PicturePane: NSView {
       sizeActual()
     }
     relayOut()
+  }
+
+  /// The shared Mac offered what its drag carries, as the press left the picture: a drag of it begins here, if the
+  /// press is still out of the picture.
+  ///
+  /// - Parameters:
+  ///   - offered: The drag offered.
+  ///   - start: Starts the fetch once a place on this Mac takes the drop.
+  func drag(_ offered: DragOffered, start: @escaping @Sendable (DragDelivery) -> Void) {
+    picture.drag(offered, start: start)
+  }
+
+  /// The visit is being left: a drag out of the picture ends there now, before everything is let go.
+  func endDrag() {
+    picture.endDrag()
   }
 
   /// A new session knows no size yet: the next report sends the size, whatever it is.

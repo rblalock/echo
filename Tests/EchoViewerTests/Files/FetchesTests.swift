@@ -102,6 +102,115 @@ struct FetchesTests {
     await serving.value
   }
 
+  // The shared Mac's side of a drag's fetch: reads it, then sends `urls` as a drag, named as the offer's first item.
+  private static func send(drag: DragOffered, _ urls: [URL], on stream: SideStream<FileMessage>) async throws -> FileEnd
+  {
+    guard case .fetch(let fetch) = try await stream.next(), fetch.id == drag.id else {
+      return .dropped
+    }
+    let walk = FileWalk(urls, source: tree.source)
+    let name = drag.items.first?.name ?? ""
+    let offer = try #require(
+      FileOffer(purpose: .dragged, items: UInt32(walk.items.count), bytes: walk.bytes, name: name)
+    )
+    let end = await FileSending.send(
+      walk,
+      as: offer,
+      on: stream,
+      source: tree.source,
+      pace: wide,
+      cancelling: { _ in },
+      lingering: never,
+      progress: { _ in }
+    )
+    await stream.end()
+    return end
+  }
+
+  @Test("a drag is fetched once a place takes it, handed whole to where it was dropped, and told saved there")
+  func dragPlaced() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let fake = FakeBringing()
+    let reports = Recorder<FetchReport?>()
+    let fetches = Fetches(bringing: fake.bringing, pause: ManualClock.never, elapsed: { .zero }, report: reports.record)
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let session = fetches.begin()
+    let serving = Task { await fetches.serve(viewer, as: session) }
+    let item = try #require(DragItem(.file, named: "report.pdf"))
+    let drag = try #require(DragOffered(id: 2, items: [item]))
+    let delivered = Recorder<[URL]>()
+    let delivery = DragDelivery(
+      deliver: { urls in
+        delivered.record(urls)
+        return "Projects"
+      },
+      failed: { Issue.record("a placed drag's promises failed") }
+    )
+    fetches.fetch(drag: drag, from: session, delivery: delivery)
+    let urls = [URL(filePath: "/d/report.pdf")]
+    let end = try await Self.send(drag: drag, urls, on: try #require(await streams.next()))
+    #expect(end == .landed(FileLanding(outcome: .saved, name: "report.pdf")))
+    #expect(delivered.all == [[URL(filePath: "/in/report.pdf")]])
+    #expect(fake.events.all.isEmpty)
+    await eventually { reports.last??.stage == .placed(in: "Projects") }
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("a drag whose items at the top aren't the ones offered is a bad entry, and its promises fail")
+  func dragNotAsOffered() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let fake = FakeBringing()
+    let fetches = Fetches(bringing: fake.bringing, pause: ManualClock.never, elapsed: { .zero }, report: { _ in })
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let session = fetches.begin()
+    let serving = Task { await fetches.serve(viewer, as: session) }
+    let first = try #require(DragItem(.file, named: "report.pdf"))
+    let second = try #require(DragItem(.file, named: "notes"))
+    let drag = try #require(DragOffered(id: 2, items: [first, second]))
+    let failed = Recorder<Bool>()
+    let delivery = DragDelivery(
+      deliver: { _ in
+        Issue.record("a drag not as offered was placed")
+        return nil
+      },
+      failed: { failed.record(true) }
+    )
+    fetches.fetch(drag: drag, from: session, delivery: delivery)
+    let urls = [URL(filePath: "/d/report.pdf"), URL(filePath: "/d/movie.mov")]
+    let end = try await Self.send(drag: drag, urls, on: try #require(await streams.next()))
+    #expect(end == .failed(.badEntry))
+    await eventually { failed.all == [true] }
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("a newer drag fails the one waiting, and so do leaving, a new session, and a session that ended")
+  func dragsWaiting() async throws {
+    let fake = FakeBringing()
+    let fetches = Fetches(bringing: fake.bringing, pause: ManualClock.never, elapsed: { .zero }, report: { _ in })
+    let session = fetches.begin()
+    let item = try #require(DragItem(.file, named: "report.pdf"))
+    let failed = Recorder<Int>()
+    func delivery(_ number: Int) -> DragDelivery {
+      DragDelivery(deliver: { _ in nil }, failed: { failed.record(number) })
+    }
+    fetches.fetch(drag: try #require(DragOffered(id: 1, items: [item])), from: session, delivery: delivery(1))
+    fetches.fetch(drag: try #require(DragOffered(id: 2, items: [item])), from: session, delivery: delivery(2))
+    #expect(failed.all == [1])
+    fetches.leave()
+    #expect(failed.all == [1, 2])
+    fetches.fetch(drag: try #require(DragOffered(id: 3, items: [item])), from: session, delivery: delivery(3))
+    _ = fetches.begin()
+    #expect(failed.all == [1, 2, 3])
+    fetches.fetch(drag: try #require(DragOffered(id: 4, items: [item])), from: session, delivery: delivery(4))
+    #expect(failed.all == [1, 2, 3, 4])
+  }
+
   @Test("a copy made here meanwhile is left alone, and the files are shown instead")
   func copiedMeanwhile() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)

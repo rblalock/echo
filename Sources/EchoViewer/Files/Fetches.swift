@@ -9,18 +9,54 @@ import Synchronization
 /// clipboard, or shown in Finder when something was copied here since. Offer numbers are counted in a session: one from
 /// a session that ended is never fetched, and an offer waiting when the link drops ends with it. A fetch the link cuts
 /// is kept, with what came of it, and goes on from where it stopped on the visit's next session, as ``CutRule`` says.
+/// What a drag out of the picture carries is fetched once a place on this Mac takes the drop, ahead of any copy
+/// waiting, and handed to the drag's promises rather than the clipboard; a drag the link cuts isn't kept, as the place
+/// it was dropped on stops waiting.
 public actor Fetches {
   /// One session's turn at fetching: what it offers is fetched only on its own link.
   public struct Session: Equatable, Sendable {
     fileprivate let number: Int
   }
 
+  // What a fetch takes: a copy, as it was offered, or a drag, with where what came goes.
+  private enum Taken {
+    case copied(FilesOffered)
+    case dragged(DragOffered, DragDelivery)
+  }
+
   private struct Wanted {
-    let offered: FilesOffered
+    let taken: Taken
     // The clipboard's change count as this Mac let go, or as Bring was pressed, which tells a copy made here since.
     let since: Int
-    // Whether the person asked for it with Bring, rather than it coming by itself.
+    // Whether the person asked for it, with Bring or a drag, rather than it coming by itself.
     let asked: Bool
+    // The offer a drag's transfer began with, which counts its bytes only then.
+    var begun: FileOffer?
+
+    var id: UInt32 {
+      switch taken {
+      case .copied(let offered): offered.id
+      case .dragged(let drag, _): drag.id
+      }
+    }
+
+    var bytes: UInt64 {
+      report(.asking).bytes
+    }
+
+    func report(_ stage: FetchReport.Stage) -> FetchReport {
+      switch taken {
+      case .copied(let offered): FetchReport(offered, stage: stage)
+      case .dragged(let drag, _): FetchReport(drag, counted: begun, stage: stage)
+      }
+    }
+
+    // The same, its transfer begun with `offer`.
+    func begun(with offer: FileOffer) -> Wanted {
+      var wanted = self
+      wanted.begun = offer
+      return wanted
+    }
   }
 
   // Where what comes is written: a picture into memory, files into a folder of their own.
@@ -62,6 +98,9 @@ public actor Fetches {
     var taken = false
     var asking: FilesOffered?
     var waiting: Wanted?
+    // A drag a place took, waiting its turn: fetched before any copy waiting, in a slot of its own so neither takes
+    // the other's place.
+    var dragging: Wanted?
     var current: Wanted?
     var held: Held?
     var cancel: (@Sendable () -> Void)?
@@ -122,12 +161,14 @@ public actor Fetches {
   ///
   /// - Returns: The session's turn, which its offers come with.
   public nonisolated func begin() -> Session {
-    state.withLock { state in
+    let (session, dropped) = state.withLock { state in
       state.session += 1
       state.serving = true
-      Self.forget(&state)
-      return Session(number: state.session)
+      let dropped = Self.forget(&state)
+      return (Session(number: state.session), dropped)
     }
+    Self.failDelivery(of: dropped)
+    return session
   }
 
   /// This Mac let go of the other: an offer may follow.
@@ -166,7 +207,7 @@ public actor Fetches {
       state.taken = true
       state.asking = choice == .ask ? offered : nil
       if choice == .bring {
-        state.waiting = Wanted(offered: offered, since: state.since, asked: false)
+        state.waiting = Wanted(taken: .copied(offered), since: state.since, asked: false)
       }
       return (choice, state.wake)
     }
@@ -191,9 +232,32 @@ public actor Fetches {
         return nil
       }
       state.asking = nil
-      state.waiting = Wanted(offered: asking, since: since, asked: true)
+      state.waiting = Wanted(taken: .copied(asking), since: since, asked: true)
       return state.wake
     }
+    wake?.yield()
+  }
+
+  /// A place on this Mac took the drop of what a drag out of the picture carries: it is fetched next, on the link of
+  /// the session that offered it, and handed to `delivery` once whole. One from a session that ended fails at once.
+  ///
+  /// - Parameters:
+  ///   - drag: The drag.
+  ///   - session: The session that offered it.
+  ///   - delivery: Where what comes goes.
+  public nonisolated func fetch(drag: DragOffered, from session: Session, delivery: DragDelivery) {
+    let (taken, replaced, wake) = state.withLock { state -> (Bool, Wanted?, AsyncStream<Void>.Continuation?) in
+      guard state.serving, state.session == session.number else {
+        return (false, nil, nil)
+      }
+      defer { state.dragging = Wanted(taken: .dragged(drag, delivery), since: state.since, asked: true) }
+      return (true, state.dragging, state.wake)
+    }
+    guard taken else {
+      delivery.failed()
+      return
+    }
+    Self.failDelivery(of: replaced)
     wake?.yield()
   }
 
@@ -209,7 +273,7 @@ public actor Fetches {
     }
     if let waited {
       waited.partial.store.discard()
-      report(FetchReport(waited.wanted.offered, stage: .ended(.failed(.cancelled))))
+      report(waited.wanted.report(.ended(.failed(.cancelled))))
       return
     }
     let (dismissed, cancel) = state.withLock { state -> (Bool, (@Sendable () -> Void)?) in
@@ -235,17 +299,19 @@ public actor Fetches {
   /// The visit is being left: what the person asked for is cancelled, and an offer waiting for Bring dropped; what
   /// came by itself goes on, as it was copied to be pasted once the window is gone.
   public nonisolated func leave() {
-    let cancel = state.withLock { state -> (@Sendable () -> Void)? in
+    let (dropped, cancel) = state.withLock { state -> (Wanted?, (@Sendable () -> Void)?) in
       state.asking = nil
       if state.waiting?.asked == true {
         state.waiting = nil
       }
+      defer { state.dragging = nil }
       guard state.current?.asked == true, !state.cancelled else {
-        return nil
+        return (state.dragging, nil)
       }
       state.cancelled = true
-      return state.cancel
+      return (state.dragging, state.cancel)
     }
+    Self.failDelivery(of: dropped)
     cancel?()
   }
 
@@ -257,7 +323,7 @@ public actor Fetches {
     }
     if let held {
       held.partial.store.discard()
-      report(FetchReport(held.wanted.offered, stage: .ended(.dropped)))
+      report(held.wanted.report(.ended(.dropped)))
     }
   }
 
@@ -266,7 +332,8 @@ public actor Fetches {
   public nonisolated func settled() async {
     let (settles, settle) = AsyncStream<Void>.makeStream()
     let waiter = state.withLock { state -> Int? in
-      guard state.current != nil || state.waiting != nil || state.held != nil && state.serving else {
+      let waiting = state.waiting != nil || state.dragging != nil
+      guard state.current != nil || waiting || state.held != nil && state.serving else {
         return nil
       }
       state.waiters += 1
@@ -304,29 +371,38 @@ public actor Fetches {
       }
       await fetch(wanted, on: link)
     }
-    let left = state.withLock { state -> FilesOffered? in
+    let left = state.withLock { state -> (shown: FetchReport?, dropped: Wanted?)? in
       guard state.session == session.number else {
         return nil
       }
       defer {
         state.serving = false
         state.wake = nil
-        Self.forget(&state)
       }
-      return state.asking ?? state.waiting?.offered
+      let left = state.dragging ?? state.waiting
+      let shown = state.asking.map { FetchReport($0, stage: .ended(.dropped)) } ?? left?.report(.ended(.dropped))
+      return (shown, Self.forget(&state))
     }
     if let left {
-      report(FetchReport(left, stage: .ended(.dropped)))
+      Self.failDelivery(of: left.dropped)
+      if let shown = left.shown {
+        report(shown)
+      }
     }
     settle()
   }
 
-  // Nothing offered stands, and no let go counts: a session's offers end with it.
-  private static func forget(_ state: inout State) {
-    state.asking = nil
-    state.waiting = nil
-    state.letGo = nil
-    state.taken = false
+  // Nothing offered stands, and no let go counts: a session's offers end with it. The drag that was waiting, whose
+  // promises then fail.
+  private static func forget(_ state: inout State) -> Wanted? {
+    defer {
+      state.asking = nil
+      state.waiting = nil
+      state.dragging = nil
+      state.letGo = nil
+      state.taken = false
+    }
+    return state.dragging
   }
 
   // The fetch a link cut, now under way again: a cancel from here reaches it as one under way.
@@ -350,10 +426,14 @@ public actor Fetches {
 
   private func next() -> Wanted? {
     state.withLock { state in
-      guard let wanted = state.waiting else {
+      guard let wanted = state.dragging ?? state.waiting else {
         return nil
       }
-      state.waiting = nil
+      if state.dragging != nil {
+        state.dragging = nil
+      } else {
+        state.waiting = nil
+      }
       Self.underWay(wanted, &state)
       return wanted
     }
@@ -372,13 +452,27 @@ public actor Fetches {
     finish(held.wanted, ended, resumed: true, linkEnded: link.hasEnded)
   }
 
-  // A fetch's card from what came of it so far.
+  // A fetch's card from what came of it so far. A drag's bytes are counted only as its transfer begins, so its share
+  // starts from nothing, where a copy of no bytes has nothing more to show.
   private func begin(_ wanted: Wanted, from taken: UInt64) {
-    let bytes = wanted.offered.bytes
-    state.withLock { state in
-      state.shown = bytes == 0 ? Self.percent : taken * Self.percent / bytes
+    let bytes = wanted.bytes
+    let unknown: UInt64
+    if case .dragged = wanted.taken {
+      unknown = 0
+    } else {
+      unknown = Self.percent
     }
-    report(FetchReport(wanted.offered, stage: .getting(taken: taken, of: bytes)))
+    state.withLock { state in
+      state.shown = bytes == 0 ? unknown : taken * Self.percent / bytes
+    }
+    report(wanted.report(.getting(taken: taken, of: bytes)))
+  }
+
+  // A drag's promises fail with its fetch, unless what came was put where they asked.
+  private static func failDelivery(of wanted: Wanted?) {
+    if case .dragged(_, let delivery)? = wanted?.taken {
+      delivery.failed()
+    }
   }
 
   // A fetch's run ended. Cut, it is kept as ``CutRule`` says, its card saying it waits for the connection; else it is
@@ -406,13 +500,16 @@ public actor Fetches {
       }
     }
     dropped?.store.discard()
-    report(FetchReport(wanted.offered, stage: dropped == nil ? ended : .ended(.dropped)))
+    if !ended.isPlaced {
+      Self.failDelivery(of: wanted)
+    }
+    report(wanted.report(dropped == nil ? ended : .ended(.dropped)))
     settle()
   }
 
   // Opens a stream for the fetch and takes what comes on it, then lets the stream go.
   private func transfer(_ wanted: Wanted, on link: Link) async -> FetchReport.Stage {
-    guard !isCancelled, let fetch = FileFetch(id: wanted.offered.id) else {
+    guard !isCancelled, let fetch = FileFetch(id: wanted.id) else {
       return .ended(.failed(.cancelled))
     }
     let stream: SideStream<FileMessage>
@@ -457,7 +554,7 @@ public actor Fetches {
       on: stream,
       cancelling: { [weak self] cancel in self?.cancelling(cancel) },
       lingering: { try? await pause(Self.lingering) },
-      progress: { [weak self] taken in self?.took(taken, of: held.wanted.offered) }
+      progress: { [weak self] taken in self?.took(taken, of: held.wanted) }
     )
     return await arrived(arrival, held.wanted, held.offer, held.into, on: stream)
   }
@@ -474,7 +571,7 @@ public actor Fetches {
       held.partial.store.discard()
       return .ended(.failed(.cancelled))
     }
-    return .paused(taken: held.partial.written, of: held.wanted.offered.bytes)
+    return .paused(taken: held.partial.written, of: held.wanted.bytes)
   }
 
   private func take(_ wanted: Wanted, _ fetch: FileFetch, on stream: SideStream<FileMessage>) async -> FetchReport.Stage
@@ -560,7 +657,14 @@ public actor Fetches {
     on stream: SideStream<FileMessage>
   ) async -> FetchReport.Stage {
     let picture = offer.purpose == .pastedPicture
-    switch TakeGate.answer(to: offer, offered: wanted.offered, room: picture ? nil : bringing.folder.room()) {
+    let room = picture ? nil : bringing.folder.room()
+    let answer =
+      switch wanted.taken {
+      case .copied(let offered): TakeGate.answer(to: offer, offered: offered, room: room)
+      case .dragged(let drag, _): TakeGate.answer(to: offer, dragged: drag, room: room)
+      }
+    let wanted = wanted.begun(with: offer)
+    switch answer {
     case .take:
       break
     case .refuse(let refusal):
@@ -596,7 +700,7 @@ public actor Fetches {
       into: into.store,
       cancelling: { [weak self] cancel in self?.cancelling(cancel) },
       lingering: { try? await pause(Self.lingering) },
-      progress: { [weak self] taken in self?.took(taken, of: wanted.offered) }
+      progress: { [weak self] taken in self?.took(taken, of: wanted) }
     )
     return await arrived(arrival, wanted, offer, into, on: stream)
   }
@@ -614,12 +718,19 @@ public actor Fetches {
       return await land(picture: held.bytes, named: roots.first ?? offer.name, since: wanted.since, on: stream)
     case (.arrived(let roots), .folder(_, let folder)):
       let files = roots.map { folder.appending(path: $0) }
+      if case .dragged(let drag, let delivery) = wanted.taken {
+        return await place(files, roots: roots, of: drag, by: delivery, on: stream)
+      }
       return await land(files: files, named: roots.first ?? offer.name, since: wanted.since, on: stream)
     case (.failed(let failure), _):
       return .ended(.failed(failure))
     case (.refused(let refusal), _):
       return .ended(.refused(refusal))
     case (.cut(let partial), _):
+      guard case .copied = wanted.taken else {
+        partial.store.discard()
+        return .ended(.dropped)
+      }
       return keep(Held(wanted: wanted, offer: offer, into: into, partial: partial))
     }
   }
@@ -640,6 +751,27 @@ public actor Fetches {
     let landing = FileLanding(outcome: onClipboard ? .onClipboard : .shown, name: first)
     try? await stream.send(.landed(landing))
     return .ended(.landed(landing))
+  }
+
+  // A drag's items whole: each moved to the place the drop gave its promise, and the other Mac told it was saved. What
+  // came must be the items offered, by name and in order, or nothing of it is placed.
+  private func place(
+    _ files: [URL],
+    roots: [String],
+    of drag: DragOffered,
+    by delivery: DragDelivery,
+    on stream: SideStream<FileMessage>
+  ) async -> FetchReport.Stage {
+    guard roots == drag.items.map(\.name) else {
+      try? await stream.send(.failed(.badEntry))
+      return .ended(.failed(.badEntry))
+    }
+    guard let folder = await delivery.deliver(files) else {
+      try? await stream.send(.failed(.couldntWrite))
+      return .ended(.failed(.couldntWrite))
+    }
+    try? await stream.send(.landed(FileLanding(outcome: .saved, name: roots.first ?? "")))
+    return .placed(in: folder)
   }
 
   // A picture whole: on the clipboard as the PNG it must be, unless something was copied here since, when it has
@@ -678,8 +810,9 @@ public actor Fetches {
     }
   }
 
-  private nonisolated func took(_ taken: UInt64, of offered: FilesOffered) {
-    let whole = offered.bytes == 0 ? Self.percent : taken * Self.percent / offered.bytes
+  private nonisolated func took(_ taken: UInt64, of wanted: Wanted) {
+    let bytes = wanted.bytes
+    let whole = bytes == 0 ? Self.percent : taken * Self.percent / bytes
     // Never back: a fetch taken up whose file comes again from its start stays where it was until it passes it.
     let moved = state.withLock { state in
       guard whole > state.shown else {
@@ -689,14 +822,15 @@ public actor Fetches {
       return true
     }
     if moved {
-      report(FetchReport(offered, stage: .getting(taken: taken, of: offered.bytes)))
+      report(wanted.report(.getting(taken: taken, of: bytes)))
     }
   }
 
   // Those waiting for the fetches to settle go on, once nothing is under way or waiting.
   private nonisolated func settle() {
     let settled = state.withLock { state -> [AsyncStream<Void>.Continuation] in
-      guard state.current == nil, state.waiting == nil, state.held == nil || !state.serving else {
+      let waiting = state.waiting != nil || state.dragging != nil
+      guard state.current == nil, !waiting, state.held == nil || !state.serving else {
         return []
       }
       defer { state.settling = [:] }

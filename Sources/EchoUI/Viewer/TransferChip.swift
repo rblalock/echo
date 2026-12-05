@@ -29,7 +29,7 @@ public struct TransferChip: View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
           Text(state.line)
             .font(Typography.callout.weight(.semibold))
-            .foregroundStyle(lineColour)
+            .foregroundStyle(.primary)
             .lineLimit(2)
           if let detail = state.detail {
             Text(detail)
@@ -83,11 +83,6 @@ public struct TransferChip: View {
           .post()
       }
     }
-  }
-
-  // The first line takes the accent while files go, as a link's title does; how it ended reads in the symbol.
-  private var lineColour: Color {
-    state.mark == .going ? Palette.acting : .primary
   }
 
   @ViewBuilder private var mark: some View {

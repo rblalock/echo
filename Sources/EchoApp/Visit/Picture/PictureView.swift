@@ -23,6 +23,7 @@ final class PictureView: NSView {
     didSet {
       if !isTakingInput {
         stopGliding()
+        drag.interrupt()
       }
     }
   }
@@ -45,6 +46,9 @@ final class PictureView: NSView {
   var onDragEnded: () -> Void = {}
   /// Called with what was let go on the picture and where, as a pointer's place.
   var onDrop: (_ pasteboard: NSPasteboard, _ x: UInt16, _ y: UInt16) -> Void = { _, _, _ in }
+  /// The window the view is in, where a drag out of the picture maps the screen: AppKit's own reference is unsafe to
+  /// read.
+  weak var hostWindow: NSWindow?
 
   // Where the picture is drawn, as the renderer letterboxes it.
   private var area: CGRect {
@@ -64,6 +68,8 @@ final class PictureView: NSView {
   private var pointerInWindow: CGPoint?
   // The control shortcut's key, from its press to its key up, which never goes to the other Mac.
   private var shortcutHeld: UInt16?
+  // A press carried out of the picture, and the drag here that may take over from it.
+  private let drag = PictureDrag()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -80,6 +86,23 @@ final class PictureView: NSView {
     layerContentsPlacement = .scaleProportionallyToFit
     let promised = NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
     registerForDraggedTypes([.fileURL] + promised)
+    drag.send = { [weak self] in self?.input?.input($0) }
+    drag.onPicture = { [weak self] in self?.place(onScreen: $0) }
+  }
+
+  /// The shared Mac offered what its drag carries, as the press left the picture: a drag of it begins here, if the
+  /// press is still held and out of the picture.
+  ///
+  /// - Parameters:
+  ///   - offered: The drag offered.
+  ///   - start: Starts the fetch once a place on this Mac takes the drop.
+  func drag(_ offered: DragOffered, start: @escaping @Sendable (DragDelivery) -> Void) {
+    drag.offered(offered, from: self, start: start)
+  }
+
+  /// The visit is being left: a drag out of the picture ends there now, before everything is let go.
+  func endDrag() {
+    drag.interrupt()
   }
 
   @available(*, unavailable)
@@ -171,6 +194,9 @@ final class PictureView: NSView {
 
   override func mouseDragged(with event: NSEvent) {
     move(event)
+    if isTakingInput {
+      drag.moved(event, at: convert(event.locationInWindow, from: nil), picture: area.intersection(visibleRect))
+    }
   }
 
   override func rightMouseDragged(with event: NSEvent) {
@@ -186,10 +212,15 @@ final class PictureView: NSView {
       onWatchingInput()
       return
     }
+    drag.pressed(onPicture: area.contains(convert(event.locationInWindow, from: nil)))
     click(event, down: true)
   }
 
   override func mouseUp(with event: NSEvent) {
+    // A drag here that carries the press lets the button go there itself, as it ends.
+    guard !drag.released() else {
+      return
+    }
     click(event, down: false)
   }
 
@@ -387,6 +418,18 @@ final class PictureView: NSView {
       onToggle()
     }
     return true
+  }
+
+  // Where a point on the screen is on the other Mac's display, when it is over the part of the picture that can be
+  // seen, in this window and with no other window over it there.
+  private func place(onScreen point: NSPoint) -> (x: UInt16, y: UInt16)? {
+    guard let hostWindow, NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == hostWindow.windowNumber
+    else {
+      return nil
+    }
+    let inView = convert(hostWindow.convertPoint(fromScreen: point), from: nil)
+    let seen = area.intersection(visibleRect)
+    return seen.contains(inView) ? InputMapping.position(inView, in: area) : nil
   }
 
   private func send(_ message: InputMessage) {

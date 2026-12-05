@@ -38,6 +38,20 @@ struct ViewerFetchesTests {
     #expect(done.mark == .done)
   }
 
+  @Test("a drag's card turns until its bytes are known, then counts, and says the folder it was put in")
+  func dragged() throws {
+    let item = try #require(DragItem(.file, named: "a.mov"))
+    let drag = try #require(DragOffered(id: 2, items: [item]))
+    let turning = Self.card(FetchReport(drag, counted: nil, stage: .getting(taken: 0, of: 0)))
+    #expect(turning.progress == nil && turning.percent == nil && turning.cancel == ViewerWords.cancelTransfer)
+    let offer = try #require(FileOffer(purpose: .dragged, items: 1, bytes: 100, name: "a.mov"))
+    let counting = Self.card(FetchReport(drag, counted: offer, stage: .getting(taken: 40, of: 100)))
+    #expect(counting.percent == ViewerWords.percent(40))
+    let placed = Self.card(FetchReport(drag, counted: offer, stage: .placed(in: "Projects")))
+    #expect(placed.line == ViewerWords.placed("a.mov", items: 1, in: "Projects"))
+    #expect(placed.mark == .done)
+  }
+
   @Test("an offer over the limit shows its size and Bring, with Cancel to put it away")
   func asking() throws {
     let card = Self.card(try Self.report(.asking))

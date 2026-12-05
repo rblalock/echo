@@ -41,23 +41,44 @@ public struct FileWalk: Sendable {
   public init(_ dropped: [URL], source: FileSource, limit: Int = Int(FileOffer.mostItems)) {
     self.limit = limit
     self.source = source
-    var taken: Set<String> = []
     var reals: [URL] = []
-    for url in dropped {
-      let real = url.resolvingSymlinksInPath()
-        .standardizedFileURL
-      let fitted = WireText.fitted(real.lastPathComponent)
-      guard !fitted.isEmpty, let name = FreeName.free(fitted, taken: { taken.contains(FileIntake.key($0)) }) else {
+    for (real, name) in Self.named(dropped) {
+      guard let name else {
         unreadable = unreadable ?? real.lastPathComponent
         continue
       }
-      taken.insert(FileIntake.key(name))
       roots.append(name)
       reals.append(real)
       places.append((real.pathComponents, name))
     }
     for (real, root) in zip(reals, roots) {
       walk(real, as: [root])
+    }
+  }
+
+  /// The names what was dropped goes by, as ``roots`` will hold them once walked, without looking inside anything.
+  ///
+  /// - Parameter dropped: The items dropped.
+  /// - Returns: The names, in order; nil when one has no name that may be sent.
+  public static func names(of dropped: [URL]) -> [String]? {
+    let names = named(dropped)
+      .compactMap(\.name)
+    return names.count == dropped.count ? names : nil
+  }
+
+  // Each item followed to what it is, with the name it goes by: its own, or numbered as Finder numbers a second copy
+  // when an item before it took it; none when it has no name that may be sent.
+  private static func named(_ dropped: [URL]) -> [(real: URL, name: String?)] {
+    var taken: Set<String> = []
+    return dropped.map { url in
+      let real = url.resolvingSymlinksInPath()
+        .standardizedFileURL
+      let fitted = WireText.fitted(real.lastPathComponent)
+      guard !fitted.isEmpty, let name = FreeName.free(fitted, taken: { taken.contains(FileIntake.key($0)) }) else {
+        return (real, nil)
+      }
+      taken.insert(FileIntake.key(name))
+      return (real, name)
     }
   }
 

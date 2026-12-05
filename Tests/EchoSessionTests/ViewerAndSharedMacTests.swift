@@ -66,6 +66,7 @@ struct ViewerAndSharedMacTests {
       copied: { _ in copies.withLock { $0.popLast() } },
       again: {},
       copy: { _ in false },
+      drags: .still,
       locks: locks,
       finish: { report.finish() }
     )
@@ -147,6 +148,7 @@ struct ViewerAndSharedMacTests {
       copied: { _ in nil },
       again: {},
       copy: { _ in false },
+      drags: .still,
       locks: locks,
       finish: { report.finish() }
     )
@@ -255,6 +257,7 @@ struct ViewerAndSharedMacTests {
       copied: { _ in nil },
       again: {},
       copy: { _ in false },
+      drags: .still,
       locks: locks,
       finish: { report.finish() }
     )
@@ -371,6 +374,7 @@ struct ViewerAndSharedMacTests {
       copied: { files in files ? copies.withLock { $0.popLast() } : nil },
       again: {},
       copy: { _ in false },
+      drags: .still,
       locks: locks,
       finish: { report.finish() }
     )
@@ -450,6 +454,7 @@ struct ViewerAndSharedMacTests {
       copied: { _ in nil },
       again: {},
       copy: { _ in false },
+      drags: .still,
       locks: locks,
       finish: { report.finish() }
     )

@@ -17,6 +17,8 @@ public enum ViewerLayout {
   static let transferPadding = EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 8)
   /// The card's distance from the picture's bottom and trailing edges.
   public static let transferBottom = Spacing.m
+  /// The icon each item shows under the pointer as it is dragged out of the picture, as Finder's dragged icons are.
+  public static let draggedIcon: CGFloat = 32
   /// A note's distance from the bottom while the transfer chip sits there.
   static let noteOverChip: CGFloat = 64
   static let statsWidth: CGFloat = 196

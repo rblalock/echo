@@ -36,6 +36,7 @@ public actor ViewerSession {
   private let report: @Sendable (ViewerState) -> Void
   private let copied: @Sendable (ClipboardText) -> Void
   private let offered: @Sendable (FilesOffered, Fetches.Session) -> Void
+  private let dragged: @Sendable (DragOffered, Fetches.Session) -> Void
   private let transfers: Transfers?
   private let fetches: Fetches?
   private let dial: Dial
@@ -88,6 +89,8 @@ public actor ViewerSession {
   ///   - copied: Called with text copied on the shared Mac, on no particular thread.
   ///   - offered: Called with files or a picture copied on the shared Mac, offered as this Mac let go, and the
   ///     session's turn at fetching, on no particular thread.
+  ///   - dragged: Called with the files a drag on the shared Mac carries, offered as the pointer left the picture with
+  ///     the press that began it, and the session's turn at fetching, on no particular thread.
   ///   - transfers: The visit's dropped files, sent on this session's link while it lasts.
   ///   - fetches: The visit's fetches of what the shared Mac offers, made on this session's link while it lasts.
   ///   - dial: How the Mac is reached; directly unless said.
@@ -98,6 +101,7 @@ public actor ViewerSession {
     store: PairedMacsStore,
     copied: @escaping @Sendable (ClipboardText) -> Void,
     offered: @escaping @Sendable (FilesOffered, Fetches.Session) -> Void = { _, _ in },
+    dragged: @escaping @Sendable (DragOffered, Fetches.Session) -> Void = { _, _ in },
     transfers: Transfers? = nil,
     fetches: Fetches? = nil,
     dial: @escaping Dial = dialDirectly,
@@ -110,6 +114,7 @@ public actor ViewerSession {
       clock: ContinuousClock(),
       copied: copied,
       offered: offered,
+      dragged: dragged,
       transfers: transfers,
       fetches: fetches,
       report: report,
@@ -124,6 +129,7 @@ public actor ViewerSession {
     clock: any Clock<Duration>,
     copied: @escaping @Sendable (ClipboardText) -> Void,
     offered: @escaping @Sendable (FilesOffered, Fetches.Session) -> Void = { _, _ in },
+    dragged: @escaping @Sendable (DragOffered, Fetches.Session) -> Void = { _, _ in },
     transfers: Transfers? = nil,
     fetches: Fetches? = nil,
     report: @escaping @Sendable (ViewerState) -> Void,
@@ -137,6 +143,7 @@ public actor ViewerSession {
     self.report = report
     self.copied = copied
     self.offered = offered
+    self.dragged = dragged
     self.transfers = transfers
     self.fetches = fetches
     self.dial = dial
@@ -541,6 +548,10 @@ public actor ViewerSession {
       case .filesOffered(let files):
         if let fetching {
           offered(files, fetching)
+        }
+      case .dragOffered(let drag):
+        if let fetching {
+          dragged(drag, fetching)
         }
       // Pairing ends before the session starts, and what only a viewer sends was refused above.
       case .hello, .welcome, .pairCommit, .pairValue, .pairReveal, .pairResult, .viewport, .keyFrameRequest:

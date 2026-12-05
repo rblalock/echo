@@ -61,6 +61,16 @@ struct FileWalkTests {
     #expect(walk.roots == ["notes.txt", "Notes 2.txt"])
   }
 
+  @Test("the names a drag is offered by, before any walk, are the names its walk then goes by")
+  func namesBeforeTheWalk() {
+    let tree = FileTree([
+      "/a": .folder, "/a/notes.txt": .file(Data(), runs: false),
+      "/b": .folder, "/b/Notes.txt": .file(Data(), runs: false),
+    ])
+    let dropped = [Self.url("/a/notes.txt"), Self.url("/b/Notes.txt"), Self.url("/a")]
+    #expect(FileWalk.names(of: dropped) == FileWalk(dropped, source: tree.source).roots)
+  }
+
   @Test("devices, pipes and sockets are neither sent nor counted")
   func devices() {
     let tree = FileTree(["/d": .folder, "/d/f": .folder, "/d/f/pipe": .device, "/d/f/a": .file(Data(), runs: false)])

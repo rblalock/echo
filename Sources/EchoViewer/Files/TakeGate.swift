@@ -31,6 +31,26 @@ public enum TakeGate {
     if offer.purpose == .pastedPicture {
       return .take
     }
+    return fits(offer, in: room)
+  }
+
+  /// The answer to the offer that starts the transfer of a drag out of the picture, which counts its items and bytes
+  /// only now: of that purpose, named as its first item was, and fitting with a gigabyte to spare. That the items at
+  /// the top are the ones offered is checked as they arrive.
+  ///
+  /// - Parameters:
+  ///   - offer: The offer on the stream.
+  ///   - drag: What the other Mac offered on the control lane.
+  ///   - room: The room left where files arrive, nil when it can't be read.
+  /// - Returns: The answer.
+  public static func answer(to offer: FileOffer, dragged drag: DragOffered, room: Int64?) -> Answer {
+    guard offer.purpose == .dragged, offer.name == drag.items.first?.name, offer.items >= drag.items.count else {
+      return .fail(.badEntry)
+    }
+    return fits(offer, in: room)
+  }
+
+  private static func fits(_ offer: FileOffer, in room: Int64?) -> Answer {
     guard let room else {
       return .refuse(.cantUseFolder)
     }

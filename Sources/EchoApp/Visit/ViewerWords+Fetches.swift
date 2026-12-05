@@ -54,6 +54,18 @@ extension ViewerWords {
     )
   }
 
+  static func placed(_ file: String, items: UInt32, in folder: String) -> String {
+    items == 1
+      ? String(
+        localized: "\(file) is in \(folder).",
+        comment: "Viewer: a file dragged out of the picture was put where it was dropped"
+      )
+      : String(
+        localized: "\(items) items are in \(folder).",
+        comment: "Viewer: files dragged out of the picture were put where they were dropped"
+      )
+  }
+
   static func copiedFrom(_ name: String) -> String {
     String(
       localized: "Copied from \(name). Press ⌘V to paste.",

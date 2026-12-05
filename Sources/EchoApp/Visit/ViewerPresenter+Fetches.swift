@@ -32,9 +32,15 @@ extension ViewerPresenter {
       return problem(ViewerWords.copiedHereMeanwhile(report.name))
     case .getting(let taken, let total):
       let line = ViewerWords.gettingFrom(report.name, items: report.items, picture: picture, from: name)
+      // A drag's bytes are told only as its transfer begins: until then the ring turns, as no share can be said.
+      guard total > 0 || report.purpose != .dragged else {
+        return TransferState(line: line, cancel: ViewerWords.cancelTransfer, mark: .going)
+      }
       return going(line, taken, of: total, cancel: ViewerWords.cancelTransfer)
     case .paused(let taken, let total):
       return going(ViewerWords.waitingForConnection, taken, of: total, cancel: ViewerWords.cancelTransfer)
+    case .placed(let folder):
+      return TransferState(line: ViewerWords.placed(report.name, items: report.items, in: folder), mark: .done)
     case .ended(let end):
       return ended(end, report, from: name, size: size, control: control)
     }

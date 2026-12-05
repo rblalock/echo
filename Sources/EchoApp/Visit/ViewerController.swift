@@ -25,6 +25,7 @@ final class ViewerController {
     case state(ViewerState)
     case copied(ClipboardText)
     case offered(FilesOffered, Fetches.Session)
+    case dragged(DragOffered, Fetches.Session)
   }
 
   private struct Visit {
@@ -317,6 +318,7 @@ final class ViewerController {
     case .connected, .reconnecting, .ended:
       break
     }
+    pane.endDrag()
     input?.input(.letGo(LetGo()))
     answer(false)
     let task = task
@@ -545,6 +547,7 @@ final class ViewerController {
       store: thisMac.store,
       copied: { report.yield(.copied($0)) },
       offered: { report.yield(.offered($0, $1)) },
+      dragged: { report.yield(.dragged($0, $1)) },
       transfers: files?.transfers,
       fetches: files?.fetches,
       dial: dialling,
@@ -584,6 +587,12 @@ final class ViewerController {
       case .offered(let offered, let session):
         let writes = state.writesCopy(current: self.visit?.serial == visit.serial, justLeft: leaving == visit.serial)
         fetches?.offer(offered, from: session, writes: writes)
+      case .dragged(let drag, let session):
+        // A drag is the person's act under the press they still hold, so it goes only to the visit on screen.
+        guard self.visit?.serial == visit.serial, let fetches else {
+          continue
+        }
+        pane.drag(drag) { delivery in fetches.fetch(drag: drag, from: session, delivery: delivery) }
       }
     }
     let end = await running
