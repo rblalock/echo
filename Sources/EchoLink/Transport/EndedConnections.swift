@@ -1,11 +1,13 @@
 import Synchronization
 
-/// What is kept of connections the other Mac ended, never let go while Echo runs. On macOS 26.2 Network traps when the
-/// last copy of a QUIC stream goes once the other side has ended its connection, whether it said goodbye, quit,
+/// What is kept of connections and streams, never let go while Echo runs. On macOS 26.2 a QUIC stream's last copy
+/// going cancels it, and the cancel reads the stream's own metadata, which traps once the stream itself is no longer
+/// connected, whatever its connection's state: when the other side ended its connection (it said goodbye, quit,
 /// crashed, dropped off the network or only probed: seen on 2026-12-03 on a viewer letting go of its link after the
-/// shared Mac quit, and on a shared Mac letting go of a probe's streams. A viewer keeps a link the other Mac ended and
-/// lets go of one it ended itself, which has never trapped; a shared Mac can't tell the two apart, so it keeps every
-/// stream it is given. Each costs a few small objects.
+/// shared Mac quit, and on a shared Mac letting go of a probe's streams), and when it reset one stream of a live
+/// connection (a viewer leaving mid-drop, 2026-12-05). A viewer keeps a link the other Mac ended and lets go of one it
+/// ended itself, which has never trapped; a shared Mac can't tell any of this apart, so it keeps every stream it is
+/// given, lanes and side streams alike. A kept side stream costs about 15 KB (10,000 kept on loopback, macOS 27).
 package enum EndedConnections {
   private static let kept = Mutex<[any Sendable]>([])
 

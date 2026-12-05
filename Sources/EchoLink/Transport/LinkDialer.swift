@@ -93,7 +93,9 @@ public enum LinkDialer {
         opening: { () async throws(LinkError) -> SideStream<FileMessage> in
           try await withDeadline(LinkParameters.sideLimit, failure: .notOpened, pause: pause) {
             () async throws(LinkError) -> SideStream<FileMessage> in
-            try await SideStream<FileMessage>.open(on: connection) { !ending.hasEnded && connection.state == .ready }
+            try await SideStream<FileMessage>.open(on: connection) { stream in
+              stream.state == .ready && !ending.hasEnded && connection.state == .ready
+            }
           }
         },
         quiet: { connection.keepalive = .off }

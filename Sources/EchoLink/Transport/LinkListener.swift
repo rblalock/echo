@@ -112,7 +112,7 @@ public struct LinkListener: Sendable {
     _ session: @escaping @Sendable (Link) async -> Void
   ) async throws(LinkError) {
     let sides = SideArrivals()
-    let alive: @Sendable () -> Bool = { !ending.hasEnded && connection.state == .ready }
+    let grant: @Sendable () -> Void = { Self.grantStream(on: connection, unless: ending) }
     do {
       try await connection.inboundStreams { stream in
         // A stream whose lane byte never came, as a probe that hangs up at once leaves, is kept, as are those of a lane
@@ -122,7 +122,7 @@ public struct LinkListener: Sendable {
           return
         }
         guard !lane.isSide else {
-          await Self.side(stream, alive: alive, into: sides)
+          await Self.side(stream, grant: grant, into: sides)
           return
         }
         // Every lane a viewer opens is kept, never let go, as `EndedConnections` says: on this side Network cancels the
@@ -157,37 +157,31 @@ public struct LinkListener: Sendable {
     }
   }
 
-  // A side stream is the one kind this side lets go, since keeping it would stop the viewer's eighth transfer for good:
-  // it goes to the session, which ends it once its transfer is over, or is ended at once when no session takes it, and
-  // this handler returns as soon as it is let go. The handler keeps only what says so, not the hold, so a side stream
-  // whose last copy goes without being ended is decided too. Its going ends the stream's last reference while the
-  // connection is alive. When the connection ends first (Network then cancels this handler), it is kept for good
-  // instead, as the lanes are, whoever still holds it: on macOS 26.2 a stream let go after its connection ended traps.
-  // The one window left is the connection ending between that check and this return, with no send or receive running
-  // on it; every trap seen was a stream still sending.
+  // A side stream goes to the session behind a hold that keeps it for good from the moment it arrives, as the lanes are
+  // kept: on macOS 26.2 a stream let go once it is no longer connected traps, and the viewer may reset one at any
+  // moment. The session ends it once its transfer is over, or it is ended at once when no session takes it; then the
+  // viewer is granted one stream more. The handler waits until then, so the stream lives no shorter than it does.
   private static func side(
     _ stream: QUIC.Stream<QUICStream>,
-    alive: @escaping @Sendable () -> Bool,
+    grant: @escaping @Sendable () -> Void,
     into sides: SideArrivals
   ) async {
-    await offer(stream, alive: alive, into: sides)
-      .wait()
-    if Task.isCancelled || !alive() {
-      EndedConnections.keep(stream)
-    }
-  }
-
-  // Hands the stream to the session behind a hold, and returns what fires once the hold lets it go.
-  private static func offer(
-    _ stream: QUIC.Stream<QUICStream>,
-    alive: @escaping @Sendable () -> Bool,
-    into sides: SideArrivals
-  ) async -> Ending {
-    let hold = SideHold(stream, alive: alive)
+    let hold = SideHold.accepted(stream, grant: grant)
     let side = SideStream<FileMessage>(holding: hold)
     if !sides.offer(side) {
       await side.end()
     }
-    return hold.released
+    await hold.released.wait()
+  }
+
+  // Lets the viewer open one more stream. Network grants a new one only as an earlier one is let go, which this side
+  // never does, so it raises the limit itself; with the connection ended there is nothing to grant.
+  private static func grantStream(on connection: NetworkConnection<QUIC>, unless ending: Ending) {
+    guard !ending.hasEnded,
+      let quic = connection.metadata(definition: NWProtocolQUIC.definition) as? NWProtocolQUIC.Metadata
+    else {
+      return
+    }
+    quic.localMaxStreamsBidirectional += 1
   }
 }
