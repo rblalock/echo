@@ -7,7 +7,13 @@ import Testing
 
 @MainActor
 struct SetupPresenterTests {
-  private let preferences = PreferenceValues(newMacsControl: true, showStats: false, systemShortcuts: true, asked: [])
+  private let preferences = PreferenceValues(
+    newMacsControl: true,
+    showStats: false,
+    systemShortcuts: true,
+    controlShortcut: .standard,
+    asked: []
+  )
 
   private let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)
 

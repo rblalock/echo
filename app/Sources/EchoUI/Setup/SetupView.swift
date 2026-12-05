@@ -1,9 +1,11 @@
 import SwiftUI
 
 /// Setup: one page, no steps to click through. Each row updates by itself, and the line at the bottom says what is
-/// left.
+/// left. On a screen too short for it all, the rows scroll and the line with Done stays whole at the bottom.
 public struct SetupView: View {
   let state: SetupState
+  /// The most it is drawn: the room the screen gives the window.
+  let most: CGFloat
   let send: (SettingsEvent) -> Void
   let choose: (SetupChoice) -> Void
 
@@ -11,20 +13,46 @@ public struct SetupView: View {
   ///
   /// - Parameters:
   ///   - state: What it draws.
+  ///   - most: The most it is drawn: the room the screen gives the window.
   ///   - send: Receives what the person changes in its rows, as Settings' do.
   ///   - choose: Receives Later or Done.
   public init(
     state: SetupState,
+    most: CGFloat,
     send: @escaping (SettingsEvent) -> Void,
     choose: @escaping (SetupChoice) -> Void
   ) {
     self.state = state
+    self.most = most
     self.send = send
     self.choose = choose
   }
 
   /// The view's content.
   public var body: some View {
+    FooterLayout(most: most) {
+      ScrollView {
+        rows
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      // Rows scrolled up fade out under the title bar rather than run into the window buttons. At rest nothing is
+      // there: the hero starts below it. The system's own edge effect needs the title bar's safe area, which Setup
+      // leaves out.
+      .mask {
+        VStack(spacing: .zero) {
+          LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+            .frame(height: WindowChrome.plainTitleBar)
+          Color.black
+        }
+      }
+      footer
+    }
+    .frame(width: SettingsLayout.setupWidth)
+    .background(Palette.window)
+    .topOfWindow()
+  }
+
+  private var rows: some View {
     VStack(spacing: 0) {
       VStack(spacing: 0) {
         AppIconArt(side: SettingsLayout.heroIcon)
@@ -72,6 +100,12 @@ public struct SetupView: View {
         }
       }
       .padding(EdgeInsets(top: 0, leading: Spacing.xxl, bottom: Spacing.xxl, trailing: Spacing.xxl))
+    }
+  }
+
+  // The line saying what is left, with Later and Done, always whole at the bottom.
+  private var footer: some View {
+    VStack(spacing: 0) {
       Divider()
       HStack(spacing: Spacing.s) {
         StateDot(color: state.isReady ? Palette.live : Palette.waiting, side: ControlLayout.statusDot)
@@ -95,9 +129,6 @@ public struct SetupView: View {
       .animation(Motion.strong(Motion.crossFade), value: state.isReady)
       .animation(Motion.strong(Motion.crossFade), value: state.status)
     }
-    .frame(width: SettingsLayout.setupWidth)
-    .background(Palette.window)
-    .topOfWindow()
   }
 
   // A way of finding Macs ends in On once it works, or in the step that makes it work.
@@ -116,29 +147,29 @@ public struct SetupView: View {
 
 #if DEBUG
   #Preview("Ready, dark") {
-    SetupView(state: PreviewStates.setupReady, send: { _ in }, choose: { _ in })
+    SetupView(state: PreviewStates.setupReady, most: .infinity, send: { _ in }, choose: { _ in })
       .preferredColorScheme(.dark)
   }
 
-  #Preview("One thing left") {
-    SetupView(state: PreviewStates.setup, send: { _ in }, choose: { _ in })
+  #Preview("One thing left, on a short screen") {
+    SetupView(state: PreviewStates.setup, most: 500, send: { _ in }, choose: { _ in })
   }
 
   #Preview("Nothing found, without Tailscale") {
-    SetupView(state: PreviewStates.setupNoTailscale, send: { _ in }, choose: { _ in })
+    SetupView(state: PreviewStates.setupNoTailscale, most: .infinity, send: { _ in }, choose: { _ in })
   }
 
   #Preview("Nothing found, with Tailscale, dark") {
-    SetupView(state: PreviewStates.setupNoneOnline, send: { _ in }, choose: { _ in })
+    SetupView(state: PreviewStates.setupNoneOnline, most: .infinity, send: { _ in }, choose: { _ in })
       .preferredColorScheme(.dark)
   }
 
   #Preview("Sharing couldn't start, permissions turned down") {
-    SetupView(state: PreviewStates.setupCantListen, send: { _ in }, choose: { _ in })
+    SetupView(state: PreviewStates.setupCantListen, most: .infinity, send: { _ in }, choose: { _ in })
   }
 
   #Preview("Sharing couldn't start, permissions turned down, dark") {
-    SetupView(state: PreviewStates.setupCantListen, send: { _ in }, choose: { _ in })
+    SetupView(state: PreviewStates.setupCantListen, most: .infinity, send: { _ in }, choose: { _ in })
       .preferredColorScheme(.dark)
   }
 #endif
