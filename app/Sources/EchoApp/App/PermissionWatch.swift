@@ -2,8 +2,8 @@ import AppKit
 import Observation
 
 /// Where each permission stands, read again whenever Echo becomes active and whenever macOS says Accessibility
-/// changed, while Setup, Settings or the permission guide is open: their rows update by themselves when the person
-/// comes back from System Settings, with nothing polled.
+/// changed, while Setup, Settings, the main window or the permission guide is open: their rows update by themselves
+/// when the person comes back from System Settings, with nothing polled.
 @Observable
 final class PermissionWatch {
   private(set) var states: [Permission: Bool] = [:]

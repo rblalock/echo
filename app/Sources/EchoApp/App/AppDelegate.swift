@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var posted: PostedInputGuard?
   private var handler: SettingsHandler?
   private var guide: GuideController?
+  private var mainController: MainController?
+  private var main: MainWindow?
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let echo = container?.echo else {
@@ -30,7 +32,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    let container = AppContainer()
+    let container = AppContainer { [weak self] in
+      self?.presentMain()
+    }
     self.container = container
     let guide = GuideController(
       echo: container.echo,
@@ -49,21 +53,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       permissions: container.permissions,
       loginItem: LoginItemState(.live),
       configuration: container.configuration,
-      guide: guide
+      guide: guide,
+      shortcut: ShortcutRecorder(preferences: container.preferences) { KeyCapture.macOSShortcuts() }
     )
     self.handler = handler
     let settings = SettingsController(handler: handler)
     self.settings = settings
+    let setup = SetupController(handler: handler) { [weak self] in
+      self?.presentMain()
+    }
+    self.setup = setup
+    let controller = MainController(
+      echo: container.echo,
+      preferences: container.preferences,
+      permissions: container.permissions,
+      pane: container.pane
+    ) {
+      settings.show(pane: $0)
+    } openSetup: {
+      setup.show()
+    } toggleFullScreen: { [weak self] in
+      self?.main?.toggleFullScreen(nil)
+    }
+    mainController = controller
     NSApplication.shared.mainMenu = MainMenu.make(
       settings: { settings.show() },
       viewer: { container.echo.viewer?.menu },
+      controlShortcut: { container.preferences.controlShortcut },
       control: { container.echo.viewer?.toggleControl() },
       stats: { container.echo.viewer?.toggleStats() },
-      scale: { container.echo.viewer?.show(scale: $0) }
+      scale: { container.echo.viewer?.show(scale: $0) },
+      sidebarShown: { [weak self] in self?.main?.isKeyWindow == true ? controller.sidebarShown : nil },
+      toggleSidebar: { controller.toggleSidebar() },
+      showWindow: { [weak self] in self?.presentMain() }
     )
-    let setup = SetupController(handler: handler)
-    self.setup = setup
-    setup.showIfNeeded()
     approval = ApprovalController(echo: container.echo)
     banner = BannerController(handler: handler)
     let note = GuardNoteController(name: container.echo.name)
@@ -79,25 +102,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       posted.set(guarding)
     }
     menuBar = MenuBarController(echo: container.echo) {
+      controller.open($0)
+    } openSettings: {
       settings.show(pane: $0)
     } openSetup: {
       setup.show()
     }
-    resumeGuide(container.preferences)
+    open(container.preferences)
   }
 
-  // A guide cut short by Quit & Reopen picks up where the person was, with the window it came from; an older mark
-  // is dropped, and the rows say what's left.
-  private func resumeGuide(_ preferences: Preferences) {
-    guard let mark = preferences.guideMark else {
+  // Opening Echo again while it runs, from Spotlight, Finder or the Dock, brings the main window forward, or Setup
+  // while it isn't done. Echo answers it itself: the panel put away is always on screen, unseen.
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    guard let container else {
+      return false
+    }
+    if container.preferences.setupDone {
+      presentMain()
+    } else {
+      setup?.show()
+    }
+    return false
+  }
+
+  // The main window is made the first time it is wanted, not at every launch.
+  private func presentMain() {
+    guard let mainController, let container else {
       return
     }
-    guard mark.resumes(now: .now) else {
+    let window = main ?? MainWindow(controller: mainController, pane: container.pane)
+    main = window
+    window.present()
+  }
+
+  // What opens as Echo starts: a guide cut short by Quit & Reopen picks up where the person was, with the window it
+  // came from, an older mark being dropped; else Setup until it is done; else the main window, unless macOS opened
+  // Echo at login, when only the menu bar item shows.
+  private func open(_ preferences: Preferences) {
+    let mark = preferences.guideMark
+    let resumes = mark?.resumes(now: .now) == true
+    if mark != nil, !resumes {
       preferences.guideMark = nil
-      return
     }
-    show(mark.origin)
-    guide?.resume(mark)
+    let launch = Launch.opening(atLogin: LoginLaunch.now, setupDone: preferences.setupDone, resumesGuide: resumes)
+    switch launch {
+    case .guide:
+      if let mark {
+        show(mark.origin)
+        guide?.resume(mark)
+      }
+    case .setup:
+      setup?.show()
+    case .window:
+      presentMain()
+    case .menuBarOnly:
+      break
+    }
   }
 
   // Brings back the window the permission guide was opened from: Setup, even when finished, or Settings on Sharing.

@@ -16,7 +16,7 @@ enum PanelPresenter {
   ///   - connection: Where opening a Mac has got to.
   ///   - problem: What went wrong, if anything.
   ///   - looking: Whether a look is under way, so an empty list says so rather than that nothing was found.
-  ///   - visiting: The address of the Mac open in a window here, until its visit ends.
+  ///   - visiting: The address of the Mac open here, until its visit ends.
   ///   - now: The time now, for when the Mac using this one came in if not known.
   /// - Returns: What the panel draws.
   static func state(
@@ -45,11 +45,11 @@ enum PanelPresenter {
       emptyDetail: MenuWords.noMacsDetail,
       openSetup: MenuWords.openSetup,
       settings: MenuWords.settings,
-      settingsKeys: MenuKeys.shown(MenuKeys.settings),
-      settingsKey: KeyEquivalent(MenuKeys.settings),
+      settingsKeys: MenuKeys.settings.shown,
+      settingsKey: KeyEquivalent(MenuKeys.settings.key),
       quit: MenuWords.quit,
-      quitKeys: MenuKeys.shown(MenuKeys.quit),
-      quitKey: KeyEquivalent(MenuKeys.quit)
+      quitKeys: MenuKeys.quit.shown,
+      quitKey: KeyEquivalent(MenuKeys.quit.key)
     )
   }
 
@@ -124,13 +124,13 @@ enum PanelPresenter {
       hint: nil,
       isDimmed: mac.online == false,
       reach: .open,
-      // While a Mac is open in a window, opening another leaves it.
+      // While a Mac is open here, opening another leaves it.
       open: visiting == nil ? MenuWords.open : MenuWords.switchTo
     )
     if opening == mac.id {
       (row.detail, row.reach) = (MenuWords.connecting, .opening)
     } else if visiting == mac.id {
-      (row.detail, row.dot, row.open) = (MenuWords.inWindow, .open, MenuWords.show)
+      (row.detail, row.dot, row.open) = (MenuWords.openHere, .open, MenuWords.show)
     } else if mac.otherKey {
       (row.detail, row.dot, row.open) = (MenuWords.otherKey, .caution, MenuWords.check)
     } else if mac.online == false {

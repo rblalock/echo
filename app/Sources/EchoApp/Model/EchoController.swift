@@ -52,8 +52,8 @@ final class EchoController {
   @ObservationIgnored private let tailnet: Tailnet
   @ObservationIgnored private let nearby: Nearby
   @ObservationIgnored private let preferences: Preferences
-  // The viewer windows open here, and the drop's panel, which the picture this Mac shares leaves out.
-  @ObservationIgnored private let hidden = HiddenWindows()
+  // The main window while it shows a visit, and the drop's panel, which the picture this Mac shares leaves out.
+  @ObservationIgnored private let hidden: HiddenWindows
   /// The one way Echo's own posted events reach its windows: a drop of files the viewer let go here, while it runs.
   @ObservationIgnored let opening = DropOpening()
   // Where files another Mac drops arrive, and where they stay once handed over.
@@ -67,6 +67,11 @@ final class EchoController {
   /// This Mac's name, as other Macs see it.
   var name: String {
     thisMac?.name ?? ""
+  }
+
+  /// Whether a look for the other Macs can find any: not without this Mac's key.
+  var canLook: Bool {
+    thisMac != nil
   }
 
   /// The paired Macs.
@@ -106,7 +111,9 @@ final class EchoController {
   ///   - tailnet: The Macs on the person's tailnet.
   ///   - nearby: The Macs on this network.
   ///   - preferences: What the person chose.
-  ///   - releases: Where a newer Echo is downloaded, which the viewer opens when the other Mac's is newer.
+  ///   - hidden: The windows the picture this Mac shares leaves out.
+  ///   - makeViewer: Makes what opens the other Macs, once this Mac's identity is read, with what it calls after a
+  ///     visit moves on.
   ///   - arrivals: Where files another Mac drops arrive; what a session left there goes now.
   ///   - kept: Where files another Mac dropped stay once handed over; those past their time go now.
   init(
@@ -114,7 +121,8 @@ final class EchoController {
     tailnet: Tailnet,
     nearby: Nearby,
     preferences: Preferences,
-    releases: URL?,
+    hidden: HiddenWindows,
+    makeViewer: (ThisMac, _ onChange: @escaping () -> Void) -> ViewerController,
     arrivals: URL,
     kept: URL
   ) {
@@ -124,23 +132,14 @@ final class EchoController {
     self.nearby = nearby
     self.tailnet = tailnet
     self.preferences = preferences
+    self.hidden = hidden
     switch thisMac {
     case .success(let thisMac):
       self.thisMac = thisMac
-      viewer = ViewerController(
-        thisMac: thisMac,
-        preferences: preferences,
-        hidden: hidden,
-        download: {
-          if let releases {
-            NSWorkspace.shared.open(releases)
-          }
-        },
-        onChange: { [weak self] in
-          // Unstructured: reads the paired Macs again after a connection moved on.
-          Task { await self?.refreshMacs() }
-        }
-      )
+      viewer = makeViewer(thisMac) { [weak self] in
+        // Unstructured: reads the paired Macs again after a connection moved on.
+        Task { await self?.refreshMacs() }
+      }
       // Unstructured: reads the saved list once, at launch.
       Task {
         if PairAgain.starts(keyMoved: thisMac.keyMoved, listLost: thisMac.store.startedOver) {
@@ -418,7 +417,7 @@ final class EchoController {
     }
   }
 
-  /// Opens the Mac at `address` in a viewer window.
+  /// Opens the Mac at `address` on the main window's card.
   ///
   /// - Parameter address: Its address, as the Mac list has it.
   func open(_ address: String) {

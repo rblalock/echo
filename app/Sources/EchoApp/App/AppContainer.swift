@@ -1,20 +1,45 @@
+import AppKit
+import EchoHost
 import EchoLink
 
 /// Builds the app's parts once, at launch.
 final class AppContainer {
   let echo: EchoController
-  let preferences = Preferences()
+  let preferences = Preferences(macOSKeeps: KeyCapture.macOSShortcuts())
   let permissions = PermissionWatch()
   let configuration = Configuration.live()
+  /// The picture a visit shows on the main window's card, one for every visit in turn.
+  let pane: PicturePane
 
-  init() {
+  /// Builds the parts.
+  ///
+  /// - Parameter present: Brings the main window forward, where a visit shows.
+  init(present: @escaping () -> Void) {
     let configuration = configuration
+    let hidden = HiddenWindows()
+    let preferences = preferences
+    let pane = PicturePane(preferences: preferences, leftOut: hidden)
+    self.pane = pane
     echo = EchoController(
       thisMac: Result { () throws(LinkError) in try ThisMac(configuration) },
       tailnet: .live,
       nearby: .live(skipping: configuration.localHost),
       preferences: preferences,
-      releases: configuration.releases,
+      hidden: hidden,
+      makeViewer: { thisMac, onChange in
+        ViewerController(
+          thisMac: thisMac,
+          preferences: preferences,
+          pane: pane,
+          present: present,
+          download: {
+            if let releases = configuration.releases {
+              NSWorkspace.shared.open(releases)
+            }
+          },
+          onChange: onChange
+        )
+      },
       arrivals: configuration.arrivals,
       kept: configuration.kept
     )

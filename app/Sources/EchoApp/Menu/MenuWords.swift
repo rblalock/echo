@@ -36,7 +36,7 @@ enum MenuWords {
     localized: "Offline. Wake it, or check Tailscale.",
     comment: "Panel: an offline Mac's row, under the pointer"
   )
-  static let inWindow = String(localized: "In a window", comment: "Panel: the Mac open in a window here")
+  static let openHere = String(localized: "Open here", comment: "Panel: the Mac open in Echo on this Mac")
   static let reopenFailed = String(
     localized: "Echo couldn't open again. Quit it, then open it yourself.",
     comment: "Setup and Settings: Reopen failed"
@@ -70,10 +70,10 @@ enum MenuWords {
   )
   static let inUse = String(localized: "In use by another Mac", comment: "Menu bar item, spoken: someone uses this Mac")
   static let off = String(localized: "Not sharing", comment: "Menu bar item, spoken: sharing is off")
-  static let open = String(localized: "Open", comment: "Panel: opens a Mac in a window")
+  static let open = String(localized: "Open", comment: "Panel: opens a Mac here")
   static let switchTo = String(
     localized: "Switch",
-    comment: "Panel: leaves the Mac open in a window and opens this one instead"
+    comment: "Panel: leaves the Mac open here and opens this one instead"
   )
   static let show = String(localized: "Show", comment: "Panel: brings the window of the Mac open here forward")
   static let check = String(

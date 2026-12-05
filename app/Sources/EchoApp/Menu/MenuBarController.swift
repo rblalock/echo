@@ -7,8 +7,7 @@ final class MenuBarController: NSObject {
   private static let breathing = "breathe"
 
   private let echo: EchoController
-  private let openSettings: (SettingsPane?) -> Void
-  private let openSetup: () -> Void
+  private let router: PanelRouter
   private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private let hosting: CardHostingView<PanelView>
   private let panel: CardWindow
@@ -28,12 +27,17 @@ final class MenuBarController: NSObject {
   ///
   /// - Parameters:
   ///   - echo: The app's state.
+  ///   - open: Opens a Mac on the main window's card, by its row's address.
   ///   - openSettings: Opens Settings, at a pane if one is given.
   ///   - openSetup: Opens Setup.
-  init(echo: EchoController, openSettings: @escaping (SettingsPane?) -> Void, openSetup: @escaping () -> Void) {
+  init(
+    echo: EchoController,
+    open: @escaping (String) -> Void,
+    openSettings: @escaping (SettingsPane?) -> Void,
+    openSetup: @escaping () -> Void
+  ) {
     self.echo = echo
-    self.openSettings = openSettings
-    self.openSetup = openSetup
+    router = PanelRouter(echo: echo, open: open, openSettings: openSettings, openSetup: openSetup)
     hosting = CardHostingView(rootView: PanelView(state: echo.panel, opening: 0) { _ in })
     hosting.sizingOptions = [.intrinsicContentSize]
     panel = CardWindow(content: hosting.pinnedToTop(), top: PanelLayout.below)
@@ -225,30 +229,10 @@ final class MenuBarController: NSObject {
   }
 
   private func handle(_ event: PanelEvent) {
-    switch event {
-    case .share(let on):
-      echo.send(.share(on))
-    case .stop:
-      echo.send(.endSession)
-    case .open(let id):
-      close()
-      echo.open(id)
-    case .settings:
-      close()
-      openSettings(nil)
-    case .showMacs:
-      close()
-      openSettings(.macs)
-    case .openSetup:
-      close()
-      openSetup()
-    case .pairAgainSeen:
-      echo.send(.pairAgainSeen)
-    case .quit:
-      NSApplication.shared.terminate(nil)
-    case .close:
+    if PanelRouter.closesPanel(event) {
       close()
     }
+    router.handle(event)
   }
 
   private func draw(_ state: PanelState) {

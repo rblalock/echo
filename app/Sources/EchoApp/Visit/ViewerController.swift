@@ -1,0 +1,684 @@
+import AppKit
+import EchoHost
+import EchoLink
+import EchoUI
+import EchoViewer
+import EchoWire
+import Foundation
+import Observation
+
+/// Opening another Mac: one visit at a time, on the main window's card from the first moment. While pairing, both
+/// people compare the code: the person at the other Mac allows, and the person here says the codes match, so a Mac in
+/// the middle can never be pinned. A link that drops after the Mac let this one in is tried again under
+/// ``ReconnectRule``, with the last picture paused.
+@Observable
+final class ViewerController {
+  // A last copy made there arrives after the let go a disconnect sends, within this.
+  private static let lastCopy = Duration.milliseconds(500)
+  // Long enough for a let go already handed over to leave the Mac before the link closes.
+  private static let letGoGoes = Duration.milliseconds(100)
+
+  private enum Update {
+    case state(ViewerState)
+    case copied(ClipboardText)
+  }
+
+  private struct Visit {
+    // Which visit it is, so a session's last updates never reach the next one.
+    let serial: Int
+    let address: String
+    let name: String
+    let key: KeyHash?
+
+    // The Mac, by what stays the same wherever a look finds it.
+    var choiceID: String {
+      ListedMac.choiceID(key: key, address: address)
+    }
+  }
+
+  /// Where opening a Mac has got to, for the menu bar.
+  private(set) var connection = Connection.idle
+  /// The address of the Mac open in the window, until its visit ends, so the panel can show which one it is.
+  private(set) var visiting: String?
+  /// The visit as the main window shows it, until it is closed or left.
+  private(set) var shown: VisitShown?
+
+  @ObservationIgnored private let thisMac: ThisMac
+  @ObservationIgnored private let preferences: Preferences
+  @ObservationIgnored private let rule: ReconnectRule
+  @ObservationIgnored private let onChange: () -> Void
+  @ObservationIgnored private let download: () -> Void
+  @ObservationIgnored private let present: () -> Void
+  @ObservationIgnored private var visit: Visit?
+  // Everything one visit shows and remembers, made fresh for each, so nothing of one visit reaches the next.
+  @ObservationIgnored private var state = VisitState()
+  // The picture and what sits on it, on the main window's card, which every visit uses in turn.
+  @ObservationIgnored private let pane: PicturePane
+  // The visit's way to the picture's layer, shut as the visit ends.
+  @ObservationIgnored private var gate: PictureGate?
+  // Whether the sidebar or the switch prompt is over the picture, or the window is changing Space.
+  @ObservationIgnored private var covered = false
+  // Bumped by a click on the picture while watching, so Control bounces once.
+  @ObservationIgnored private var pulse = 0
+  @ObservationIgnored private var session: ViewerSession?
+  @ObservationIgnored private var input: ViewerInput?
+  @ObservationIgnored private var task: Task<Void, Never>?
+  @ObservationIgnored private var delay: Task<Void, Never>?
+  @ObservationIgnored private var noting: Task<Void, Never>?
+  @ObservationIgnored private var still: Task<Void, Never>?
+  // The wait the window shows, whose patience `still` counts down.
+  @ObservationIgnored private var waited: ViewerWait?
+  @ObservationIgnored private let question = CodeQuestion()
+  @ObservationIgnored private var visits = 0
+  // Counts each Mac opened, which a visit's input belongs to, as a visit keeps its input when paired again.
+  @ObservationIgnored private var connects = 0
+  @ObservationIgnored private var renderer: PictureRenderer?
+  // The visit's files: dropped, pasted and how each transfer goes.
+  @ObservationIgnored private var files: VisitFiles?
+  // The visit just disconnected, for the moment its last copy may still arrive, if control was taken in it.
+  @ObservationIgnored private var leaving: Int?
+  // A visit says the control shortcut and routes keys by it, so a new one is drawn and routed at once.
+  @ObservationIgnored private var shortcutFollowing: Following?
+
+  /// Creates the controller.
+  ///
+  /// - Parameters:
+  ///   - thisMac: This Mac's name, certificate and paired Macs.
+  ///   - preferences: Whether the stats show at first, and whether system shortcuts go to the other Mac.
+  ///   - pane: The picture and what sits on it, which every visit uses in turn.
+  ///   - rule: When a dropped link is tried again.
+  ///   - present: Brings the main window forward, where a visit shows.
+  ///   - download: Opens the page Echo's update is downloaded from.
+  ///   - onChange: Called after a visit moves on, so the paired Macs can be read again.
+  init(
+    thisMac: ThisMac,
+    preferences: Preferences,
+    pane: PicturePane,
+    rule: ReconnectRule = ReconnectRule(),
+    present: @escaping () -> Void,
+    download: @escaping () -> Void,
+    onChange: @escaping () -> Void
+  ) {
+    self.thisMac = thisMac
+    self.preferences = preferences
+    self.pane = pane
+    self.rule = rule
+    self.present = present
+    self.download = download
+    self.onChange = onChange
+    pane.events = PaneEvents(
+      resized: { [weak self] in self?.session?.resize($0) },
+      event: { [weak self] in self?.send($0) },
+      dragging: { [weak self] over in self?.files?.drag(over: over) ?? false },
+      dragEnded: { [weak self] in self?.files?.drag(over: false) },
+      dropped: { [weak self] pasteboard, x, y in self?.files?.drop(pasteboard, x: x, y: y) },
+      watchingInput: { [weak self] in
+        self?.pulse += 1
+        self?.redraw()
+      }
+    )
+    shortcutFollowing = follow { [preferences] in
+      preferences.controlShortcut
+    } apply: { [weak self] _ in
+      self?.redraw()
+    }
+  }
+
+  /// Opens the Mac at `address`. The visit to it under way, wherever a look found it, comes to the front instead; a
+  /// visit to another Mac, or one that ended, gives way, its let go going first: picking another Mac switches to it.
+  func connect(to address: String, called name: String, expecting key: KeyHash?) {
+    guard !address.isEmpty else {
+      return
+    }
+    if let visit, visiting != nil,
+      visiting == address || visit.choiceID == ListedMac.choiceID(key: key, address: address)
+    {
+      present()
+      return
+    }
+    if visit != nil {
+      disconnect()
+    }
+    visits += 1
+    visit = Visit(serial: visits, address: address, name: name, key: key)
+    visiting = address
+    // A new visit starts from nothing of the last: watching, fitted and drawing.
+    state = VisitState(showsStats: preferences.showStats)
+    let files = VisitFiles { [weak self] in
+      self.map { ViewerPresenter.takesDrops($0.current) } ?? false
+    } changed: { [weak self] in
+      self?.redraw()
+    }
+    files.covered = covered
+    self.files = files
+    connects += 1
+    let opened = connects
+    // Input reaches only the visit it was made for, so a late send from one left behind never reaches the next.
+    let input = ViewerInput(
+      pasting: { [transfers = files.transfers] in await VisitFiles.paste($0, on: transfers) },
+      send: { [weak self] message in
+        guard let self, self.connects == opened else {
+          return
+        }
+        self.session?.send(message)
+      }
+    )
+    files.input = input
+    self.input = input
+    pulse = 0
+    present()
+    renderer = PictureRenderer(layer: pane.metalLayer)
+    beginPane()
+    redraw()
+    // Unstructured: connecting shows only after 300 ms, so a quick connect never flashes it; cancelled with the visit.
+    delay = Task { [weak self] in
+      guard (try? await Task.sleep(for: Motion.connectingDelay)) != nil, let self else {
+        return
+      }
+      self.state.connectingShown = true
+      self.redraw()
+    }
+    start()
+  }
+
+  /// What the View menu shows of this visit.
+  var menu: ViewerMenuState {
+    guard visit != nil else {
+      return ViewerMenuState(connected: false, canControl: false, controlling: false, showsStats: false, scale: .fit)
+    }
+    // As the window shows it: watch-only is watching, and a paused picture is controlling only while control comes
+    // back with it.
+    let shown = current
+    return ViewerMenuState(
+      connected: shown.hasPicture,
+      canControl: shown.canControl || shown.controlReturns,
+      controlling: shown.chosen == .controlling,
+      showsStats: state.showsStats,
+      scale: state.scale
+    )
+  }
+
+  /// Takes control, or gives it back, as Watch · Control shows it: one that shows watching takes control, and one
+  /// that shows control coming back with a paused picture gives it back.
+  func toggleControl() {
+    let shown = current
+    set(shown.chosen == .watching ? .controlling : .watching)
+  }
+
+  // Control is taken only while the window shows a picture the other Mac lets this one control, so a control shortcut
+  // refused, or pressed while reconnecting, doesn't wait to take effect later.
+  private func set(_ next: ViewerMode) {
+    let shown = current
+    guard shown.hasPicture, next == .watching || shown.canControl else {
+      return
+    }
+    state.choose(next)
+    redraw()
+  }
+
+  /// Fits the picture to the window, or shows it one pixel per pixel.
+  ///
+  /// - Parameter scale: Fit, or one pixel per pixel.
+  func show(scale: ViewerScale) {
+    guard case .connected = state.phase else {
+      return
+    }
+    state.scale = scale
+    pane.show(scale: scale)
+    redraw()
+  }
+
+  /// Whether the sidebar or the switch prompt is over the picture, or the window is changing Space: nothing goes to the
+  /// other Mac meanwhile.
+  ///
+  /// - Parameter covered: Whether something is over the picture.
+  func cover(_ covered: Bool) {
+    self.covered = covered
+    files?.covered = covered
+    pane.cover(covered)
+  }
+
+  /// Whether the window can be seen: minimised or wholly covered, the picture pauses.
+  ///
+  /// - Parameter visible: Whether it can be seen.
+  func showPicture(_ visible: Bool) {
+    state.pictureVisible = visible
+    session?.showPicture(visible)
+  }
+
+  /// Shows or hides the stats over the picture.
+  func toggleStats() {
+    state.showsStats.toggle()
+    session?.showStats(state.showsStats)
+    redraw()
+  }
+
+  /// Ends the visit as Echo quits: the let go goes out, then the link closes properly, so the other Mac ends its
+  /// session at once rather than waiting for the connection to time out. Returns once it has.
+  func leave() async {
+    guard visit != nil else {
+      return
+    }
+    // A visit that already ended has no link to close.
+    if case .ended = state.phase {
+      disconnect()
+      return
+    }
+    let running = task
+    // Its let go goes first; the visit's task keeps the link open while it leaves, then closes it.
+    disconnect()
+    try? await Task.sleep(for: Self.letGoGoes)
+    running?.cancel()
+    await running?.value
+  }
+
+  /// Ends the visit, and the main window shows the Mac's page again. The let go goes first, and the session lasts a
+  /// moment longer, so a copy made there still arrives.
+  func disconnect() {
+    // Before the Mac let this one in there is nothing to let go of or copy: the attempt stops before the no, so the
+    // link goes now, and the prompt there with it, rather than staying until its time runs out or, on a switch,
+    // getting in beside the next visit.
+    switch state.phase {
+    case .connecting, .waiting:
+      task?.cancel()
+    case .connected, .reconnecting, .ended:
+      break
+    }
+    input?.input(.letGo(LetGo()))
+    answer(false)
+    let task = task
+    leaving = state.tookControl ? visit?.serial : nil
+    let left = leaving
+    // Unstructured: the old session ends a moment later; a new visit doesn't wait for it.
+    Task { [weak self] in
+      try? await Task.sleep(for: Self.lastCopy)
+      task?.cancel()
+      if self?.leaving == left {
+        self?.leaving = nil
+      }
+    }
+    self.task = nil
+    delay?.cancel()
+    noting?.cancel()
+    still?.cancel()
+    files?.end()
+    files = nil
+    waited = nil
+    endPane()
+    session = nil
+    visit = nil
+    visiting = nil
+    renderer = nil
+    shown = nil
+    // Nothing of the visit stays for the View menu or a scale chosen after it.
+    state = VisitState(showsStats: preferences.showStats)
+    connection = .idle
+    onChange()
+  }
+
+  // A visit shows on the pane through a gate of its own, so no session still winding down draws there later.
+  private func beginPane() {
+    guard let input else {
+      return
+    }
+    gate = PictureGate()
+    pane.begin(input)
+    // The pane forgets what covered the last visit's picture; whatever covers the window's still covers this one.
+    pane.cover(covered)
+  }
+
+  // The picture stops: it is no longer wanted from the other Mac, its gate shuts before the pane forgets it, and the
+  // window goes back into the picture this Mac shares.
+  private func endPane() {
+    session?.showPicture(false)
+    gate?.shut()
+    gate = nil
+    pane.end()
+  }
+
+  /// Does what the person asks of the visit: on its header, its messages, or the picture.
+  ///
+  /// - Parameter event: What they did.
+  func send(_ event: ViewerEvent) {
+    switch event {
+    case .watch:
+      set(.watching)
+    case .control:
+      set(.controlling)
+    case .toggleControl:
+      toggleControl()
+    case .toggleStats:
+      toggleStats()
+    case .scale(let next):
+      show(scale: next)
+    case .showDisplay(let index):
+      if let ask = state.choose(display: index) {
+        show(ask)
+      }
+    case .leave, .close:
+      disconnect()
+    case .codesMatch:
+      answer(true)
+    case .codesDiffer:
+      codesDiffer()
+    case .retryPicture:
+      // Unstructured: the session is an actor; the window asks for the picture once it shows the picture coming,
+      // so a quick answer can't land before it.
+      Task { [weak self, session] in
+        await session?.retryPicture()
+        self?.pane.askForPicture()
+      }
+    case .again:
+      guard case .ended = state.phase else {
+        return
+      }
+      state.again()
+      visiting = visit?.address
+      beginPane()
+      redraw()
+      start()
+    case .pairAgain:
+      pairAgain()
+    case .download:
+      download()
+    case .cancelTransfer:
+      files?.cancel()
+    }
+  }
+
+  // The person here said the codes differ. The connection is let go at once, as for a request withdrawn, so the prompt
+  // there goes now rather than waiting out its time; a no alone would leave the link to the other Mac to end. The visit
+  // goes on under a new serial, so nothing more of that connection reaches it.
+  private func codesDiffer() {
+    guard case .waiting(_, matched: false) = state.phase, let visit else {
+      return
+    }
+    // Cancelled before the no is given, so the session sees it ended here.
+    task?.cancel()
+    task = nil
+    answer(false)
+    visits += 1
+    self.visit = Visit(serial: visits, address: visit.address, name: visit.name, key: visit.key)
+    end(.codesDiffer)
+  }
+
+  // Forgets the key this Mac pins at that address, and only that one, then opens it with no key to expect, so it asks
+  // and both people compare a code: the code is the guard against a Mac that isn't the one paired. The key the visit
+  // expected may be a paired Mac's at another address, found here by its name, and that pairing stays.
+  private func pairAgain() {
+    guard case .ended(.otherKey) = state.phase, let visit else {
+      return
+    }
+    // Unstructured: one short change to the paired Macs, then the new visit; acts only while this visit is still the
+    // one shown.
+    Task { [weak self, thisMac] in
+      do throws(LinkError) {
+        if let key = await thisMac.store.key(at: visit.address) {
+          try await thisMac.store.stopOpening(key)
+        }
+      } catch {
+        self?.pairAgainFailed(error, visit)
+        return
+      }
+      self?.pairAgain(visit)
+    }
+  }
+
+  private func pairAgain(_ visit: Visit) {
+    // The list changed even when the window has closed meanwhile.
+    onChange()
+    guard self.visit?.serial == visit.serial else {
+      return
+    }
+    visits += 1
+    self.visit = Visit(serial: visits, address: visit.address, name: visit.name, key: nil)
+    visiting = visit.address
+    state.again()
+    beginPane()
+    redraw()
+    start()
+  }
+
+  private func pairAgainFailed(_ error: LinkError, _ visit: Visit) {
+    guard self.visit?.serial == visit.serial else {
+      return
+    }
+    state.pairAgainFailed = error.description
+    redraw()
+  }
+
+  // A visit left behind, such as one just switched from, is answered no at once: its question never takes the place of
+  // the one the window shows.
+  private func confirm(_ serial: Int) async -> Bool {
+    guard visit?.serial == serial else {
+      return false
+    }
+    return await question.ask()
+  }
+
+  // The question open is answered; They Match shows the codes matched while the other Mac lets this one in.
+  private func answer(_ matched: Bool) {
+    guard question.answer(matched), matched, case .waiting(let code, _) = state.phase else {
+      return
+    }
+    state.phase = .waiting(code, matched: true)
+    redraw()
+  }
+
+  private func start() {
+    guard let visit else {
+      return
+    }
+    task?.cancel()
+    let origin = ContinuousClock.now
+    let loop = VisitLoop(rule: rule, pause: { try await Task.sleep(for: $0) }, now: { origin.duration(to: .now) })
+    // Unstructured: a visit lasts until it ends by itself or the person disconnects, which cancels it.
+    task = Task { [weak self] in
+      let ending = await loop.run(
+        isCurrent: { self?.visit?.serial == visit.serial },
+        attempt: { await self?.attempt(visit) },
+        watched: { self?.state.watched },
+        retrying: { wasIn in
+          self?.state.retry(from: wasIn)
+          self?.connection = .opening(visit.address)
+          self?.redraw()
+        }
+      )
+      if let ending, let self, self.visit?.serial == visit.serial {
+        self.end(ending)
+      }
+    }
+  }
+
+  // One connection, from dial to end, and whether the Mac let this one in; nil when the visit was cancelled meanwhile.
+  private func attempt(_ visit: Visit) async -> (LinkError, Duration?)? {
+    let (updates, report) = AsyncStream<Update>.makeStream()
+    let session = ViewerSession(
+      identity: thisMac.identity,
+      name: thisMac.name,
+      store: thisMac.store,
+      copied: { report.yield(.copied($0)) },
+      transfers: files?.transfers,
+      report: { report.yield(.state($0)) }
+    )
+    self.session = session
+    session.showStats(state.showsStats)
+    session.showPicture(state.pictureVisible)
+    state.startSession()
+    guard let renderer, let gate else {
+      end(.cantDraw)
+      return nil
+    }
+    await session.show(with: gate.sink(renderer))
+    async let running = Self.run(session, visit, report: report) { [weak self] in
+      await self?.confirm(visit.serial) ?? false
+    }
+    // When the Mac let this one in, so the visit knows how long the connection lasted once in.
+    var cameIn: ContinuousClock.Instant?
+    for await update in updates {
+      switch update {
+      case .state(let reported):
+        guard self.visit?.serial == visit.serial else {
+          continue
+        }
+        if case .connected = reported, cameIn == nil {
+          cameIn = .now
+        }
+        apply(reported, visit)
+      case .copied(let text):
+        guard state.writesCopy(current: self.visit?.serial == visit.serial, justLeft: leaving == visit.serial) else {
+          continue
+        }
+        input?.write(text)
+      }
+    }
+    let ended = await running
+    return Task.isCancelled ? nil : (ended, cameIn.map { $0.duration(to: .now) })
+  }
+
+  private nonisolated static func run(
+    _ session: ViewerSession,
+    _ visit: Visit,
+    report: AsyncStream<Update>.Continuation,
+    confirm: @escaping @Sendable () async -> Bool
+  ) async -> LinkError {
+    defer { report.finish() }
+    do throws(LinkError) {
+      try await session.connect(to: visit.address, called: visit.name, expecting: visit.key) { _ in await confirm() }
+      return .closed
+    } catch {
+      return error
+    }
+  }
+
+  private func apply(_ update: ViewerState, _ visit: Visit) {
+    switch update {
+    case .connecting:
+      if case .reconnecting = state.phase {
+        return
+      }
+      state.phase = .connecting
+      connection = .opening(visit.address)
+    case .comparing(let code):
+      state.phase = .waiting(code, matched: false)
+      connection = .opening(visit.address)
+    case .connected(let watching):
+      let wasOnStage = state.onStage
+      let (ask, clipboardNote) = state.connected(watching)
+      if state.onStage, !wasOnStage {
+        preferences.lastOpened[ListedMac.choiceID(key: visit.key, address: visit.address)] = .now
+      }
+      if let ask {
+        show(ask)
+      }
+      if clipboardNote {
+        showNote(ViewerWords.clipboardNotAllowed(visit.name))
+      }
+      connection = watching.display == nil ? .opening(visit.address) : .idle
+    }
+    redraw()
+  }
+
+  private func show(_ ask: DisplayAsk) {
+    if ask.newSession {
+      pane.newSession()
+    }
+    pane.show(display: ask.display)
+    if ask.actualSize {
+      pane.show(scale: .actual)
+    }
+  }
+
+  private func end(_ ending: ViewerEnding) {
+    endPane()
+    state.end(ending)
+    connection = .idle
+    visiting = nil
+    redraw()
+    onChange()
+  }
+
+  private func showNote(_ note: String) {
+    state.passingNote = note
+    noting?.cancel()
+    // Unstructured: the note shows for a few seconds; cancelled with the visit.
+    noting = Task { [weak self] in
+      guard (try? await Task.sleep(for: Motion.passingNote)) != nil else {
+        return
+      }
+      self?.state.passingNote = nil
+      self?.redraw()
+    }
+  }
+
+  private func redraw() {
+    guard let visit else {
+      return
+    }
+    countDown(ViewerWait(ViewerPresenter.shown(state.phase, paused: state.paused?.picture)))
+    let drawn = current
+    pane.apply(drawn)
+    let next = VisitShown(
+      address: visit.address,
+      choiceID: visit.choiceID,
+      serial: visit.serial,
+      chrome: drawn,
+      letIn: state.watched != nil,
+      ended: state.isEnded,
+      onStage: state.onStage,
+      pulse: pulse
+    )
+    if next != shown {
+      shown = next
+    }
+  }
+
+  // Counts a wait's patience down from when it begins, so the window says what to check once it has lasted; a new
+  // wait, or none, starts again.
+  private func countDown(_ wait: ViewerWait?) {
+    guard wait != waited else {
+      return
+    }
+    waited = wait
+    still?.cancel()
+    state.stillWaiting = false
+    guard let wait else {
+      return
+    }
+    // Unstructured: says a wait has lasted, once; cancelled when the wait changes or the visit ends.
+    still = Task { [weak self] in
+      guard (try? await Task.sleep(for: wait.patience)) != nil, let self else {
+        return
+      }
+      self.state.stillWaiting = true
+      self.redraw()
+    }
+  }
+
+  // What the visit shows now, its files drawn in.
+  private var current: ViewerChromeState {
+    ViewerPresenter.files(
+      shown(visit?.name ?? ""),
+      dragging: files?.dragging ?? false,
+      getting: files?.getting,
+      transfer: files?.transfer,
+      control: state.watched?.control ?? .allowed
+    )
+  }
+
+  private func shown(_ name: String) -> ViewerChromeState {
+    ViewerPresenter.chrome(
+      name: name,
+      thisMac: thisMac.name,
+      phase: ViewerPresenter.shown(state.phase, paused: state.paused?.picture),
+      mode: state.chosen,
+      scale: state.scale,
+      showsStats: state.showsStats,
+      connectingShown: state.connectingShown,
+      stillWaiting: state.stillWaiting,
+      passingNote: state.passingNote,
+      pairAgainFailed: state.pairAgainFailed,
+      shortcut: preferences.controlShortcut
+    )
+  }
+}

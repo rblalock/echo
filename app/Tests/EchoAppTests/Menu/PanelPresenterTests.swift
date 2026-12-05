@@ -100,11 +100,11 @@ struct PanelPresenterTests {
     #expect(row?.reach == .open)
   }
 
-  @Test("while a Mac is open its row says In a window, and every other open row says Switch")
+  @Test("while a Mac is open its row says it is open here, and every other open row says Switch")
   func visiting() {
     let macs = [listed("Studio", at: "studio"), listed("mini", at: "mini"), listed("new", at: "new", sharing: nil)]
     let rows = panel(macs: macs, visiting: "studio").macs
-    #expect(rows.map(\.detail) == [MenuWords.inWindow, MenuWords.sharing, MenuWords.looking])
+    #expect(rows.map(\.detail) == [MenuWords.openHere, MenuWords.sharing, MenuWords.looking])
     #expect(rows.map(\.dot) == [.open, .live, nil])
     #expect(rows.map(\.open) == [MenuWords.show, MenuWords.switchTo, MenuWords.switchTo])
     #expect(rows.map(\.reach) == [.open, .open, .open])
