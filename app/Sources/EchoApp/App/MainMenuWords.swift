@@ -9,8 +9,14 @@ enum MainMenuWords {
   static let view = String(localized: "View", comment: "Main menu")
   static let stats = String(localized: "Show Stats", comment: "Main menu: View, shows the stats over the picture")
   static let hideStats = String(localized: "Hide Stats", comment: "Main menu: View, hides the stats")
-  static let takeControl = String(localized: "Take Control", comment: "Main menu: View, ⌘Esc while watching")
-  static let giveBack = String(localized: "Give Back Control", comment: "Main menu: View, ⌘Esc while controlling")
+  static let takeControl = String(
+    localized: "Take Control",
+    comment: "Main menu: View, the control shortcut while watching"
+  )
+  static let giveBack = String(
+    localized: "Give Back Control",
+    comment: "Main menu: View, the control shortcut while controlling"
+  )
   static let about = String(localized: "About Echo", comment: "Main menu: Echo")
   static let hide = String(localized: "Hide Echo", comment: "Main menu: Echo")
   static let hideOthers = String(localized: "Hide Others", comment: "Main menu: Echo")

@@ -128,6 +128,43 @@ enum SettingsWords {
     comment: "Settings: under Send system shortcuts"
   )
   static let takeControl = String(localized: "Take or give back control", comment: "Settings: the control shortcut")
+  static let recordShortcut = String(
+    localized: "Change the control shortcut",
+    comment: "Settings: VoiceOver's name for the control shortcut, which records another when clicked"
+  )
+  static let typeShortcut = String(localized: "Type a shortcut", comment: "Settings: the control shortcut, recording")
+  static let typesNothing = String(
+    localized: "That key types nothing here. Try another.",
+    comment: "Settings: under the control shortcut, after a key that types no character, as a dead key"
+  )
+  static let typeShortcutDetail = String(
+    localized: "With ⌘, ⌃ or ⌥. Esc stops.",
+    comment: "Settings: under the control shortcut while it records"
+  )
+
+  static func useShortcut(_ keys: String) -> String {
+    String(localized: "Use \(keys)", comment: "Settings: gives the control shortcut back to the first one, as ⌘Esc")
+  }
+
+  static func shortcutRefused(_ refusal: ControlShortcut.Refusal, keys: String) -> String {
+    switch refusal {
+    case .needsModifier:
+      String(
+        localized: "\(keys) needs ⌘, ⌃ or ⌥, so every other key still goes to the other Mac.",
+        comment: "Settings: a control shortcut refused, with the shortcut typed"
+      )
+    case .macOSKeeps:
+      String(
+        localized: "macOS keeps \(keys) for itself.",
+        comment: "Settings: a control shortcut refused, with the shortcut typed"
+      )
+    case .echoUses:
+      String(
+        localized: "Echo's menus use \(keys).",
+        comment: "Settings: a control shortcut refused, with the shortcut typed"
+      )
+    }
+  }
 
   static func shortcutsOn(_ permission: String) -> String {
     String(

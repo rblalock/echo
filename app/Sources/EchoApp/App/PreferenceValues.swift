@@ -3,5 +3,6 @@ struct PreferenceValues: Equatable {
   var newMacsControl: Bool
   var showStats: Bool
   var systemShortcuts: Bool
+  var controlShortcut: ControlShortcut
   var asked: Set<Permission>
 }

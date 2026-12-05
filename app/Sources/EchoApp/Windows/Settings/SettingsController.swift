@@ -31,6 +31,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
     window.title = SettingsWords.title
     window.contentView = hosting
     window.isReleasedWhenClosed = false
+    // Over a visit in full screen on the Space the person is on, rather than taking them back to the desktop's.
+    window.collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
     window.delegate = self
     // Centred the first time; after that it opens where the person left it, this launch and the next.
     window.center()
@@ -75,6 +77,11 @@ final class SettingsController: NSObject, NSWindowDelegate {
     }
   }
 
+  // Another window taking the keys stops a recording, so a shortcut typed there is that window's.
+  func windowDidResignKey(_ notification: Notification) {
+    handler.shortcut.stop()
+  }
+
   func windowWillClose(_ notification: Notification) {
     following?.stop()
     following = nil
@@ -92,6 +99,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
       macs: handler.echo.macs,
       others: handler.echo.otherMacs,
       preferences: handler.preferences.values,
+      recording: handler.shortcut.isRecording,
+      typed: handler.shortcut.last,
       permissions: handler.permissions.states,
       openAtLogin: handler.loginItem.isOn,
       openAtLoginFailed: handler.loginItem.failed,

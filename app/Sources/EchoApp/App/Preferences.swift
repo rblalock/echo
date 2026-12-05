@@ -9,10 +9,13 @@ final class Preferences {
     static let newMacsControl = "newMacsControl"
     static let showStats = "showStats"
     static let systemShortcuts = "systemShortcuts"
+    static let controlShortcut = "controlShortcut"
     static let setupDone = "setupDone"
     static let pairAgain = "pairAgain"
     static let asked = "askedFor."
     static let guideMark = "guideMark"
+    static let sidebarHidden = "sidebarHidden"
+    static let lastOpened = "lastOpened"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -27,7 +30,7 @@ final class Preferences {
     didSet { defaults.set(newMacsControl, forKey: Key.newMacsControl) }
   }
 
-  /// Whether a viewer window opens with the stats showing.
+  /// Whether a visit opens with the stats showing.
   var showStats: Bool {
     didSet { defaults.set(showStats, forKey: Key.showStats) }
   }
@@ -35,6 +38,15 @@ final class Preferences {
   /// Whether ⌘Space, ⌘Tab and the like go to the other Mac while its window is key.
   var systemShortcuts: Bool {
     didSet { defaults.set(systemShortcuts, forKey: Key.systemShortcuts) }
+  }
+
+  /// The shortcut that takes control and gives it back.
+  var controlShortcut: ControlShortcut {
+    didSet {
+      // One that can't be written is ⌘Esc again at the next launch; the shortcut chosen works meanwhile.
+      let encoder = JSONEncoder()
+      defaults.set(try? encoder.encode(controlShortcut), forKey: Key.controlShortcut)
+    }
   }
 
   /// The permissions the person asked to allow, so a row still off says so in one line.
@@ -50,6 +62,16 @@ final class Preferences {
     didSet { defaults.set(pairAgain, forKey: Key.pairAgain) }
   }
 
+  /// Whether the person hid the main window's sidebar, which the next launch remembers.
+  var sidebarHidden: Bool {
+    didSet { defaults.set(sidebarHidden, forKey: Key.sidebarHidden) }
+  }
+
+  /// When each Mac was last opened from this one, by its paired key or else its address, which its page says.
+  var lastOpened: [String: Date] {
+    didSet { defaults.set(lastOpened.mapValues(\.timeIntervalSinceReferenceDate), forKey: Key.lastOpened) }
+  }
+
   /// Where the permission guide was, so it is picked up after Echo reopens; nil when no guide runs.
   var guideMark: GuideMark? {
     didSet {
@@ -62,19 +84,29 @@ final class Preferences {
 
   /// Reads the choices; the first time, control and system shortcuts are on and the stats off.
   ///
-  /// - Parameter defaults: Where they are kept.
-  init(_ defaults: UserDefaults = .standard) {
+  /// - Parameters:
+  ///   - defaults: Where they are kept.
+  ///   - macOSKeeps: The shortcuts macOS has on now, which the control shortcut kept can't be.
+  init(_ defaults: UserDefaults = .standard, macOSKeeps: Set<KeyChord> = []) {
     self.defaults = defaults
     defaults.register(defaults: [Key.newMacsControl: true, Key.systemShortcuts: true])
     shareThisMac = defaults.bool(forKey: Key.shareThisMac)
     newMacsControl = defaults.bool(forKey: Key.newMacsControl)
     showStats = defaults.bool(forKey: Key.showStats)
     systemShortcuts = defaults.bool(forKey: Key.systemShortcuts)
+    let decoder = JSONDecoder()
+    // One that no longer reads, or that is refused now, as one macOS or Echo's menus took since, is ⌘Esc.
+    controlShortcut =
+      defaults.data(forKey: Key.controlShortcut)
+      .flatMap { try? decoder.decode(ControlShortcut.self, from: $0) }
+      .flatMap { $0.refusal(macOSKeeps: macOSKeeps) == nil ? $0 : nil } ?? .standard
     setupDone = defaults.bool(forKey: Key.setupDone)
     pairAgain = defaults.bool(forKey: Key.pairAgain)
+    sidebarHidden = defaults.bool(forKey: Key.sidebarHidden)
+    let opened = defaults.dictionary(forKey: Key.lastOpened) as? [String: Double] ?? [:]
+    lastOpened = opened.mapValues(Date.init(timeIntervalSinceReferenceDate:))
     asked = Set(Permission.allCases.filter { defaults.bool(forKey: Key.asked + $0.rawValue) })
     // A mark from another version that no longer reads is dropped, as an old one is.
-    let decoder = JSONDecoder()
     guideMark = defaults.data(forKey: Key.guideMark)
       .flatMap { try? decoder.decode(GuideMark.self, from: $0) }
   }
@@ -85,6 +117,7 @@ final class Preferences {
       newMacsControl: newMacsControl,
       showStats: showStats,
       systemShortcuts: systemShortcuts,
+      controlShortcut: controlShortcut,
       asked: asked
     )
   }

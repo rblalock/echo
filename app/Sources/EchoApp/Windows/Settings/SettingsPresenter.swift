@@ -11,6 +11,8 @@ enum SettingsPresenter {
     macs: [PairedMac],
     others: [ListedMac] = [],
     preferences: PreferenceValues,
+    recording: Bool = false,
+    typed: ShortcutRecorder.Outcome? = nil,
     permissions: [Permission: Bool],
     openAtLogin: Bool,
     openAtLoginFailed: Bool = false,
@@ -104,8 +106,7 @@ enum SettingsPresenter {
         detail: SettingsWords.systemShortcutsDetail,
         isOn: preferences.systemShortcuts
       ),
-      takeControlTitle: SettingsWords.takeControl,
-      takeControlKeys: ViewerWords.controlKeys,
+      takeControl: shortcutRow(preferences.controlShortcut, recording: recording, typed: typed),
       keyboardFootnote: keyboardFootnote(on: permissions[.accessibility] == true, macOS: macOS),
       appName: MenuWords.title,
       version: SettingsWords.version(version.number, version.build),
@@ -173,6 +174,35 @@ enum SettingsPresenter {
       )
     default:
       WarningRowState(text: problem.description, action: nil)
+    }
+  }
+
+  // The control shortcut, or while it records, what to type, or why the last key typed did nothing.
+  private static func shortcutRow(
+    _ shortcut: ControlShortcut,
+    recording: Bool,
+    typed: ShortcutRecorder.Outcome?
+  ) -> ShortcutRowState {
+    let standard = ControlShortcut.standard
+    return ShortcutRowState(
+      title: SettingsWords.takeControl,
+      detail: recording ? recordingDetail(typed) : nil,
+      keys: recording ? SettingsWords.typeShortcut : shortcut.capped,
+      isRecording: recording,
+      recordLabel: SettingsWords.recordShortcut,
+      reset: shortcut == standard || recording ? nil : SettingsWords.useShortcut(standard.shown)
+    )
+  }
+
+  // Under the shortcut while it records: why the last key typed did nothing, else what to type.
+  private static func recordingDetail(_ typed: ShortcutRecorder.Outcome?) -> String {
+    switch typed {
+    case .refused(let shortcut, let refusal):
+      SettingsWords.shortcutRefused(refusal, keys: shortcut.shown)
+    case .typesNothing:
+      SettingsWords.typesNothing
+    case .stop, .kept, nil:
+      SettingsWords.typeShortcutDetail
     }
   }
 

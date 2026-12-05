@@ -7,7 +7,13 @@ import Testing
 
 @MainActor
 struct SettingsPresenterTests {
-  private let preferences = PreferenceValues(newMacsControl: true, showStats: false, systemShortcuts: true, asked: [])
+  private let preferences = PreferenceValues(
+    newMacsControl: true,
+    showStats: false,
+    systemShortcuts: true,
+    controlShortcut: .standard,
+    asked: []
+  )
 
   private let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)
 
@@ -15,14 +21,21 @@ struct SettingsPresenterTests {
     problem: Problem? = nil,
     accessibility: Bool = false,
     openAtLoginFailed: Bool = false,
-    macOS: OperatingSystemVersion? = nil
+    macOS: OperatingSystemVersion? = nil,
+    shortcut: ControlShortcut = .standard,
+    recording: Bool = false,
+    typed: ShortcutRecorder.Outcome? = nil
   ) -> SettingsState {
-    SettingsPresenter.state(
+    var preferences = preferences
+    preferences.controlShortcut = shortcut
+    return SettingsPresenter.state(
       sharing: true,
       name: "Home",
       macs: [],
       others: [],
       preferences: preferences,
+      recording: recording,
+      typed: typed,
       permissions: [.accessibility: accessibility],
       openAtLogin: false,
       openAtLoginFailed: openAtLoginFailed,
@@ -103,6 +116,25 @@ struct SettingsPresenterTests {
       state(accessibility: false, macOS: next).keyboardFootnote
         == SettingsWords.shortcutsOff(SettingsWords.deviceControl)
     )
+  }
+
+  @Test(
+    "the control shortcut shows as a key cap, offers ⌘Esc back once another is chosen, and says why a key did nothing"
+  )
+  func shortcutRow() {
+    let chosen = ControlShortcut(keyCode: 8, character: "c", modifiers: [.control, .option])
+    #expect(state().takeControl.keys == "⌘ Esc")
+    #expect(state().takeControl.reset == nil)
+    #expect(state(shortcut: chosen).takeControl.keys == "⌃⌥ C")
+    #expect(state(shortcut: chosen).takeControl.reset == SettingsWords.useShortcut("⌘Esc"))
+    let waiting = state(shortcut: chosen, recording: true).takeControl
+    #expect(waiting.keys == SettingsWords.typeShortcut)
+    #expect(waiting.detail == SettingsWords.typeShortcutDetail)
+    #expect(waiting.reset == nil)
+    let tab = ControlShortcut(keyCode: KeyCode.tab, character: "\t", modifiers: .command)
+    let refused = state(recording: true, typed: .refused(tab, .macOSKeeps)).takeControl
+    #expect(refused.detail == SettingsWords.shortcutRefused(.macOSKeeps, keys: "⌘⇥"))
+    #expect(state(recording: true, typed: .typesNothing).takeControl.detail == SettingsWords.typesNothing)
   }
 
   @Test("Macs that may open this one and Macs this one opens are listed apart, each with its own Forget")

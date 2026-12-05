@@ -22,21 +22,18 @@ final class MenuAction: NSObject, NSMenuItemValidation {
   ///
   /// - Parameters:
   ///   - title: Its title.
-  ///   - key: Its key equivalent.
-  ///   - modifiers: The key's modifiers.
+  ///   - chord: Its key with its modifiers, if it has one.
   ///   - look: Whether it applies now, whether it shows a checkmark, and its title now, if that changes.
   ///   - action: What it does.
   /// - Returns: The item.
   static func item(
     _ title: String,
-    key: String,
-    modifiers: NSEvent.ModifierFlags = .command,
+    chord: MenuChord?,
     look: @escaping () -> Look = { Look() },
     action: @escaping () -> Void
   ) -> NSMenuItem {
     let handler = MenuAction(action, look: look)
-    let item = NSMenuItem(title: title, action: #selector(fire), keyEquivalent: key)
-    item.keyEquivalentModifierMask = modifiers
+    let item = NSMenuItem(title: title, action: #selector(fire), chord: chord)
     item.target = handler
     item.representedObject = handler
     return item

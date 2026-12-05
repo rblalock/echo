@@ -9,6 +9,8 @@ struct SettingsHandler {
   let loginItem: LoginItemState
   let configuration: Configuration
   let guide: GuideController
+  /// Records the control shortcut, in Settings.
+  let shortcut: ShortcutRecorder
 
   /// Does what the person chose.
   ///
@@ -41,6 +43,10 @@ struct SettingsHandler {
       preferences.showStats = on
     case .systemShortcuts(let on):
       preferences.systemShortcuts = on
+    case .recordShortcut:
+      shortcut.toggle()
+    case .resetShortcut:
+      shortcut.reset()
     case .getTailscale:
       if let download = configuration.tailscaleDownload {
         NSWorkspace.shared.open(download)

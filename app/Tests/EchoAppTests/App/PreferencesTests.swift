@@ -57,4 +57,24 @@ struct PreferencesTests {
     first.guideMark = nil
     #expect(Preferences(defaults).guideMark == nil)
   }
+
+  @Test("the control shortcut is ⌘Esc at first, kept once chosen, and ⌘Esc again when the one kept is refused")
+  func controlShortcutKept() throws {
+    let suite = "echo-tests-control-shortcut"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer {
+      defaults.persistentDomain(forName: suite)?
+        .keys
+        .forEach(defaults.removeObject)
+      defaults.removePersistentDomain(forName: suite)
+    }
+    let first = Preferences(defaults)
+    #expect(first.controlShortcut == .standard)
+    let chosen = ControlShortcut(keyCode: 8, character: "c", modifiers: [.control, .option])
+    first.controlShortcut = chosen
+    #expect(Preferences(defaults).controlShortcut == chosen)
+    first.controlShortcut = ControlShortcut(keyCode: 48, character: "\t", modifiers: .command)
+    #expect(Preferences(defaults).controlShortcut == .standard)
+  }
 }
