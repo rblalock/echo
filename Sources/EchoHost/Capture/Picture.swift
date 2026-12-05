@@ -420,7 +420,12 @@ actor Picture {
   private func handle(_ event: Event) {
     switch event {
     case .acknowledged(let ack, let at):
-      schedule.acknowledged(ack.id, received: ack.received, at: at)
+      // Each stall is logged as it ends, with how long the viewer acknowledged nothing: read beside the viewer's log of
+      // the same moment, it says whether the link or the viewer went quiet.
+      if let since = schedule.acknowledged(ack.id, received: ack.received, at: at), at >= since {
+        let length = (at - since) / 1_000_000
+        Log.picture.notice("Stalled for \(length, privacy: .public) ms after a second with nothing acknowledged")
+      }
     case .probed(let roundTrip, let oneWay, let at):
       schedule.probed(roundTrip, oneWay: oneWay, at: at)
     case .dropped(let id):

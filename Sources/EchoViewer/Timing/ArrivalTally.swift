@@ -8,6 +8,7 @@ import Synchronization
 final class ArrivalTally: Sendable {
   private struct Counts {
     var arrived = 0
+    var total = 0
     var skipped = 0
     var clumps = Clumps()
   }
@@ -20,8 +21,14 @@ final class ArrivalTally: Sendable {
   func arrived(at now: UInt64) {
     counts.withLock { counts in
       counts.arrived += 1
+      counts.total += 1
       counts.clumps.add(at: now)
     }
+  }
+
+  /// Every frame that arrived since the tally began.
+  var total: Int {
+    counts.withLock { $0.total }
   }
 
   /// A frame was decoded but not drawn, as newer ones waited.

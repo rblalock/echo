@@ -84,6 +84,13 @@ final class ViewerController {
   @ObservationIgnored private var leaving: Int?
   // A visit says the control shortcut and routes keys by it, so a new one is drawn and routed at once.
   @ObservationIgnored private var shortcutFollowing: Following?
+  #if DEBUG
+    /// Where a debug build dials every visit instead, if anywhere.
+    @ObservationIgnored var relay: Relay?
+    // The stall the Debug menu makes on the links dialled so far, and the end of the hold under way.
+    @ObservationIgnored private let fault = LinkFault()
+    @ObservationIgnored private var holding: Task<Void, Never>?
+  #endif
 
   /// Creates the controller.
   ///
@@ -504,11 +511,10 @@ final class ViewerController {
     task = Task { [weak self] in
       let ending = await loop.run(
         isCurrent: { self?.visit?.serial == visit.serial },
-        attempt: { await self?.attempt(visit) },
+        attempt: { await self?.attempt(visit, over: $0) },
         watched: { self?.state.watched },
-        retrying: { wasIn in
+        pausing: { wasIn in
           self?.state.retry(from: wasIn)
-          self?.connection = .opening(visit.address)
           self?.redraw()
         }
       )
@@ -518,8 +524,9 @@ final class ViewerController {
     }
   }
 
-  // One connection, from dial to end, and whether the Mac let this one in; nil when the visit was cancelled meanwhile.
-  private func attempt(_ visit: Visit) async -> (LinkError, Duration?)? {
+  // One session, from its link to its end, on the standby the last one handed over if it did; nil when the visit was
+  // cancelled meanwhile.
+  private func attempt(_ visit: Visit, over standby: Link?) async -> SessionEnd? {
     let (updates, report) = AsyncStream<Update>.makeStream()
     let session = ViewerSession(
       identity: thisMac.identity,
@@ -529,6 +536,7 @@ final class ViewerController {
       offered: { report.yield(.offered($0, $1)) },
       transfers: files?.transfers,
       fetches: files?.fetches,
+      dial: dialling,
       report: { report.yield(.state($0)) }
     )
     // Kept for the visit's whole attempt, so an offer that comes as it is left still reaches its fetches.
@@ -538,23 +546,23 @@ final class ViewerController {
     session.showPicture(state.pictureVisible)
     state.startSession()
     guard let renderer, let gate else {
+      standby?.discard()
       end(.cantDraw)
       return nil
     }
-    await session.show(with: gate.sink(renderer))
-    async let running = Self.run(session, visit, report: report) { [weak self] in
+    // A gate of the session's own, within the visit's, shut as it ends: a session a standby took over from never draws
+    // over the picture of the one after it.
+    let sessionGate = PictureGate(within: gate)
+    defer { sessionGate.shut() }
+    await session.show(with: sessionGate.sink(renderer))
+    async let running = Self.run(session, visit, over: standby, report: report) { [weak self] in
       await self?.confirm(visit.serial) ?? false
     }
-    // When the Mac let this one in, so the visit knows how long the connection lasted once in.
-    var cameIn: ContinuousClock.Instant?
     for await update in updates {
       switch update {
       case .state(let reported):
         guard self.visit?.serial == visit.serial else {
           continue
-        }
-        if case .connected = reported, cameIn == nil {
-          cameIn = .now
         }
         apply(reported, visit)
       case .copied(let text):
@@ -567,22 +575,26 @@ final class ViewerController {
         fetches?.offer(offered, from: session, writes: writes)
       }
     }
-    let ended = await running
-    return Task.isCancelled ? nil : (ended, cameIn.map { $0.duration(to: .now) })
+    let end = await running
+    guard !Task.isCancelled else {
+      if case .handedOver(let next, _) = end {
+        next.discard()
+      }
+      return nil
+    }
+    return end
   }
 
   private nonisolated static func run(
     _ session: ViewerSession,
     _ visit: Visit,
+    over standby: Link?,
     report: AsyncStream<Update>.Continuation,
     confirm: @escaping @Sendable () async -> Bool
-  ) async -> LinkError {
+  ) async -> SessionEnd {
     defer { report.finish() }
-    do throws(LinkError) {
-      try await session.connect(to: visit.address, called: visit.name, expecting: visit.key) { _ in await confirm() }
-      return .closed
-    } catch {
-      return error
+    return await session.connect(to: visit.address, called: visit.name, expecting: visit.key, over: standby) { _ in
+      await confirm()
     }
   }
 
@@ -593,10 +605,8 @@ final class ViewerController {
         return
       }
       state.phase = .connecting
-      connection = .opening(visit.address)
     case .comparing(let code):
       state.phase = .waiting(code, matched: false)
-      connection = .opening(visit.address)
     case .connected(let watching):
       let wasOnStage = state.onStage
       let (ask, notes) = state.connected(watching)
@@ -612,7 +622,6 @@ final class ViewerController {
       if notes.files {
         showNote(ViewerWords.filesUnreadable(visit.name))
       }
-      connection = watching.display == nil ? .opening(visit.address) : .idle
     }
     redraw()
   }
@@ -631,11 +640,43 @@ final class ViewerController {
     files?.close()
     endPane()
     state.end(ending)
-    connection = .idle
     visiting = nil
     redraw()
     onChange()
   }
+
+  // How each link is reached: directly, or in a debug build through the relay if one is named, each link open to the
+  // Debug menu's hold.
+  private var dialling: ViewerSession.Dial {
+    #if DEBUG
+      return {
+        [fault, dial = relay?.dial ?? ViewerSession.dialDirectly] address, name, identity, key, limit
+          async throws(LinkError) in
+        try await dial(address, name, identity, key, limit)
+          .held(by: fault)
+      }
+    #else
+      return ViewerSession.dialDirectly
+    #endif
+  }
+
+  #if DEBUG
+    /// Holds the links dialled so far for a while: nothing goes either way on them meanwhile, and a standby dialled
+    /// during the hold connects as on a stalled path. A new hold replaces the one under way.
+    ///
+    /// - Parameter duration: How long.
+    func holdLink(for duration: Duration) {
+      holding?.cancel()
+      fault.hold()
+      // Unstructured: the hold lasts its time, then lets the links go on; a newer hold cancels it and ends instead.
+      holding = Task { [fault] in
+        guard (try? await Task.sleep(for: duration)) != nil else {
+          return
+        }
+        fault.release()
+      }
+    }
+  #endif
 
   // What came from the other Mac goes on this Mac's clipboard only from the visit it came in, or the one just left,
   // while that visit may write there, and only when nothing was copied here since the clipboard read `since`.
@@ -665,6 +706,7 @@ final class ViewerController {
       return
     }
     countDown(ViewerWait(ViewerPresenter.shown(state.phase, paused: state.paused?.picture)))
+    connection = state.isOpening ? .opening(visit.address) : .idle
     let drawn = current
     pane.apply(drawn)
     let next = VisitShown(
@@ -682,21 +724,29 @@ final class ViewerController {
     }
   }
 
-  // Counts a wait's patience down from when it begins, so the window says what to check once it has lasted; a new
-  // wait, or none, starts again.
+  // Counts a wait down from when it begins, so the window says Reconnecting over the picture once a reconnect has
+  // lasted, and what to check once any wait has; a new wait, or none, starts again.
   private func countDown(_ wait: ViewerWait?) {
     guard wait != waited else {
       return
     }
     waited = wait
     still?.cancel()
+    state.reconnectingShown = false
     state.stillWaiting = false
     guard let wait else {
       return
     }
-    // Unstructured: says a wait has lasted, once; cancelled when the wait changes or the visit ends.
+    // Unstructured: says a wait has lasted, at each mark once; cancelled when the wait changes or the visit ends.
     still = Task { [weak self] in
-      guard (try? await Task.sleep(for: wait.patience)) != nil, let self else {
+      if let chip = wait.reconnectingAfter {
+        guard (try? await Task.sleep(for: chip)) != nil, let self else {
+          return
+        }
+        self.state.reconnectingShown = true
+        self.redraw()
+      }
+      guard (try? await Task.sleep(for: wait.patience - (wait.reconnectingAfter ?? .zero))) != nil, let self else {
         return
       }
       self.state.stillWaiting = true
@@ -726,6 +776,7 @@ final class ViewerController {
       scale: state.scale,
       showsStats: state.showsStats,
       connectingShown: state.connectingShown,
+      reconnectingShown: state.reconnectingShown,
       stillWaiting: state.stillWaiting,
       passingNote: state.passingNote,
       pairAgainFailed: state.pairAgainFailed,

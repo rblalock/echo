@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// What is ever drawn on the picture, all solid: the control ring, the lit edge while files dragged over it would go
-/// there, the stats card, the paused picture's dimming and chip, and at the bottom the control note and a note, above
-/// the transfer chip when there is one. It never takes a click; each part comes and goes with a short fade, and the
-/// ring and the control note with their own timing.
+/// there, the stats card, a paused picture's dimming and, once the pause has lasted, its chip, and at the bottom the
+/// control note and a note, above the transfer chip when there is one. It never takes a click; each part comes and
+/// goes with a short fade, and the ring and the control note with their own timing.
 public struct ViewerOverlay: View {
   let state: ViewerChromeState
   /// Whether the control note shows now.
@@ -31,9 +31,11 @@ public struct ViewerOverlay: View {
   /// The view's content.
   public var body: some View {
     ZStack {
-      if let reconnecting = state.reconnecting {
+      if state.dimmed {
         Palette.pausedDim
           .transition(.opacity)
+      }
+      if let reconnecting = state.reconnecting {
         VStack(spacing: ViewerLayout.chipGap) {
           OverlayChip {
             ProgressView()
@@ -96,6 +98,7 @@ public struct ViewerOverlay: View {
         .transition(.opacity)
       }
     }
+    .animation(Motion.strong(Motion.crossFade), value: state.dimmed)
     .animation(Motion.strong(Motion.crossFade), value: state.reconnecting)
     .animation(Motion.strong(Motion.crossFade), value: state.reconnectingDetail)
     // A note rises over the transfer chip as the chip fades in, and settles back as it goes, rather than jumping.
@@ -130,6 +133,12 @@ public struct ViewerOverlay: View {
 
   #Preview("Files dragged over while watching") {
     ViewerOverlay(state: PreviewStates.dropWhileWatching, showsControlNote: false, corner: MainLayout.screenRadius)
+      .frame(width: 900, height: 560)
+      .background(.gray)
+  }
+
+  #Preview("Paused, before the chip") {
+    ViewerOverlay(state: PreviewStates.paused, showsControlNote: false, corner: MainLayout.screenRadius)
       .frame(width: 900, height: 560)
       .background(.gray)
   }

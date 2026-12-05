@@ -214,15 +214,23 @@
       pictureStopped, cantDecode, cantDraw, compare, matched, codesDiffer, locked,
     ]
 
-    /// A picture paused by a reconnect that has lasted, so the line under the chip says what to check.
-    static var stillReconnecting: ViewerChromeState {
+    /// A picture paused a moment ago, as the link went silent: dimmed, with Reconnecting in the header only.
+    static var paused: ViewerChromeState {
       var state = controlling
       state.status = "Reconnecting"
       state.dot = .waiting
       state.mode = .watching
       state.canControl = false
+      state.controlReturns = true
       state.showsStats = false
       state.statsLines = []
+      state.dimmed = true
+      return state
+    }
+
+    /// A picture paused by a reconnect that has lasted, so the line under the chip says what to check.
+    static var stillReconnecting: ViewerChromeState {
+      var state = paused
       state.reconnecting = "Reconnecting…"
       state.reconnectingDetail = "Still trying for up to 2 minutes. Make sure Studio is awake and online."
       return state

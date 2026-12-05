@@ -1,10 +1,8 @@
 import EchoLink
-import EchoViewer
 import Testing
 
-@testable import EchoApp
+@testable import EchoViewer
 
-@MainActor
 struct ReconnectRuleTests {
   private let rule = ReconnectRule()
 
@@ -14,9 +12,18 @@ struct ReconnectRuleTests {
     stopped: Bool = false,
     reopening: Bool = false,
     since: Duration = .zero,
-    tries: Int = 1
+    tries: Int = 1,
+    givenUp: Bool = false
   ) -> ReconnectRule.Step {
-    rule.next(after: error, wasIn: wasIn, stopped: stopped, reopening: reopening, since: since, tries: tries)
+    rule.next(
+      after: error,
+      wasIn: wasIn,
+      stopped: stopped,
+      reopening: reopening,
+      since: since,
+      tries: tries,
+      givenUp: givenUp
+    )
   }
 
   @Test("a drop after the Mac let this one in is tried again every two seconds, for two minutes")
@@ -31,9 +38,10 @@ struct ReconnectRuleTests {
     #expect(next(after: .unreachable("a"), wasIn: false) == .end(.cantReach(afterDrop: false)))
   }
 
-  @Test("the first try after a drop goes at once, as most drops are a link that died while the path is fine")
+  @Test("the first try after a drop goes at once, but after a link given up it waits, as standbys were tried already")
   func firstAtOnce() {
     #expect(next(after: .closed, tries: 0) == .retry(after: .zero))
+    #expect(next(after: .closed, tries: 0, givenUp: true) == .retry(after: .seconds(2)))
   }
 
   @Test("Stop there ends the visit, never a reconnect")

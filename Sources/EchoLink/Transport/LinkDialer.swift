@@ -14,9 +14,8 @@ public enum LinkDialer {
   ///   - name: The Mac's name, for the sentence when it can't be reached.
   ///   - identity: This Mac's certificate.
   ///   - expecting: The key it was paired with, or nil to accept any key while pairing.
-  ///   - limit: How long to try, five seconds unless said: enough for a handshake across the world and back on a slow
-  ///     link, short enough that a Mac that isn't there is reported while the person still waits. From four seconds,
-  ///     a connection that hasn't opened by half of it is tried once more, afresh.
+  ///   - limit: How long to try, ``limit`` unless said. From four seconds, a connection that hasn't opened by half of
+  ///     it is tried once more, afresh.
   /// - Returns: The link.
   /// - Throws: ``LinkError/otherKey(_:)`` when it answers with another key than `expecting`;
   ///   ``LinkError/unreachable(_:)`` when it doesn't answer in time; ``LinkError/closed`` when the connection ends
@@ -26,18 +25,59 @@ public enum LinkDialer {
     name: String,
     identity: Identity,
     expecting: KeyHash?,
-    within limit: Duration = .seconds(5)
+    within limit: Duration = LinkDialer.limit
+  ) async throws(LinkError) -> Link {
+    try await dial(
+      .hostPort(host: NWEndpoint.Host(address), port: NWEndpoint.Port(integerLiteral: LinkParameters.port)),
+      name: name,
+      identity: identity,
+      expecting: expecting,
+      within: limit
+    )
+  }
+
+  #if DEBUG
+    /// Connects through a relay on this Mac at `address` and `port`, as ``dial(_:name:identity:expecting:within:)``
+    /// connects to a Mac, the key still proven by the Mac's own handshake: a debug build's way to make a real stall.
+    public static func dial(
+      _ address: String,
+      port: UInt16,
+      name: String,
+      identity: Identity,
+      expecting: KeyHash?,
+      within limit: Duration
+    ) async throws(LinkError) -> Link {
+      try await dial(
+        .hostPort(host: NWEndpoint.Host(address), port: NWEndpoint.Port(integerLiteral: port)),
+        name: name,
+        identity: identity,
+        expecting: expecting,
+        within: limit
+      )
+    }
+  #endif
+
+  private static func dial(
+    _ endpoint: NWEndpoint,
+    name: String,
+    identity: Identity,
+    expecting: KeyHash?,
+    within limit: Duration
   ) async throws(LinkError) -> Link {
     guard limit >= retriedFrom else {
-      return try await attempt(address, name: name, identity: identity, expecting: expecting, within: limit)
+      return try await attempt(endpoint, name: name, identity: identity, expecting: expecting, within: limit)
     }
     let first = limit / 2
     do {
-      return try await attempt(address, name: name, identity: identity, expecting: expecting, within: first)
+      return try await attempt(endpoint, name: name, identity: identity, expecting: expecting, within: first)
     } catch .unreachable {
-      return try await attempt(address, name: name, identity: identity, expecting: expecting, within: limit - first)
+      return try await attempt(endpoint, name: name, identity: identity, expecting: expecting, within: limit - first)
     }
   }
+
+  /// How long a dial tries unless told: enough for a handshake across the world and back on a slow link, short enough
+  /// that a Mac that isn't there is reported while the person still waits.
+  public static let limit = Duration.seconds(5)
 
   // A dial this long tries twice, the second time on a fresh connection from a new port. Seen on macOS 26.2 over
   // Tailscale: a handshake whose first packets came 600 ms late, as the shared Mac's Wi-Fi woke, was split by the
@@ -46,7 +86,7 @@ public enum LinkDialer {
   private static let retriedFrom = Duration.seconds(4)
 
   private static func attempt(
-    _ address: String,
+    _ endpoint: NWEndpoint,
     name: String,
     identity: Identity,
     expecting: KeyHash?,
@@ -57,7 +97,7 @@ public enum LinkDialer {
     // that, not that it is away.
     let (refusals, refuse) = AsyncStream<LinkError>.makeStream()
     let connection = NetworkConnection<QUIC>(
-      to: .hostPort(host: NWEndpoint.Host(address), port: NWEndpoint.Port(integerLiteral: LinkParameters.port)),
+      to: endpoint,
       using: LinkParameters.parameters(identity) { key in
         let accepted = accepts(key, expecting: expecting)
         if !accepted {
@@ -98,7 +138,8 @@ public enum LinkDialer {
             }
           }
         },
-        quiet: { connection.keepalive = .off }
+        quiet: { connection.keepalive = .off },
+        health: { await LinkHealth.read(connection) }
       )
     }
   }

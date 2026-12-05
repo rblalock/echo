@@ -59,6 +59,8 @@ enum HostSession {
     let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, Arrivals.Opening)>.makeStream()
     let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, Offers.Opening)>.makeStream()
     let pacing = SidePacing()
+    // What QUIC believes of the path is read and logged in a task of its own, so a slow report never holds a probe up.
+    let (healthAsks, askHealth) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let arrivals = Arrivals(
       viewer: link.peer,
       keeper: drops ?? HeldTransfers(pause: pause, discard: { $0.discard() }),
@@ -98,7 +100,12 @@ enum HostSession {
           )
         }
         group.addTask { try await send(capturing, on: link) }
-        group.addTask { try await probe(link, pause: pause) }
+        group.addTask { try await probe(link, pause: pause) { askHealth.yield() } }
+        group.addTask {
+          for await _ in healthAsks {
+            await logHealth(of: link)
+          }
+        }
         group.addTask { try await forward(capturing.notices, on: link, told: told) }
         group.addTask { try await locks(posting.locks, on: link, gate: allowed, told: told) }
         group.addTask { try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) }
@@ -124,12 +131,22 @@ enum HostSession {
 
   private static func probe(
     _ link: Link,
-    pause: @escaping @Sendable (Duration) async throws -> Void
+    pause: @escaping @Sendable (Duration) async throws -> Void,
+    askHealth: @Sendable () -> Void
   ) async throws(LinkError) {
     var id: UInt32 = 0
     while (try? await pause(ProbeBeat.interval)) != nil {
       id &+= 1
       try await link.control.send(.clockProbe(ClockProbe(id: id, sent: HostTime.now())))
+      if ProbeBeat.logsHealth(id) {
+        askHealth()
+      }
+    }
+  }
+
+  private static func logHealth(of link: Link) async {
+    if let health = await link.health() {
+      Log.sharing.notice("Link: \(health.logLine, privacy: .public)")
     }
   }
 

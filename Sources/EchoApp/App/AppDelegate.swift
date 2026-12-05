@@ -87,6 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       toggleSidebar: { controller.toggleSidebar() },
       showWindow: { [weak self] in self?.presentMain() }
     )
+    #if DEBUG
+      NSApplication.shared.mainMenu?.addItem(DebugMenu.make { container.echo.viewer?.holdLink(for: $0) })
+    #endif
     approval = ApprovalController(echo: container.echo)
     banner = BannerController(handler: handler)
     let note = GuardNoteController(name: container.echo.name)

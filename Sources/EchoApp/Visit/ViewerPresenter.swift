@@ -16,6 +16,7 @@ enum ViewerPresenter {
   ///   - scale: Fit or 100%.
   ///   - showsStats: Whether the stats show.
   ///   - connectingShown: Whether connecting has lasted long enough to show.
+  ///   - reconnectingShown: Whether a paused picture has been paused long enough to say Reconnecting over it.
   ///   - stillWaiting: Whether the wait shown has lasted long enough to say what to check.
   ///   - passingNote: A note shown for a few seconds, if any.
   ///   - pairAgainFailed: Why Pair Again… couldn't forget the Mac at that address, if it couldn't.
@@ -29,6 +30,7 @@ enum ViewerPresenter {
     scale: ViewerScale,
     showsStats: Bool,
     connectingShown: Bool,
+    reconnectingShown: Bool,
     stillWaiting: Bool,
     passingNote: String?,
     pairAgainFailed: String?,
@@ -92,16 +94,9 @@ enum ViewerPresenter {
         connectingShown: connectingShown,
         stillWaiting: stillWaiting
       )
-      // Paused, as while reconnecting: nothing typed goes until it answers.
+      // Silent: paused as while reconnecting, as a standby link may take over at any moment.
       if watching.silent {
-        state.controlReturns = state.canControl && mode == .controlling
-        state.status = ViewerWords.notAnsweringState
-        state.dot = .waiting
-        state.canControl = false
-        state.mode = .watching
-        state.note = nil
-        state.reconnecting = ViewerWords.waitingFor(name)
-        state.reconnectingDetail = stillWaiting ? ViewerWords.stoppedAnswering(name) : ViewerWords.reconnectingDetail
+        pause(&state, name: name, chosen: mode, reconnectingShown: reconnectingShown, stillWaiting: stillWaiting)
       }
     case .reconnecting(let watching) where ReconnectRule.reopens(watching):
       // It was showing why there was no picture, so there is none to pause: the window says what is happening.
@@ -125,13 +120,7 @@ enum ViewerPresenter {
         connectingShown: connectingShown,
         stillWaiting: false
       )
-      state.controlReturns = state.canControl && mode == .controlling
-      state.status = ViewerWords.reconnectingState
-      state.dot = .waiting
-      state.canControl = false
-      state.note = nil
-      state.reconnecting = ViewerWords.reconnecting
-      state.reconnectingDetail = stillWaiting ? ViewerWords.stillTrying(name) : ViewerWords.reconnectingDetail
+      pause(&state, name: name, chosen: mode, reconnectingShown: reconnectingShown, stillWaiting: stillWaiting)
     case .ended(let ending):
       // The message has its own Close, which Esc presses.
       state.trailing = nil
@@ -146,6 +135,29 @@ enum ViewerPresenter {
       state.controlHelp = note
     }
     return state
+  }
+
+  // A picture that isn't live: dimmed, Reconnecting in the header, and nothing typed is sent, control coming back with
+  // the next picture if it was on; the chip says so over it once the pause has lasted, so a short one shows little.
+  private static func pause(
+    _ state: inout ViewerChromeState,
+    name: String,
+    chosen: ViewerMode,
+    reconnectingShown: Bool,
+    stillWaiting: Bool
+  ) {
+    state.controlReturns = state.canControl && chosen == .controlling
+    state.status = ViewerWords.reconnectingState
+    state.dot = .waiting
+    state.canControl = false
+    state.mode = .watching
+    state.note = nil
+    state.dimmed = true
+    guard reconnectingShown else {
+      return
+    }
+    state.reconnecting = ViewerWords.reconnecting
+    state.reconnectingDetail = stillWaiting ? ViewerWords.stillTrying(name) : ViewerWords.reconnectingDetail
   }
 
   /// The full-screen button as the window stands: into full screen, or out of it. The window knows whether it is, so it

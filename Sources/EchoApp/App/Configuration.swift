@@ -29,9 +29,13 @@ struct Configuration {
   let tailscaleApp: URL
   /// This Mac's macOS, which names some permissions differently.
   let macOS: OperatingSystemVersion
+  #if DEBUG
+    /// Where a debug build dials every visit instead, named in `ECHO_RELAY` as `host:port`.
+    private(set) var relay: Relay?
+  #endif
 
   static func live() -> Configuration {
-    Configuration(
+    var configuration = Configuration(
       name: Host.current().localizedName ?? String(localized: "Mac", comment: "This Mac's name when it has none"),
       pairedMacsFile: URL.applicationSupportDirectory
         .appending(path: "Echo", directoryHint: .isDirectory)
@@ -51,6 +55,10 @@ struct Configuration {
       tailscaleApp: URL(filePath: "/Applications/Tailscale.app", directoryHint: .isDirectory),
       macOS: ProcessInfo.processInfo.operatingSystemVersion
     )
+    #if DEBUG
+      configuration.relay = ProcessInfo.processInfo.environment["ECHO_RELAY"].flatMap(Relay.init)
+    #endif
+    return configuration
   }
 
   // The Bonjour host name, as other Macs on the network resolve it.

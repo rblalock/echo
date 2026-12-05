@@ -35,6 +35,7 @@ struct ViewerPresenterTests {
     _ phase: ViewerPhase,
     mode: ViewerMode = .watching,
     shown: Bool = true,
+    chip: Bool = true,
     still: Bool = false,
     note: String? = nil,
     pairAgainFailed: String? = nil,
@@ -48,6 +49,7 @@ struct ViewerPresenterTests {
       scale: .fit,
       showsStats: false,
       connectingShown: shown,
+      reconnectingShown: chip,
       stillWaiting: still,
       passingNote: note,
       pairAgainFailed: pairAgainFailed,
@@ -361,24 +363,31 @@ struct ViewerPresenterTests {
     #expect(live.chosen == .controlling)
   }
 
-  @Test("a Mac that stops answering pauses the picture with a word, and nothing typed is sent until it answers")
+  @Test(
+    "a silent Mac's picture is paused, dimmed with Reconnecting in the header, and the chip shows once it has lasted"
+  )
   func silent() {
-    var watching = Watching(name: "work")
-    watching.silent = true
-    let state = chrome(.connected(watching), mode: .controlling)
-    #expect(state.reconnecting == ViewerWords.waitingFor("work"))
-    #expect(state.mode == .watching)
-    #expect(!state.canControl)
+    var silent = watching()
+    silent.silent = true
+    let paused = chrome(.connected(silent), mode: .controlling, chip: false)
+    #expect(paused.dimmed)
+    #expect(paused.status == ViewerWords.reconnectingState)
+    #expect(paused.reconnecting == nil)
+    #expect(paused.mode == .watching)
+    #expect(!paused.canControl)
+    #expect(chrome(.reconnecting(watching()), chip: false).reconnecting == nil)
+    #expect(chrome(.connected(silent)).reconnecting == ViewerWords.reconnecting)
+    #expect(!chrome(.connected(watching())).dimmed)
   }
 
-  @Test("a reconnect and a silent Mac say more once they have lasted")
+  @Test("a reconnect and a silent Mac say the same, and more once they have lasted")
   func stillWaiting() {
     #expect(chrome(.reconnecting(watching())).reconnectingDetail == ViewerWords.reconnectingDetail)
     #expect(chrome(.reconnecting(watching()), still: true).reconnectingDetail == ViewerWords.stillTrying("work"))
     var silent = watching()
     silent.silent = true
     #expect(chrome(.connected(silent)).reconnectingDetail == ViewerWords.reconnectingDetail)
-    #expect(chrome(.connected(silent), still: true).reconnectingDetail == ViewerWords.stoppedAnswering("work"))
+    #expect(chrome(.connected(silent), still: true).reconnectingDetail == ViewerWords.stillTrying("work"))
   }
 
   @Test("the stats card has the delay, frames, picture, data, round trip, each stage, quality and late frames")

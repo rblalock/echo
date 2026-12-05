@@ -6,8 +6,17 @@ import Synchronization
 /// Watching another Mac: reach it, get in, pairing the first time, measure the link, then show its picture in the
 /// window the app gives, acknowledging every frame the moment it arrives.
 public actor ViewerSession {
-  /// Reaches a Mac: its address, what the person calls it, this Mac's certificate and the key it must present.
-  typealias Dial = @Sendable (String, String, Identity, KeyHash?) async throws(LinkError) -> Link
+  /// Reaches a Mac: its address, what the person calls it, this Mac's certificate, the key it must present, and how
+  /// long to try.
+  public typealias Dial = @Sendable (String, String, Identity, KeyHash?, Duration) async throws(LinkError) -> Link
+
+  /// Reaches the Mac at its address on Echo's own port.
+  public static let dialDirectly: Dial = { address, macName, identity, key, limit async throws(LinkError) in
+    try await LinkDialer.dial(address, name: macName, identity: identity, expecting: key, within: limit)
+  }
+
+  /// Dials a standby link to the Mac a session is in, with the key its link proved, within the time given.
+  typealias Standby = @Sendable (Duration) async throws(LinkError) -> Link
 
   // One probe every 50 ms while connected: a Wi-Fi radio that idles between packets adds tens of milliseconds to the
   // next one (pings to a Mac on 2.4 GHz Wi-Fi: 869 ms average at one a second, 59 ms at twenty), so the trickle
@@ -15,13 +24,10 @@ public actor ViewerSession {
   static let probeInterval = Duration.milliseconds(50)
   // The stats overlay counts in whole seconds.
   static let statsInterval = Duration.seconds(1)
-  // Clock replies come every 50 ms; a second without one means the shared Mac isn't answering, as long as it takes for
-  // input sent into the stall to be too late to post there, so the window says so before anything typed is lost.
+  // What QUIC believes of the path is logged this often, in stats ticks, so the state before any stall is on record.
+  static let healthEvery = 10
+  // Silence is judged four times a second, against the thresholds of ``StallRule``.
   static let silenceCheck = Duration.milliseconds(250)
-  static let silence = Duration.seconds(1)
-  // Five seconds without a reply is a link that won't come back soon: the session ends, so the visit connects again at
-  // once, rather than waiting out QUIC's own 30 seconds.
-  static let deadAfter = Duration.seconds(5)
 
   private let identity: Identity
   private let name: String
@@ -46,6 +52,10 @@ public actor ViewerSession {
   // picture that comes back is drawn again.
   private let sights: AsyncStream<Bool>
   private let sighted: AsyncStream<Bool>.Continuation
+  // Asks for what QUIC believes of the path to be logged, in a task of its own, so a slow report never holds the
+  // silence check up.
+  private let healthAsks: AsyncStream<Void>
+  private let askHealth: AsyncStream<Void>.Continuation
   private let outbox = InputOutbox()
   private var watching: Watching?
   private var published: Watching?
@@ -57,6 +67,14 @@ public actor ViewerSession {
   private var awake: (any NSObjectProtocol)?
   // This session's turn at fetching, which its offers go up with.
   private var fetching: Fetches.Session?
+  private var silences = SilenceLog()
+  private var stall = StallRule()
+  // Whether the link stayed silent past every standby and was given up, or a standby took over from it.
+  private var givenUp = false
+  // The standby that took over, once one has: never overtaken by giving up, and never lost however the session ends.
+  private var inHand: Link?
+  // When the Mac let this one in, on the session's clock.
+  private var admittedAt: Duration?
 
   /// Creates a session, not yet connected.
   ///
@@ -69,6 +87,7 @@ public actor ViewerSession {
   ///     session's turn at fetching, on no particular thread.
   ///   - transfers: The visit's dropped files, sent on this session's link while it lasts.
   ///   - fetches: The visit's fetches of what the shared Mac offers, made on this session's link while it lasts.
+  ///   - dial: How the Mac is reached; directly unless said.
   ///   - report: Called as the connection moves on, on no particular thread.
   public init(
     identity: Identity,
@@ -78,6 +97,7 @@ public actor ViewerSession {
     offered: @escaping @Sendable (FilesOffered, Fetches.Session) -> Void = { _, _ in },
     transfers: Transfers? = nil,
     fetches: Fetches? = nil,
+    dial: @escaping Dial = dialDirectly,
     report: @escaping @Sendable (ViewerState) -> Void
   ) {
     self.init(
@@ -89,14 +109,9 @@ public actor ViewerSession {
       offered: offered,
       transfers: transfers,
       fetches: fetches,
-      report: report
-    ) {
-      address,
-      macName,
-      identity,
-      key async throws(LinkError) in
-      try await LinkDialer.dial(address, name: macName, identity: identity, expecting: key)
-    }
+      report: report,
+      dial: dial
+    )
   }
 
   init(
@@ -124,42 +139,76 @@ public actor ViewerSession {
     self.dial = dial
     (viewports, resizing) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     (sights, sighted) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    (healthAsks, askHealth) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
   }
 
-  /// Connects and stays connected until cancelled or the link ends.
+  /// Connects and stays connected until cancelled, the link ends, or it hands over to a standby link.
   ///
   /// - Parameters:
   ///   - address: The Mac's host name or address.
   ///   - macName: What the person calls it.
   ///   - key: The key paired with that address, or nil; nil still pins a key paired at exactly this address since, as
   ///     on a reconnect in the visit that paired.
+  ///   - standby: A standby link the session before handed over, which this one gets in on rather than dialling; once
+  ///     in, its first input lets go of everything, so nothing held across the handover stays down there, and nothing
+  ///     queued before it was in goes.
   ///   - confirm: Asks the person here whether the code matches the other Mac's, when pairing.
-  /// - Throws: The ``LinkError`` that ended it; ``LinkError/closed`` when it was cancelled or the other Mac left.
+  /// - Returns: How it ended: the ``LinkError`` that ended it (``LinkError/closed`` when it was cancelled or the other
+  ///   Mac left), its silent link given up, or the standby it handed over to; with how long the link answered once in.
   public func connect(
     to address: String,
     called macName: String,
     expecting key: KeyHash?,
+    over standby: Link? = nil,
     confirm: @escaping @Sendable (PairingCode) async -> Bool
-  ) async throws(LinkError) {
+  ) async -> SessionEnd {
     report(.connecting)
-    let pinned = if let key { key } else { await store.key(at: address) }
-    let link = try await dial(address, macName, identity, pinned)
-    let visited = await Result { () async throws(LinkError) in
-      try await visit(link, at: address, called: macName, confirm: confirm)
+    let link: Link
+    if let standby {
+      link = standby
+    } else {
+      let pinned = if let key { key } else { await store.key(at: address) }
+      do throws(LinkError) {
+        link = try await dial(address, macName, identity, pinned, LinkDialer.limit)
+      } catch {
+        return .ended(error, inFor: nil)
+      }
     }
-    // Every lane has stopped. The link goes as this returns if this Mac ended the session; one the other Mac ended is
-    // kept.
-    link.letGo(endedHere: Task.isCancelled)
-    try visited.get()
+    let visited = await Result { () async throws(LinkError) in
+      try await visit(link, at: address, called: macName, afterHandover: standby != nil, confirm: confirm)
+    }
+    // How long the link answered once in: a session that only went silent lasted nothing.
+    let inFor = admittedAt.map { lastReply - $0 }
+    let end: SessionEnd
+    if let next = inHand, let inFor, watching?.ended != true {
+      // A standby in hand takes over even when another task ended the session first; only a goodbye, a Stop or the
+      // like there, ends the visit instead.
+      end = .handedOver(next, inFor: inFor)
+    } else {
+      inHand?.discard()
+      end =
+        switch (visited, inFor) {
+        case (.failure(.closed), let inFor?) where givenUp: .givenUp(inFor: inFor)
+        case (.failure(let error), _): .ended(error, inFor: inFor)
+        case (.success, _): .ended(.closed, inFor: inFor)
+        }
+    }
+    // Every lane has stopped. A link the other Mac ended is kept; one this Mac ended, gave up or handed over goes as
+    // this returns, which tells the other Mac as soon as a packet gets through.
+    let handedOver = if case .handedOver = end { true } else { false }
+    link.letGo(endedHere: (Task.isCancelled || givenUp || handedOver) && !link.hasEnded)
+    return end
   }
 
-  // Gets in on the link, pairing the first time, and shows the Mac until the link ends.
+  // Gets in on the link, pairing the first time, and shows the Mac until the link ends; returns the standby it handed
+  // over to, if it did.
   private func visit(
     _ link: Link,
     at address: String,
     called macName: String,
+    afterHandover: Bool,
     confirm: @escaping @Sendable (PairingCode) async -> Bool
-  ) async throws(LinkError) {
+  ) async throws(LinkError) -> Link? {
     // A key paired either way was checked by the person with a code, so a Mac that says it is paired with this one is
     // taken at its word only for a key this one knows, whichever Mac opened which.
     let known = await store.mac(with: link.peer) != nil
@@ -178,7 +227,15 @@ public actor ViewerSession {
     )
     try await store.remember(PairedMac(name: hostName, address: address, key: link.peer, mayConnectHere: false))
     Log.viewing.notice("Connected")
-    try await run(link, name: hostName)
+    if afterHandover {
+      // Anything queued before was meant for the silent link or typed over the paused picture, and goes nowhere.
+      outbox.replaceWaiting(with: .letGo(LetGo()))
+    }
+    let dial = dial
+    let identity = identity
+    return try await run(link, name: hostName) { limit async throws(LinkError) in
+      try await dial(address, macName, identity, link.peer, limit)
+    }
   }
 
   /// Draws the picture into a sink, such as a window's renderer; its owner then says its size with ``resize(_:)``.
@@ -237,17 +294,21 @@ public actor ViewerSession {
   /// - Parameters:
   ///   - link: The link.
   ///   - name: The shared Mac's name.
-  /// - Throws: ``LinkError/closed`` when the link ends, ``LinkError/garbled`` when the shared Mac sends what only a
-  ///   viewer may.
-  func run(_ link: Link, name: String) async throws(LinkError) {
+  ///   - standby: Dials a standby link while this one is silent; none is dialled when nil.
+  /// - Returns: The standby that took over from a silent link, or nil when cancelled.
+  /// - Throws: ``LinkError/closed`` when the link ends or is given up, ``LinkError/garbled`` when the shared Mac sends
+  ///   what only a viewer may.
+  func run(_ link: Link, name: String, standby: Standby? = nil) async throws(LinkError) -> Link? {
     stayAwake()
     defer { letSleep() }
     // Silence counts from here, not from pairing, which may take the person a while.
+    admittedAt = elapsed()
     lastReply = elapsed()
     watching = Watching(name: name)
     publish()
     let (frames, decode) = AsyncStream<(Frame, FrameRecord)>.makeStream()
     let (shown, show) = AsyncStream<(FrameRecord, UInt64, UInt64)>.makeStream()
+    let (standbysWanted, wantStandby) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let backlog = FrameBacklog()
     let outbox = outbox
     let viewports = viewports
@@ -257,31 +318,40 @@ public actor ViewerSession {
     let clock = clock
     let transfers = transfers
     let fetches = fetches
+    let healthAsks = healthAsks
+    let askHealth = askHealth
     do {
-      try await withThrowingTaskGroup(of: Void.self) { group in
-        group.addTask { try await self.control(link) }
+      return try await withThrowingTaskGroup(of: Link?.self) { group in
+        // Every task but the standby's ends the session only by throwing.
+        func add(_ work: @escaping @Sendable () async throws -> Void) {
+          group.addTask {
+            try await work()
+            return nil
+          }
+        }
+        add { try await self.control(link) }
         if let transfers {
-          group.addTask { await transfers.serve(link) }
+          add { await transfers.serve(link) }
         }
         if let fetches {
           let session = fetches.begin()
           fetching = session
-          group.addTask { await fetches.serve(link, as: session) }
+          add { await fetches.serve(link, as: session) }
         }
-        group.addTask { try await Self.probe(link, every: clock) }
-        group.addTask {
+        add { try await Self.probe(link, every: clock) }
+        add {
           try await Self.receive(link, acknowledge: { outbox.put(.frameAck($0)) }) { frame in
             arrivals.arrived(at: HostTime.now())
             backlog.arrived()
             decode.yield(frame)
           }
         }
-        group.addTask {
+        add {
           while let message = await outbox.next() {
             try await link.input.send(message)
           }
         }
-        group.addTask {
+        add {
           for await (frame, record) in frames {
             let newest = backlog.take()
             if !newest {
@@ -292,31 +362,51 @@ public actor ViewerSession {
             }
           }
         }
-        group.addTask {
+        add {
           for await (record, decoded, presented) in shown {
             await self.record(record, decoded: decoded, presented: presented)
           }
         }
-        group.addTask {
+        add {
           for await viewport in viewports {
             await playback.redraw()
             try await link.control.send(.viewport(viewport))
           }
         }
-        group.addTask {
+        add {
+          var ticks = 0
           while (try? await clock.sleep(for: Self.statsInterval)) != nil {
             await self.publishStats()
+            ticks += 1
+            if ticks.isMultiple(of: Self.healthEvery) {
+              askHealth.yield()
+            }
           }
         }
-        group.addTask {
+        add {
+          for await _ in healthAsks {
+            await Self.logHealth(of: link)
+          }
+        }
+        add {
           while (try? await clock.sleep(for: Self.silenceCheck)) != nil {
-            guard await self.checkSilence() else {
-              Log.viewing.notice("No reply for \(Self.deadAfter, privacy: .public); the link ends, to connect again")
+            switch await self.checkSilence() {
+            case .wait:
+              break
+            case .dialStandby:
+              wantStandby.yield()
+            case .giveUp:
+              await self.giveUp()
+              // What QUIC believed of the link given up: after five seconds of silence, a moment more costs nothing.
+              await Self.logHealth(of: link)
               throw LinkError.closed
             }
           }
         }
-        group.addTask {
+        if let standby {
+          group.addTask { await self.standbys(standby, wanted: standbysWanted) }
+        }
+        add {
           for await visible in sights {
             await self.pictureSeen(visible)
             // Frames go on being decoded while hidden, so the newest is here: drawing it again is enough. A session
@@ -327,15 +417,71 @@ public actor ViewerSession {
           }
         }
         defer { group.cancelAll() }
-        while try await group.next() != nil {}
+        for try await next in group {
+          if let next {
+            return next
+          }
+        }
+        return nil
       }
     } catch let error as LinkError {
+      endSilence(.ended)
       Log.viewing.notice("Ended: \(String(describing: error), privacy: .public)")
       throw error
     } catch {
+      endSilence(.ended)
       Log.viewing.notice("Ended")
       throw .closed
     }
+  }
+
+  // Dials a standby each time the silence check asks, one at a time; returns the first that takes over.
+  private func standbys(_ standby: Standby, wanted: AsyncStream<Void>) async -> Link? {
+    for await _ in wanted where !Task.isCancelled {
+      let dialled = await Result { () async throws(LinkError) in try await standby(StallRule.standbyLimit) }
+      if let next = takesOver(dialled) {
+        return next
+      }
+    }
+    return nil
+  }
+
+  // A standby that connected takes over while the link is still silent, and is let go once the link answered again or
+  // the session is ending anyway.
+  private func takesOver(_ dialled: Result<Link, LinkError>) -> Link? {
+    let silentFor = elapsed() - lastReply
+    switch dialled {
+    case .success(let next):
+      let silent = stall.connected(silentFor: silentFor)
+      guard silent, !givenUp, !Task.isCancelled else {
+        if !silent {
+          Log.viewing.notice("A standby connected after the link answered again, and is let go")
+        }
+        next.discard()
+        return nil
+      }
+      inHand = next
+      let after = silentFor / .milliseconds(1)
+      Log.viewing.notice("A standby took over after \(Int(after), privacy: .public) ms of silence")
+      endSilence(.handedOver)
+      return next
+    case .failure(let error):
+      stall.failed()
+      Log.viewing.notice("A standby didn't connect: \(String(describing: error), privacy: .public)")
+      return nil
+    }
+  }
+
+  private static func logHealth(of link: Link) async {
+    if let health = await link.health() {
+      Log.viewing.notice("Link: \(health.logLine, privacy: .public)")
+    }
+  }
+
+  // The link stayed silent past every standby: it is given up, and closed from here.
+  private func giveUp() {
+    Log.viewing.notice("No reply for \(StallRule.givenUpAfter, privacy: .public); the link is given up")
+    endSilence(.gaveUp)
   }
 
   private func control(_ link: Link) async throws(LinkError) {
@@ -346,7 +492,12 @@ public actor ViewerSession {
       }
       switch message {
       case .clockReply(let reply):
-        lastReply = elapsed()
+        let now = elapsed()
+        if let line = silences.replied(after: lastReply, at: now, arrived: arrivals.total) {
+          Log.viewing.notice("\(line, privacy: .public)")
+          askHealth.yield()
+        }
+        lastReply = now
         watching?.silent = false
         let sample = ClockSample(reply, back: HostTime.now())
         clocks.add(sample)
@@ -492,15 +643,37 @@ public actor ViewerSession {
     publish()
   }
 
-  // Whether the link is still worth waiting on.
-  private func checkSilence() -> Bool {
-    let quiet = elapsed() - lastReply
-    let silent = quiet > Self.silence
+  // What the silence calls for now, as ``StallRule`` says. A silence noticed now is logged with what QUIC believes of
+  // the path.
+  private func checkSilence() -> StallRule.Step {
+    let now = elapsed()
+    let quiet = now - lastReply
+    guard inHand == nil else {
+      // A standby in hand is never overtaken by giving the link up.
+      return .wait
+    }
+    let silent = StallRule.pauses(silentFor: quiet)
     if watching?.silent != silent {
       watching?.silent = silent
       publish()
     }
-    return quiet <= Self.deadAfter
+    if let line = silences.checked(lastReply: lastReply, at: now) {
+      Log.viewing.notice("\(line, privacy: .public)")
+      askHealth.yield()
+    }
+    let step = stall.check(silentFor: quiet, at: now)
+    if step == .giveUp {
+      // In this same turn, so a standby connecting meanwhile can't take over a link already given up.
+      givenUp = true
+    }
+    return step
+  }
+
+  // The silence open as the session ends, if one is, is logged with how it ended.
+  private func endSilence(_ outcome: SilenceLog.Outcome) {
+    if let line = silences.ended(since: lastReply, at: elapsed(), arrived: arrivals.total, outcome) {
+      Log.viewing.notice("\(line, privacy: .public)")
+    }
   }
 
   // Every second the picture's stats are worked out and logged, at notice so the log keeps them on disk, and how a

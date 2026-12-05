@@ -66,6 +66,9 @@ public actor HostService {
   private var letIn = 0
   // Macs the person here stopped, and when.
   private var stopped: [KeyHash: Duration] = [:]
+  // Sessions this Mac ended, by number, and when, so how long each took to finish is logged: one that keeps capturing
+  // after it was replaced runs two pictures at once.
+  private var ending: [Int: Duration] = [:]
 
   /// Creates the service, not yet listening.
   ///
@@ -193,6 +196,9 @@ public actor HostService {
 
   /// Ends the current session: the person here sees it end at once, as the viewer is told.
   public func endSession() {
+    if let current {
+      ending[current.number] = elapsed()
+    }
     current?.end.finish()
     clearViewer()
   }
@@ -311,6 +317,10 @@ public actor HostService {
       )
     } catch {
       Log.sharing.notice("A session ended: \(String(describing: error), privacy: .public)")
+    }
+    if let since = ending.removeValue(forKey: number) {
+      let took = (elapsed() - since) / .milliseconds(1)
+      Log.sharing.notice("A session ended here finished \(Int(took), privacy: .public) ms after")
     }
     if current?.number == number {
       current = nil

@@ -57,7 +57,9 @@ public struct ViewerChromeState: Equatable, Sendable {
   public var trailing: String?
   /// What fills the window when there is no picture.
   public var message: ViewerMessage?
-  /// The chip over a paused picture.
+  /// Whether the picture is drawn dimmed, as it is paused and isn't live.
+  public var dimmed = false
+  /// The chip over a paused picture, once it has been paused a while.
   public var reconnecting: String?
   /// The line under the chip.
   public var reconnectingDetail: String?

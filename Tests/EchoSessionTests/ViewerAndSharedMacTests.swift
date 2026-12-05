@@ -54,7 +54,7 @@ struct ViewerAndSharedMacTests {
       clock: ManualClock(),
       copied: { copied.record($0) },
       report: { _ in },
-      dial: { _, _, _, _ async throws(LinkError) in throw .closed }
+      dial: { _, _, _, _, _ async throws(LinkError) in throw .closed }
     )
     let (locks, report) = AsyncStream<Bool>.makeStream()
     let posting = Posting(
@@ -78,7 +78,7 @@ struct ViewerAndSharedMacTests {
       ended: AsyncStream { _ in },
       told: { _ in }
     )
-    async let watching: Void? = try? session.run(viewer, name: "work")
+    async let watching: Link?? = try? session.run(viewer, name: "work")
     for count in 1...3 {
       output.yield(
         EncodedFrame(
@@ -169,9 +169,9 @@ struct ViewerAndSharedMacTests {
       clock: ManualClock(),
       copied: { _ in },
       report: { _ in },
-      dial: { _, _, _, _ async throws(LinkError) in viewer }
+      dial: { _, _, _, _, _ async throws(LinkError) in viewer }
     )
-    async let visit: Void? = try? session.connect(to: "work", called: "work", expecting: nil) { _ in true }
+    async let visit: SessionEnd = session.connect(to: "work", called: "work", expecting: nil) { _ in true }
     await eventually { states.last?.request != nil }
     let code = try #require(states.last?.request?.code.digits)
     await service.decide(true, code: code, control: true, remember: true)
@@ -243,7 +243,7 @@ struct ViewerAndSharedMacTests {
       copied: { _ in },
       transfers: transfers,
       report: { _ in },
-      dial: { _, _, _, _ async throws(LinkError) in throw .closed }
+      dial: { _, _, _, _, _ async throws(LinkError) in throw .closed }
     )
     let (locks, report) = AsyncStream<Bool>.makeStream()
     let posting = Posting(
@@ -269,7 +269,7 @@ struct ViewerAndSharedMacTests {
       landing: landing,
       arrived: { name, _ in arrived.yield(name) }
     )
-    async let watching: Void? = try? session.run(viewer, name: "work")
+    async let watching: Link?? = try? session.run(viewer, name: "work")
     var sent = 0
     func frame() {
       sent += 1
@@ -359,7 +359,7 @@ struct ViewerAndSharedMacTests {
       offered: { fetches.offer($0, from: $1, writes: true) },
       fetches: fetches,
       report: { _ in },
-      dial: { _, _, _, _ async throws(LinkError) in throw .closed }
+      dial: { _, _, _, _, _ async throws(LinkError) in throw .closed }
     )
     let (locks, report) = AsyncStream<Bool>.makeStream()
     let posting = Posting(
@@ -385,7 +385,7 @@ struct ViewerAndSharedMacTests {
       files: copiedThere.source,
       paceWait: { _ in }
     )
-    async let watching: Void? = try? session.run(viewer, name: "work")
+    async let watching: Link?? = try? session.run(viewer, name: "work")
     var sent = 0
     func frame() {
       sent += 1
@@ -543,7 +543,7 @@ struct ViewerAndSharedMacTests {
         copied: { _ in },
         transfers: transfers,
         report: { _ in },
-        dial: { _, _, _, _ async throws(LinkError) in throw .closed }
+        dial: { _, _, _, _, _ async throws(LinkError) in throw .closed }
       )
       async let shared: Void? = try? HostSession.run(
         host,
@@ -557,7 +557,7 @@ struct ViewerAndSharedMacTests {
         arrived: { name, _ in arrived.yield(name) },
         drops: drops
       )
-      async let watching: Void? = try? session.run(viewer, name: "work")
+      async let watching: Link?? = try? session.run(viewer, name: "work")
       if leg == 0 {
         transfers.add(FileDrop(files: [URL(filePath: "/d/big")], x: 1, y: 2))
         _ = await shared
@@ -574,6 +574,110 @@ struct ViewerAndSharedMacTests {
     #expect(target.node("/in/big") == .file(big, runs: false))
     // Part of it came before the cut, and in all no byte was written twice: only the rest crossed the second link.
     #expect(beforeCut > 0 && written.withLock { $0 } == big.count)
+  }
+
+  @Test(
+    "a file dropped as a standby takes over from a silent link lands once, whole, and only the rest crosses the standby"
+  )
+  func droppedAcrossHandover() async throws {
+    let keys = (
+      viewer: KeyHash(bytes: Data(SHA256.hash(data: Data("viewer".utf8)))),
+      host: KeyHash(bytes: Data(SHA256.hash(data: Data("host".utf8))))
+    )
+    let big = Data.noise(4_000_000)
+    let source = FileTree(["/d": .folder, "/d/big": .file(big, runs: false)])
+    let target = FileTree()
+    let drops = HeldTransfers<HeldDrop>(pause: ManualClock.never, discard: { $0.discard() })
+    let transfers = Transfers(source: source.source, pause: { _ in }, report: { _ in })
+    let (arrivals, arrived) = AsyncStream<String>.makeStream()
+    var landed = arrivals.makeAsyncIterator()
+    let written = Mutex(0)
+    let clock = ManualClock()
+    let fault = LinkFault()
+    let (silent, silentHost, closeSilent) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let (standby, standbyHost, closeStandby) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let stalled = Mutex(false)
+    // Part way into the drop a second passes on the viewer's clock, which stood still until then, with the lanes held:
+    // its silence check dials the standby, which takes over.
+    let landing = Self.landing(in: target) { count in
+      written.withLock { $0 = count }
+      let stalls =
+        count > 300_000
+        && stalled.withLock { stalled in
+          defer { stalled = true }
+          return !stalled
+        }
+      if stalls {
+        clock.advance(by: .seconds(1))
+      }
+    }
+    let first = ViewerSession(
+      identity: try #require(Self.identity()),
+      name: "Home",
+      store: PairedMacsStore(file: Self.file(), seal: seal),
+      clock: clock,
+      copied: { _ in },
+      transfers: transfers,
+      report: { _ in },
+      dial: { _, _, _, _, _ async throws(LinkError) in throw .closed }
+    )
+    let screen = Self.stillScreen()
+    async let sharedFirst: Void? = try? HostSession.run(
+      silentHost,
+      capturing: screen.capturing,
+      posting: screen.posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in },
+      landing: landing,
+      arrived: { name, _ in arrived.yield(name) },
+      drops: drops
+    )
+    async let running = Result { () async throws(LinkError) in
+      try await first.run(silent.held(by: fault), name: "work") { _ async throws(LinkError) in standby }
+    }
+    // Every loop of the viewer asleep, its first probe gone, then nothing more crosses the lanes.
+    await eventually { clock.sleeping == 3 }
+    fault.hold()
+    transfers.add(FileDrop(files: [URL(filePath: "/d/big")], x: 1, y: 2))
+    let handedOver = try await running.get()
+    #expect(handedOver?.peer == keys.host)
+    let beforeCut = written.withLock { $0 }
+    // The old link goes as the handover closes it, and the shared Mac holds the cut drop for the next session.
+    closeSilent()
+    fault.release()
+    _ = await sharedFirst
+    let second = ViewerSession(
+      identity: try #require(Self.identity()),
+      name: "Home",
+      store: PairedMacsStore(file: Self.file(), seal: seal),
+      clock: ManualClock(),
+      copied: { _ in },
+      transfers: transfers,
+      report: { _ in },
+      dial: { _, _, _, _, _ async throws(LinkError) in throw .closed }
+    )
+    let screenAgain = Self.stillScreen()
+    async let sharedSecond: Void? = try? HostSession.run(
+      standbyHost,
+      capturing: screenAgain.capturing,
+      posting: screenAgain.posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in },
+      landing: landing,
+      arrived: { name, _ in arrived.yield(name) },
+      drops: drops
+    )
+    async let watching: Link?? = try? second.run(standby, name: "work")
+    #expect(await landed.next() == "big")
+    closeStandby()
+    _ = await sharedSecond
+    _ = await watching
+    #expect(target.node("/in/big") == .file(big, runs: false))
+    #expect(beforeCut > 0 && beforeCut < big.count && written.withLock { $0 } == big.count)
   }
 
   private static func file() -> URL {

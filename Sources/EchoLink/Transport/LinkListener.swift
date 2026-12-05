@@ -144,7 +144,8 @@ public struct LinkListener: Sendable {
               video: video,
               ending: ending,
               arrivals: sides,
-              cleared: cleared
+              cleared: cleared,
+              health: { await LinkHealth.read(connection) }
             )
           )
         }

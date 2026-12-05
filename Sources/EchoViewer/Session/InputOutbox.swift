@@ -35,6 +35,25 @@ final class InputOutbox: Sendable {
     reader?.resume(returning: message)
   }
 
+  /// Drops whatever waits and queues `message` alone, so it goes before anything put after it.
+  ///
+  /// - Parameter message: The message.
+  func replaceWaiting(with message: InputMessage) {
+    let reader = state.withLock { state -> CheckedContinuation<InputMessage?, Never>? in
+      guard !state.closed else {
+        return nil
+      }
+      state.waiting = []
+      guard let reader = state.reader else {
+        state.waiting = [message]
+        return nil
+      }
+      state.reader = nil
+      return reader
+    }
+    reader?.resume(returning: message)
+  }
+
   // The waiting pointer move a newer one replaces: the last message but acknowledgements, if it is a move. Anything
   // else after it, a key or a click, keeps it, as it happened first.
   private static func lastPointer(in waiting: [InputMessage]) -> Int? {

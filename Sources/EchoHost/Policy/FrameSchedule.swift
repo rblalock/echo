@@ -203,7 +203,9 @@ struct FrameSchedule {
   ///   - id: Its ID.
   ///   - received: When, on the viewer's clock.
   ///   - at: When the acknowledgement arrived here.
-  mutating func acknowledged(_ id: UInt32, received: UInt64, at: UInt64) {
+  /// - Returns: Since when the link had been stalled, when this ends a stall.
+  @discardableResult
+  mutating func acknowledged(_ id: UInt32, received: UInt64, at: UInt64) -> UInt64? {
     pacer.acknowledged(id, received: received, at: at)
   }
 

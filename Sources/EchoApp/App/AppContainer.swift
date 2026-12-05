@@ -27,7 +27,7 @@ final class AppContainer {
       preferences: preferences,
       hidden: hidden,
       makeViewer: { thisMac, onChange in
-        ViewerController(
+        let viewer = ViewerController(
           thisMac: thisMac,
           preferences: preferences,
           pane: pane,
@@ -43,6 +43,10 @@ final class AppContainer {
           },
           onChange: onChange
         )
+        #if DEBUG
+          viewer.relay = configuration.relay
+        #endif
+        return viewer
       },
       arrivals: configuration.arrivals,
       kept: configuration.kept

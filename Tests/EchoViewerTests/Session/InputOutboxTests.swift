@@ -50,4 +50,24 @@ struct InputOutboxTests {
     }
     #expect(sent == [.pointer(second), .frameAck(ack)])
   }
+
+  @Test("replacing what waits drops it, and the replacement goes before anything put after, even to a reader waiting")
+  func replaceWaiting() async throws {
+    let outbox = InputOutbox()
+    outbox.put(.key(try #require(Key(code: 1, down: true, modifiers: []))))
+    outbox.replaceWaiting(with: .letGo(LetGo()))
+    outbox.put(.key(try #require(Key(code: 2, down: true, modifiers: []))))
+    guard case .letGo = await outbox.next(), case .key(let key) = await outbox.next() else {
+      Issue.record("the replacement didn't go first")
+      return
+    }
+    #expect(key.code == 2)
+    async let waiting = outbox.next()
+    await Task.yield()
+    outbox.replaceWaiting(with: .letGo(LetGo()))
+    guard case .letGo = await waiting else {
+      Issue.record("a waiting reader didn't get the replacement")
+      return
+    }
+  }
 }

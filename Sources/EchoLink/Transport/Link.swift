@@ -21,6 +21,7 @@ public struct Link: Sendable {
   let cleared: @Sendable () -> Void
   // Stops the connection's own keep-alive pings, so a connection kept after its session lets itself time out.
   private let quiet: @Sendable () -> Void
+  private let readHealth: @Sendable () async -> LinkHealth?
 
   /// Makes a link of lanes already open: QUIC's, or, in this package's tests, memory's.
   ///
@@ -36,6 +37,7 @@ public struct Link: Sendable {
   ///   - cleared: Called once the link is let in, or its request reaches the person: it no longer counts as
   ///     waiting at the door. Nothing for a link the viewer dialled.
   ///   - quiet: Stops the connection's keep-alive pings. Nothing where there are none.
+  ///   - health: Reads what QUIC believes of the path. Nil where there is no QUIC.
   package init(
     local: KeyHash,
     peer: KeyHash,
@@ -46,7 +48,8 @@ public struct Link: Sendable {
     opening: @escaping @Sendable () async throws(LinkError) -> SideStream<FileMessage> = { throw .closed },
     arrivals: SideArrivals = SideArrivals(),
     cleared: @escaping @Sendable () -> Void = {},
-    quiet: @escaping @Sendable () -> Void = {}
+    quiet: @escaping @Sendable () -> Void = {},
+    health: @escaping @Sendable () async -> LinkHealth? = { nil }
   ) {
     self.local = local
     self.peer = peer
@@ -58,6 +61,16 @@ public struct Link: Sendable {
     self.arrivals = arrivals
     self.cleared = cleared
     self.quiet = quiet
+    readHealth = health
+  }
+
+  /// What QUIC believes of the path now, for the log: nil where Network has nothing to report, or once the connection
+  /// has ended.
+  public func health() async -> LinkHealth? {
+    guard !ending.hasEnded else {
+      return nil
+    }
+    return await readHealth()
   }
 
   /// Opens a stream of the file lane for one transfer: the viewer's side only. A Mac that doesn't let it open within
@@ -119,6 +132,12 @@ public struct Link: Sendable {
     await ending.wait()
   }
 
+  /// A link this Mac is done with, such as a standby it doesn't need, whichever Mac ended it: let go as ended here,
+  /// unless the other Mac has ended it, when it is kept.
+  package func discard() {
+    letGo(endedHere: !hasEnded)
+  }
+
   /// The session is over and this copy of the link is about to go. One this Mac ended itself goes as usual, and its
   /// going ends the connection; one the other Mac ended (it said goodbye, quit, crashed or dropped off the network) is
   /// kept and never let go, as ``EndedConnections`` says, with its pings stopped so the connection times out by itself.
@@ -135,3 +154,28 @@ public struct Link: Sendable {
     return true
   }
 }
+
+#if DEBUG
+  extension Link {
+    /// The same connection, its lanes carrying nothing while `fault` holds it: a stall made on purpose.
+    ///
+    /// - Parameter fault: The fault, which numbers this link among those it may hold.
+    /// - Returns: The link.
+    package func held(by fault: LinkFault) -> Link {
+      let number = fault.number()
+      return Link(
+        local: local,
+        peer: peer,
+        control: control.held(by: fault, as: number),
+        input: input.held(by: fault, as: number),
+        video: video.held(by: fault, as: number),
+        ending: ending,
+        opening: opening,
+        arrivals: arrivals,
+        cleared: cleared,
+        quiet: quiet,
+        health: readHealth
+      )
+    }
+  }
+#endif

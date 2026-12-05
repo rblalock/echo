@@ -50,8 +50,9 @@ struct Pacer {
   // frames queued for over a second, and leaving them out kept the rate believed fast, frames waiting 0.38 s at the
   // median one to three seconds on, against 0.12 s.
   private var gone: [Out] = []
-  // A frame went overdue and nothing has been acknowledged since: the link is stalled.
-  private var stalled = false
+  // When a frame went overdue that a later one left behind, nothing acknowledged since: the link is stalled, even once
+  // that frame is gone.
+  private var stalledFrom: UInt64?
   private(set) var link = LinkEstimate()
   private var roundTrip = RoundTrip()
 
@@ -85,11 +86,23 @@ struct Pacer {
     // The usual round trip only while frames wait for nothing of this Mac's: probes wait behind its frames too, so
     // once they do, a window as long as the round trip they show would only hold more of its own queue.
     let trip = link.hasRoom ? min(roundTrip.usual ?? 0, Self.longestTrip) : roundTrip.base ?? 0
-    let isStalled = stalled || out.contains { $0.sentAt + Self.overdue < now }
+    let isStalled = stalledSince(at: now) != nil
     let floor = link.isProbing ? bytes * Self.leastFrames : 0
     let room = max(Double(link.bytesPerSecond) * Double(Self.window + trip) / 1_000_000_000, floor)
     let small = bytes <= Self.small && out.filter { $0.bytes <= Self.smallOut }.count < Self.smallAhead
     return waiting == 0 || !isStalled && (waiting + bytes <= room || small)
+  }
+
+  /// Since when the link has been stalled, if it is: a frame went overdue then and nothing has been acknowledged
+  /// since, so frames go one at a time.
+  ///
+  /// - Parameter now: Host time.
+  /// - Returns: The moment, or nil.
+  func stalledSince(at now: UInt64) -> UInt64? {
+    let overdue = out.map { $0.sentAt + Self.overdue }
+      .filter { $0 < now }
+      .min()
+    return stalledFrom ?? overdue
   }
 
   /// One of this Mac's clock probes came back.
@@ -128,9 +141,7 @@ struct Pacer {
   ///   - bytes: Its size on the wire.
   ///   - at: When it left.
   mutating func sent(_ id: UInt32, bytes: Int, at: UInt64) {
-    if out.contains(where: { $0.sentAt + Self.overdue < at }) {
-      stalled = true
-    }
+    stalledFrom = stalledSince(at: at)
     gone += out.filter { $0.sentAt + Self.overdue < at }
     gone.removeAll { $0.sentAt + Self.forgotten < at }
     out.removeAll { $0.sentAt + Self.overdue < at }
@@ -167,19 +178,23 @@ struct Pacer {
   ///   - id: Its ID.
   ///   - received: When it arrived, on the viewer's clock.
   ///   - at: When the acknowledgement arrived, on this Mac's clock.
-  mutating func acknowledged(_ id: UInt32, received: UInt64, at: UInt64) {
+  /// - Returns: Since when the link had been stalled, when this ends a stall.
+  @discardableResult
+  mutating func acknowledged(_ id: UInt32, received: UInt64, at: UInt64) -> UInt64? {
     // An unknown frame changes nothing. One gone overdue still teaches the link: what held it up, a queue or a stall,
     // is what the estimate is for.
+    let ended = stalledSince(at: at)
     let frame: Out
     if let index = out.firstIndex(where: { $0.id == id }) {
       frame = out.remove(at: index)
     } else if let index = gone.firstIndex(where: { $0.id == id }) {
       frame = gone.remove(at: index)
     } else {
-      return
+      return nil
     }
-    stalled = false
+    stalledFrom = nil
     let trip = at >= frame.sentAt ? at - frame.sentAt : 0
     link.add(Delivery(bytes: frame.bytes, ahead: frame.ahead, trip: trip, delay: received &- frame.sentAt), at: at)
+    return ended
   }
 }

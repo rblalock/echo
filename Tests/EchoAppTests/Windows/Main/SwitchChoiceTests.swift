@@ -18,6 +18,7 @@ struct SwitchChoiceTests {
         scale: .fit,
         showsStats: false,
         connectingShown: true,
+        reconnectingShown: false,
         stillWaiting: false,
         passingNote: nil,
         pairAgainFailed: nil,

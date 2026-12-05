@@ -16,6 +16,8 @@ struct VisitState {
   var pictureVisible = true
   /// Whether connecting has lasted long enough to say so.
   var connectingShown = false
+  /// Whether a paused picture has been paused long enough to say Reconnecting over it.
+  var reconnectingShown = false
   /// Whether the wait shown has lasted long enough to say what to check.
   var stillWaiting = false
   /// Why Pair Again… couldn't forget the Mac at that address, as the sentence a person reads.
@@ -46,6 +48,26 @@ struct VisitState {
       return false
     }
     return true
+  }
+
+  /// Whether the menu bar says the Mac is being opened: while connecting or pairing, until a session knows the display
+  /// it shows, and over a paused picture only once the window says Reconnecting over it too, so a silence a standby
+  /// link takes over quickly changes nothing there.
+  var isOpening: Bool {
+    switch phase {
+    case .connecting, .waiting:
+      true
+    case .reconnecting(let watching) where ReconnectRule.reopens(watching):
+      true
+    case .reconnecting:
+      reconnectingShown
+    case .connected(let watching) where watching.silent || paused != nil:
+      reconnectingShown
+    case .connected(let watching):
+      watching.display == nil
+    case .ended:
+      false
+    }
   }
 
   /// What the window shows of the Mac while in or reconnecting.
@@ -87,7 +109,8 @@ struct VisitState {
     requested = nil
   }
 
-  /// The link dropped after the Mac let this one in: the picture pauses, and the person watches until it comes back.
+  /// A session that was let in ended, its link dropped or handed over to a standby: the picture pauses, and the person
+  /// watches until it comes back.
   ///
   /// - Parameter wasIn: What the visit showed when the link ended.
   mutating func retry(from wasIn: Watching) {
@@ -151,6 +174,7 @@ struct VisitState {
     onStage = false
     phase = .connecting
     connectingShown = true
+    reconnectingShown = false
     stillWaiting = false
     pairAgainFailed = nil
     paused = nil

@@ -41,7 +41,6 @@ enum ViewerWords {
   static let connectingState = String(localized: "Connecting…", comment: "Viewer state")
   static let waitingState = String(localized: "Waiting for approval", comment: "Viewer state")
   static let reconnectingState = String(localized: "Reconnecting", comment: "Viewer state")
-  static let notAnsweringState = String(localized: "Not answering", comment: "Viewer state")
   static let lockedState = String(localized: "Locked", comment: "Viewer state")
   static let watchingOnlyState = String(localized: "Watching only", comment: "Viewer state")
   static let noPictureState = String(localized: "No picture", comment: "Viewer state")
@@ -322,13 +321,6 @@ enum ViewerWords {
     String(
       localized: "Still trying for up to 2 minutes. Make sure \(name) is awake and online.",
       comment: "Viewer: under Reconnecting, after 15 seconds"
-    )
-  }
-
-  static func stoppedAnswering(_ name: String) -> String {
-    String(
-      localized: "\(name) has stopped answering. Nothing you type is sent.",
-      comment: "Viewer: under Waiting for, when the other Mac hasn't answered for 15 seconds"
     )
   }
 

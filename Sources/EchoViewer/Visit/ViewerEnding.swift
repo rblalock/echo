@@ -1,7 +1,7 @@
 import EchoLink
 
 /// Why a visit ended by itself.
-enum ViewerEnding: Equatable {
+public enum ViewerEnding: Equatable, Sendable {
   /// It didn't answer; `afterDrop` when it had let this one in, then two minutes of tries after a drop ran out.
   case cantReach(afterDrop: Bool)
   /// The person there said no, or didn't answer in time.
@@ -21,7 +21,9 @@ enum ViewerEnding: Equatable {
   case codesDiffer
 
   /// The ending for an error.
-  init(_ error: LinkError) {
+  ///
+  /// - Parameter error: Why the link ended.
+  public init(_ error: LinkError) {
     switch error {
     case .declined, .refused:
       self = .notApproved

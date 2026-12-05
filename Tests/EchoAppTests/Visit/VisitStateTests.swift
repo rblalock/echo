@@ -161,4 +161,24 @@ struct VisitStateTests {
     #expect(state.connected(unreadable).notes.files)
     #expect(!state.connected(unreadable).notes.files)
   }
+
+  @Test("the menu bar says connecting over a paused picture only once the window says Reconnecting over it too")
+  func opening() {
+    var state = VisitState()
+    #expect(state.isOpening)
+    _ = state.connected(watching(first))
+    #expect(!state.isOpening)
+    var silent = watching(first)
+    silent.silent = true
+    _ = state.connected(silent)
+    #expect(!state.isOpening)
+    state.retry(from: silent)
+    _ = state.connected(watching(first, drawn: false))
+    #expect(!state.isOpening)
+    state.reconnectingShown = true
+    #expect(state.isOpening)
+    _ = state.connected(watching(first))
+    state.reconnectingShown = false
+    #expect(!state.isOpening)
+  }
 }

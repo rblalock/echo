@@ -26,17 +26,16 @@ struct ViewerWaitTests {
     return watching
   }
 
-  @Test("connecting, reconnecting and a silent Mac are waits with their patience; a picture, a code or an end is not")
+  @Test("connecting is a wait, and a silent Mac is the same wait as a reconnect; a picture, a code or an end is not")
   func waits() {
     #expect(ViewerWait(.connecting) == .connecting)
     #expect(ViewerWait(.connected(watching(drawn: false))) == .connecting)
     #expect(ViewerWait(.reconnecting(watching())) == .reconnecting)
     var silent = watching()
     silent.silent = true
-    #expect(ViewerWait(.connected(silent)) == .silent)
-    #expect(ViewerWait.connecting.patience == Motion.stillConnecting)
-    #expect(ViewerWait.reconnecting.patience == Motion.stillReconnecting)
-    #expect(ViewerWait.silent.patience == Motion.stillReconnecting)
+    #expect(ViewerWait(.connected(silent)) == .reconnecting)
+    #expect(ViewerWait.connecting.reconnectingAfter == nil)
+    #expect(ViewerWait.reconnecting.reconnectingAfter == Motion.reconnectingChip)
     #expect(ViewerWait(.connected(watching())) == nil)
     #expect(ViewerWait(.connected(watching(.locked))) == nil)
     #expect(ViewerWait(.connected(watching(.screenRecordingOff, drawn: false))) == nil)

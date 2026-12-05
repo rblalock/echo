@@ -50,6 +50,10 @@ public enum Motion {
   public static let fetchDelay = Duration.milliseconds(500)
   /// How long connecting goes on before the viewer says it is still connecting and what to check.
   public static let stillConnecting = Duration.seconds(10)
+  /// How long a picture stays paused, dimmed with Reconnecting in the header, before the chip says so over it too:
+  /// the picture pauses after a second of silence, so the chip comes three seconds into a stall, which a standby
+  /// link taking over usually beats.
+  public static let reconnectingChip = Duration.seconds(2)
   /// How long a reconnect goes on before the viewer says what to check and how long it keeps trying.
   public static let stillReconnecting = Duration.seconds(15)
   /// How long the prompt holds after its request ran out, saying so, before it fades.

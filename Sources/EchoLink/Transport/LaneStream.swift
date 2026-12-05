@@ -54,3 +54,27 @@ public struct LaneStream<Message: LaneMessage>: Sendable {
     return (length, kind)
   }
 }
+
+#if DEBUG
+  extension LaneStream {
+    /// The same lane, carrying nothing either way while `fault` holds the link numbered `number`.
+    ///
+    /// - Parameters:
+    ///   - fault: The fault.
+    ///   - number: The link's number with it.
+    /// - Returns: The lane.
+    func held(by fault: LinkFault, as number: Int) -> LaneStream {
+      LaneStream(
+        send: { [sendBytes] (bytes: Data) async throws(LinkError) in
+          try await fault.pass(number)
+          try await sendBytes(bytes)
+        },
+        receive: { [receiveBody] (longest: Int) async throws(LinkError) -> (kind: UInt8, body: Data) in
+          let message = try await receiveBody(longest)
+          try await fault.pass(number)
+          return message
+        }
+      )
+    }
+  }
+#endif
