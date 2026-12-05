@@ -12,8 +12,15 @@ enum DropGate {
   ///   - mayDrop: Whether the viewer may control this Mac now, and Echo may post here.
   ///   - locked: Whether the screen is locked.
   ///   - room: The room left where files arrive, nil when it can't be read; a picture doesn't look at it.
+  ///   - written: The bytes of files already written, taking up a drop the link cut: only the rest needs room.
   /// - Returns: The refusal, or nil.
-  static func refusal(for offer: FileOffer, mayDrop: Bool, locked: Bool, room: Int64?) -> FileRefusal? {
+  static func refusal(
+    for offer: FileOffer,
+    mayDrop: Bool,
+    locked: Bool,
+    room: Int64?,
+    written: UInt64 = 0
+  ) -> FileRefusal? {
     if locked {
       return .locked
     }
@@ -26,6 +33,6 @@ enum DropGate {
     guard let room else {
       return .cantUseFolder
     }
-    return Room.fits(offer.bytes, in: room) ? nil : .noRoom
+    return Room.fits(offer.bytes - min(written, offer.bytes), in: room) ? nil : .noRoom
   }
 }

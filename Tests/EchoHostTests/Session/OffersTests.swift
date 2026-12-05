@@ -10,10 +10,10 @@ import Testing
 
 // Files and pictures copied on the shared Mac, offered as the viewer lets go and fetched by it, against a session.
 struct OffersTests {
-  // How a fetch was answered: refused, or offered and received into the viewer's tree.
+  // How a fetch was answered: refused, or offered and received whole into the viewer's tree, by the names at its top.
   private enum Fetched: Equatable {
     case refused(FileRefusal)
-    case received(FileOffer, FileArrival)
+    case received(FileOffer, [String])
     case ended
   }
 
@@ -106,8 +106,10 @@ struct OffersTests {
       let arrival = await FileReceiving.receive(offer, on: stream, into: target.store(at: "/in"))
       if case .arrived(let roots) = arrival {
         try await stream.send(.landed(FileLanding(outcome: .onClipboard, name: roots.first ?? "")))
+        fetched = .received(offer, roots)
+      } else {
+        fetched = .ended
       }
-      fetched = .received(offer, arrival)
     case .refuse(let refusal):
       fetched = .refused(refusal)
     default:
@@ -138,7 +140,7 @@ struct OffersTests {
       #expect(files.name == "report.pdf")
       let fetched = try await Self.fetch(files.id, on: viewer, into: target)
       let offer = try #require(FileOffer(purpose: .pastedFiles, items: 3, bytes: 9, name: "report.pdf"))
-      #expect(fetched == .received(offer, .arrived(["report.pdf", "notes"])))
+      #expect(fetched == .received(offer, ["report.pdf", "notes"]))
       #expect(target.node("/in/notes/a.txt") == .file(Data("hello".utf8), runs: false))
       #expect(screen.sideSent.withLock { $0 } > Int(files.bytes))
       let picture = try await Self.offered(viewer)
@@ -339,5 +341,91 @@ struct OffersTests {
     close()
     _ = await session
     await stream.end()
+  }
+
+  @Test("a fetch the link cut goes on from where it stopped on the viewer's next session, and lands once, whole")
+  func cutThenResumed() async throws {
+    let big = Data.noise(1_000_000)
+    let files = FileTree(["/c": .folder, "/c/big": .file(big, runs: false)])
+    let fetches = HeldTransfers<Offered>(pause: ManualClock.never)
+    let target = FileTree()
+    let hands = FakeHands()
+    hands.copies.withLock { $0 = [.files([URL(filePath: "/c/big")])] }
+    // The first session: the viewer takes part of the copy, then the link is cut under both.
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    async let first: Void? = try? HostSession.run(
+      host,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in },
+      fetches: fetches,
+      files: files.source,
+      paceWait: { _ in }
+    )
+    _ = try await Self.answered(on: viewer)
+    let offered = try await Self.offered(viewer)
+    let stream = try await viewer.openFileStream()
+    try await stream.send(.fetch(try #require(FileFetch(id: offered.id))))
+    guard case .offer(let offer) = try await stream.next() else {
+      Issue.record("nothing was offered on the stream")
+      return
+    }
+    try await stream.send(.accept)
+    var breaking = target.store(at: "/in")
+    let file = breaking.file
+    let written = Mutex(0)
+    breaking.file = { path in
+      file(path)
+        .map { opened in
+          FileWrite(
+            write: { bytes in
+              if written.withLock({ count in
+                count += bytes.count
+                return count > 300_000
+              }) {
+                close()
+              }
+              return opened.write(bytes)
+            },
+            close: opened.close
+          )
+        }
+    }
+    guard case .cut(let partial) = await FileReceiving.receive(offer, on: stream, into: breaking) else {
+      Issue.record("the fetch wasn't cut")
+      return
+    }
+    await stream.end()
+    close()
+    _ = await first
+    // The next session: the viewer takes it up where it stands.
+    let (next, nextHost, closeNext) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    async let second: Void? = try? HostSession.run(
+      nextHost,
+      capturing: FakeScreen().capturing,
+      posting: hands.posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in },
+      fetches: fetches,
+      files: files.source,
+      paceWait: { _ in }
+    )
+    _ = try await Self.answered(on: next)
+    let resuming = try await next.openFileStream()
+    try await resuming.send(.resume(FileResume(offer: offer)))
+    let arrival = await FileReceiving.resume(partial, on: resuming)
+    #expect(arrival == .arrived(["big"]))
+    #expect(target.node("/in/big") == .file(big, runs: false))
+    #expect(target.events.contains("reopen /in/big at \(partial.held.offset)") && partial.held.offset > 0)
+    try await resuming.send(.landed(FileLanding(outcome: .onClipboard, name: "big")))
+    try? await resuming.finish()
+    await resuming.end()
+    closeNext()
+    _ = await second
   }
 }

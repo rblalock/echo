@@ -25,9 +25,13 @@ enum HostSession {
   ///   - told: Hears each notice the session sends but the goodbye, once sent, so the shared Mac can say what it
   ///     can't give.
   ///   - landing: Where files the viewer drops arrive, and go; whatever is still arriving is thrown away as the
-  ///     session ends, and what was handed over stays kept.
+  ///     session ends, but for a drop cut short, which moves out to be held, and what was handed over stays kept.
   ///   - arrived: Told what arrived, for the banner: the first item's name and how many were dropped together.
   ///   - sent: Told what the viewer fetched, for the banner: the first item's name and how many were copied together.
+  ///   - drops: What this Mac keeps of drops whose link was cut, across sessions; one for this session alone unless
+  ///     given.
+  ///   - fetches: What this Mac keeps of fetches whose link was cut, across sessions; one for this session alone unless
+  ///     given.
   ///   - files: Where files copied here are read; the disk outside tests.
   ///   - paceWait: Waits between pieces of the files the viewer fetches, at the side pace; the clock's sleep outside
   ///     tests.
@@ -43,6 +47,8 @@ enum HostSession {
     landing: Landing = .refusing,
     arrived: @escaping @Sendable (String, Int) async -> Void = { _, _ in },
     sent: @escaping @Sendable (String, Int) async -> Void = { _, _ in },
+    drops: HeldTransfers<HeldDrop>? = nil,
+    fetches: HeldTransfers<Offered>? = nil,
     files: FileSource = .disk,
     paceWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) async throws(LinkError) {
@@ -50,10 +56,20 @@ enum HostSession {
     let allowed = InputGate(mayControl && posting.mayControl())
     let (viewports, show) = AsyncStream<Viewport>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let (copies, copy) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, FileOffer)>.makeStream()
-    let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, FileFetch)>.makeStream()
+    let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, Arrivals.Opening)>.makeStream()
+    let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, Offers.Opening)>.makeStream()
     let pacing = SidePacing()
+    let arrivals = Arrivals(
+      viewer: link.peer,
+      keeper: drops ?? HeldTransfers(pause: pause, discard: { $0.discard() }),
+      landing: landing,
+      posting: posting,
+      gate: allowed,
+      arrived: arrived
+    )
     let offers = Offers(
+      viewer: link.peer,
+      keeper: fetches ?? HeldTransfers(pause: pause),
       pacing: pacing,
       gate: allowed,
       sideSent: capturing.sideSent,
@@ -87,9 +103,7 @@ enum HostSession {
         group.addTask { try await locks(posting.locks, on: link, gate: allowed, told: told) }
         group.addTask { try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) }
         group.addTask { await FileDoor.sort(link.fileStreams(), pause: pause, arriving: arrive, leaving: leave) }
-        group.addTask {
-          await Arrivals.take(arriving, landing: landing, posting: posting, gate: allowed, arrived: arrived)
-        }
+        group.addTask { await arrivals.take(arriving) }
         group.addTask { await offers.serve(leaving, sent: sent) }
         defer { group.cancelAll() }
         while try await group.next() != nil {}

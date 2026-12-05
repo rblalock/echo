@@ -22,12 +22,19 @@ enum OfferGate {
   ///   - locked: Whether the screen is locked.
   /// - Returns: The refusal, or nil.
   static func refusal(for fetch: FileFetch, standing: UInt32?, mayControl: Bool, locked: Bool) -> FileRefusal? {
+    refusal(mayControl: mayControl, locked: locked) ?? (fetch.id == standing ? nil : .gone)
+  }
+
+  /// Why what was offered isn't sent now, as to a fetch the link cut and the viewer takes up, or nil to send it.
+  ///
+  /// - Parameters:
+  ///   - mayControl: Whether the viewer may control this Mac now: never after the session was ended from here.
+  ///   - locked: Whether the screen is locked.
+  /// - Returns: The refusal, or nil.
+  static func refusal(mayControl: Bool, locked: Bool) -> FileRefusal? {
     if locked {
       return .locked
     }
-    guard mayControl else {
-      return .notAllowed
-    }
-    return fetch.id == standing ? nil : .gone
+    return mayControl ? nil : .notAllowed
   }
 }

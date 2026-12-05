@@ -6,8 +6,8 @@ import Synchronization
 
 @testable import EchoHost
 
-/// Where files land in memory: they arrive in a tree, are kept under `/kept`, the point shows whatever spot the test
-/// sets, and keeping, saving, showing and clearing are recorded.
+/// Where files land in memory: they arrive in a tree, are kept under `/kept`, a drop the link cut waits under `/held`,
+/// the point shows whatever spot the test sets, and keeping, saving, showing and clearing are recorded.
 final class FakeLanding: Sendable {
   let tree = FileTree()
   let room = Mutex<Int64?>(Int64.max)
@@ -35,7 +35,16 @@ final class FakeLanding: Sendable {
       save: { items, folder in
         self.saved.withLock { $0.append((items, folder)) }
         return items.first?.lastPathComponent
-      }
+      },
+      hold: { self.move($0, to: "/held") },
+      adopt: { self.move($0, to: "/arriving") }
     )
+  }
+
+  private func move(_ folder: URL, to place: String) -> (store: FileStore, folder: URL)? {
+    guard tree.move(folder.path(percentEncoded: false), to: place) else {
+      return nil
+    }
+    return (tree.store(at: place), URL(filePath: place))
   }
 }

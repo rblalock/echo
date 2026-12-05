@@ -2,8 +2,9 @@ import EchoLink
 import EchoWire
 
 /// Each file stream the viewer opens, sorted by its first message: an offer of files goes to those arriving, a fetch of
-/// what this Mac offered to those leaving, and anything else, or nothing in time, ends the stream. Each stream's first
-/// message is waited for on its own, so one that says nothing never holds those after it.
+/// what this Mac offered to those leaving, a resume to whichever way its transfer went, and anything else, or nothing
+/// in time, ends the stream. Each stream's first message is waited for on its own, so one that says nothing never holds
+/// those after it.
 enum FileDoor {
   /// How long a new stream is given to say what it is: a viewer sends its first message the moment it opens one.
   static let firstWord = Duration.seconds(5)
@@ -12,6 +13,7 @@ enum FileDoor {
   private enum Word {
     case offer(FileOffer)
     case fetch(FileFetch)
+    case resume(FileResume)
     case other
   }
 
@@ -20,22 +22,26 @@ enum FileDoor {
   /// - Parameters:
   ///   - streams: The file lane's streams.
   ///   - pause: Waits out ``firstWord``; the clock's sleep outside tests.
-  ///   - arriving: Where an offer goes, with its stream.
-  ///   - leaving: Where a fetch goes, with its stream.
+  ///   - arriving: Where an offer, or the resume of a drop, goes, with its stream.
+  ///   - leaving: Where a fetch, or the resume of one, goes, with its stream.
   static func sort(
     _ streams: AsyncStream<SideStream<FileMessage>>,
     pause: @escaping @Sendable (Duration) async throws -> Void,
-    arriving: AsyncStream<(SideStream<FileMessage>, FileOffer)>.Continuation,
-    leaving: AsyncStream<(SideStream<FileMessage>, FileFetch)>.Continuation
+    arriving: AsyncStream<(SideStream<FileMessage>, Arrivals.Opening)>.Continuation,
+    leaving: AsyncStream<(SideStream<FileMessage>, Offers.Opening)>.Continuation
   ) async {
     await withDiscardingTaskGroup { group in
       for await stream in streams {
         group.addTask {
           switch await word(on: stream, pause: pause) {
           case .offer(let offer):
-            arriving.yield((stream, offer))
+            arriving.yield((stream, .offer(offer)))
           case .fetch(let fetch):
-            leaving.yield((stream, fetch))
+            leaving.yield((stream, .fetch(fetch)))
+          case .resume(let resume) where resume.sharedMacReceives:
+            arriving.yield((stream, .resume(resume)))
+          case .resume(let resume):
+            leaving.yield((stream, .resume(resume)))
           case .other:
             await stream.end()
           }
@@ -57,6 +63,7 @@ enum FileDoor {
         switch try? await stream.next() {
         case .offer(let offer): .offer(offer)
         case .fetch(let fetch): .fetch(fetch)
+        case .resume(let resume): .resume(resume)
         default: .other
         }
       }

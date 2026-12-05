@@ -42,6 +42,9 @@ public actor HostService {
   private let capturing: @Sendable (_ showingPointer: Bool) -> Capturing
   private let posting: @Sendable () async -> Posting
   private let landing: @Sendable () -> Landing
+  // Transfers whose link was cut, held for the same Mac to take up in its next session.
+  private let drops: HeldTransfers<HeldDrop>
+  private let fetches: HeldTransfers<Offered>
   private let report: @Sendable (HostState) -> Void
   private var state = HostState() {
     didSet {
@@ -73,7 +76,8 @@ public actor HostService {
   ///   - advert: How this Mac shows itself on the local network, if at all.
   ///   - hidden: Echo's windows the picture leaves out: those showing another Mac, and the drop's panel.
   ///   - opening: The guard's opening for the drop's own events.
-  ///   - arrivals: Echo's own folder where dropped files arrive, a folder for each session in it.
+  ///   - arrivals: Echo's own folder where dropped files arrive, a folder for each session in it, and one where drops
+  ///     the link cut wait to be taken up.
   ///   - kept: Echo's own folder where dropped files stay once handed over, for as long as ``KeptFolder`` keeps them.
   ///   - report: Called with every change, on no particular thread.
   public init(
@@ -96,14 +100,18 @@ public actor HostService {
       capturing: { pointer in Capturing.live(hiding: hidden, showingPointer: pointer) },
       posting: { await Posting.live(opening: opening, hidden: hidden) },
       landing: {
-        Landing.live(at: arrivals.appending(path: UUID().uuidString, directoryHint: .isDirectory), keeping: kept)
+        Landing.live(
+          at: arrivals.appending(path: UUID().uuidString, directoryHint: .isDirectory),
+          holding: arrivals.appending(path: "Held", directoryHint: .isDirectory),
+          keeping: kept
+        )
       },
       report: report
     )
   }
 
-  /// Throws away whatever dropped files a session left arriving, as when Echo quit before it ended, and kept drops
-  /// past their time: at launch.
+  /// Throws away whatever dropped files a session left arriving, as when Echo quit before it ended, drops the link cut
+  /// that wait to be taken up, and kept drops past their time: at launch.
   ///
   /// - Parameters:
   ///   - arrivals: Echo's own folder where dropped files arrive.
@@ -137,6 +145,8 @@ public actor HostService {
     self.capturing = capturing
     self.posting = posting
     self.landing = landing
+    drops = HeldTransfers(pause: pause, discard: { $0.discard() })
+    fetches = HeldTransfers(pause: pause)
     self.report = report
   }
 
@@ -147,6 +157,7 @@ public actor HostService {
     defer {
       answer(false)
       endSession()
+      forgetHeld()
     }
     // Any Mac may reach the hello: an unknown one is asked about, within the limit on tries.
     let listener = LinkListener(identity: identity, advert: advert)
@@ -175,6 +186,7 @@ public actor HostService {
   public func stopSession() {
     if let key = current?.key {
       stopped[key] = elapsed()
+      forget(key)
     }
     endSession()
   }
@@ -189,6 +201,8 @@ public actor HostService {
   /// it stops listening, so the viewer hears the session ended instead of trying to reconnect.
   public func stop() async {
     closing = true
+    await drops.close()
+    await fetches.close()
     guard current != nil || letIn > 0 else {
       return
     }
@@ -205,6 +219,8 @@ public actor HostService {
   /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved.
   public func stopAllowing(_ key: KeyHash) async throws(LinkError) {
     try await store.stopAllowing(key)
+    await drops.drop(key)
+    await fetches.drop(key)
     if current?.key == key {
       endSession()
     }
@@ -289,6 +305,8 @@ public actor HostService {
         landing: landing(),
         arrived: { [weak self] name, count in await self?.transferred(name, count, .arrived, number) },
         sent: { [weak self] name, count in await self?.transferred(name, count, .sent, number) },
+        drops: drops,
+        fetches: fetches,
         paceWait: pause
       )
     } catch {
@@ -297,6 +315,27 @@ public actor HostService {
     if current?.number == number {
       current = nil
       clearViewer()
+    }
+  }
+
+  // Stop: what that Mac's transfers left is thrown away, and so is what its ended session hands over.
+  private func forget(_ key: KeyHash) {
+    let (drops, fetches) = (drops, fetches)
+    // Unstructured: a hop to the keepers from Stop, which doesn't wait, that runs to its end on its own. It may come
+    // before or after the ended session hands its transfer over: either way, nothing of it is kept.
+    Task {
+      await drops.drop(key)
+      await fetches.drop(key)
+    }
+  }
+
+  // Sharing is turned off: nothing is held from now, and what was is thrown away.
+  private func forgetHeld() {
+    let (drops, fetches) = (drops, fetches)
+    // Unstructured: a hop to the keepers from the end of listening, which can't wait, that runs to its end on its own.
+    Task {
+      await drops.close()
+      await fetches.close()
     }
   }
 
