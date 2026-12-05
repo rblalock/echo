@@ -18,6 +18,10 @@ public enum SettingsEvent: Equatable, Sendable {
   case showStats(Bool)
   /// Whether system shortcuts, such as ⌘Space, go to the other Mac while controlling.
   case systemShortcuts(Bool)
+  /// Starts recording the control shortcut, or stops.
+  case recordShortcut
+  /// Gives the control shortcut back to ⌘Esc.
+  case resetShortcut
   /// Opens Tailscale's download page.
   case getTailscale
   /// Opens the Tailscale app, where the person signs in.

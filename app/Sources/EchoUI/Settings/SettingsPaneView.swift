@@ -95,9 +95,7 @@ struct SettingsPaneView: View {
       Form {
         Section {
           switchRow(state.systemShortcuts) { send(.systemShortcuts($0)) }
-          LabeledContent(state.takeControlTitle) {
-            KeyCap(keys: state.takeControlKeys)
-          }
+          shortcutRow(state.takeControl)
         } footer: {
           footnote(state.keyboardFootnote)
         }
@@ -149,6 +147,26 @@ struct SettingsPaneView: View {
     } footer: {
       footer()
     }
+  }
+
+  private func shortcutRow(_ row: ShortcutRowState) -> some View {
+    LabeledContent {
+      HStack(spacing: Spacing.s) {
+        if let reset = row.reset {
+          Button(reset) { send(.resetShortcut) }
+            .buttonStyle(.capsule)
+        }
+        ShortcutField(keys: row.keys, isRecording: row.isRecording, label: row.recordLabel) {
+          send(.recordShortcut)
+        }
+      }
+    } label: {
+      Text(row.title)
+      if let detail = row.detail {
+        Text(detail)
+      }
+    }
+    .animation(Motion.strong(Motion.crossFade), value: row)
   }
 
   private func switchRow(_ row: SwitchRowState, set: @escaping (Bool) -> Void) -> some View {
@@ -222,6 +240,15 @@ struct SettingsPaneView: View {
   #Preview("Macs") {
     SettingsPaneView(pane: .macs, state: PreviewStates.settings) { _ in }
       .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+  }
+
+  #Preview("Keyboard, recording and with another shortcut") {
+    HStack(spacing: 0) {
+      ForEach([PreviewStates.settingsRecording, PreviewStates.settingsOwnShortcut], id: \.takeControl.keys) { state in
+        SettingsPaneView(pane: .keyboard, state: state) { _ in }
+          .frame(width: SettingsLayout.width - SettingsLayout.sidebar, height: SettingsLayout.height)
+      }
+    }
   }
 
   #Preview("Picture, Keyboard and About") {

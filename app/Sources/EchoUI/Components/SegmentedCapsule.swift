@@ -21,7 +21,7 @@ struct SegmentedCapsule<Value: Hashable>: View {
   let label: String
   let items: [Item]
   let selected: Value
-  /// Whether segments with a symbol show it alone, as the toolbar does when the window is narrow.
+  /// Whether segments with a symbol show it alone, as the header does when the window is narrow.
   var iconsOnly = false
   /// Bumped to make the accent segment's symbol bounce, as when Control is refused.
   var pulse = 0

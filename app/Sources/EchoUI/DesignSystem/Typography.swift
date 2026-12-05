@@ -12,7 +12,7 @@ enum Typography {
   static let body = Font.system(size: 13)
   /// A Mac's or a row's name.
   static let name = Font.system(size: 13, weight: .medium)
-  /// Buttons and the toolbar.
+  /// Buttons and the header's controls.
   static let callout = Font.system(size: 12, weight: .medium)
   /// A callout's title in the panel.
   static let calloutTitle = Font.system(size: 12, weight: .semibold)

@@ -2,7 +2,7 @@
 public struct PanelMac: Equatable, Sendable, Identifiable {
   /// Whether it can be opened now.
   public enum Reach: Equatable, Sendable {
-    /// A click opens it, or brings its window forward.
+    /// A click opens it, or shows it on the main window's card.
     case open
     /// Listed but can't be opened: not sharing, or offline.
     case closed
@@ -24,7 +24,7 @@ public struct PanelMac: Equatable, Sendable, Identifiable {
   public var id: String
   /// Its name.
   public var name: String
-  /// "Sharing", "Not sharing", "Offline", "Connecting…", "In a window".
+  /// "Sharing", "Not sharing", "Offline", "Connecting…", "Open here".
   public var detail: String
   /// The symbol for its kind of Mac.
   public var symbol: String

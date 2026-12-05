@@ -4,7 +4,7 @@ public enum PanelEvent: Equatable, Sendable {
   case share(Bool)
   /// Ends the session of the Mac using this one.
   case stop
-  /// Opens a Mac in a viewer window, brings its window forward, or switches to it from the Mac open now.
+  /// Opens a Mac on the main window's card, brings the window forward, or switches to it from the Mac open now.
   case open(id: String)
   /// Opens Settings.
   case settings

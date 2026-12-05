@@ -1,4 +1,4 @@
-/// What the person does in the viewer window's chrome.
+/// What the person does in a visit: its header's controls, its messages, and on the picture.
 public enum ViewerEvent: Equatable, Sendable {
   /// Only watch: nothing typed or clicked is sent.
   case watch
@@ -10,8 +10,6 @@ public enum ViewerEvent: Equatable, Sendable {
   case toggleStats
   /// Fit or 100%.
   case scale(ViewerScale)
-  /// Enters or leaves full screen.
-  case toggleFullScreen
   /// Shows the display at this place in the list.
   case showDisplay(Int)
   /// Disconnect, Cancel or Close.

@@ -13,28 +13,13 @@ struct PanelMacRow: View {
   var body: some View {
     Button(action: open) {
       HStack(spacing: PanelLayout.rowGap) {
-        Tile(
+        MacRowLabel(
           symbol: mac.symbol,
-          iconSize: PanelLayout.icon,
-          foreground: mac.isDimmed ? Palette.resting : .primary
+          name: mac.name,
+          detail: mac.detail(hovering: isPointed),
+          dot: mac.dot?.color,
+          isDimmed: mac.isDimmed
         )
-        VStack(alignment: .leading, spacing: Typography.lineGap) {
-          Text(mac.name)
-            .font(Typography.name)
-            .lineLimit(1)
-            .foregroundStyle(mac.isDimmed ? .secondary : .primary)
-          HStack(spacing: ControlLayout.dotGap) {
-            if let dot = mac.dot {
-              StateDot(color: color(dot))
-                .transition(.scale.combined(with: .opacity))
-            }
-            Text(mac.detail(hovering: isPointed))
-              .font(Typography.caption)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .contentTransition(.opacity)
-          }
-        }
         Spacer(minLength: 0)
         switch mac.reach {
         case .opening:
@@ -58,14 +43,6 @@ struct PanelMacRow: View {
     .accessibilityHint(mac.hint ?? "")
     .onHover(perform: hover)
   }
-
-  private func color(_ dot: PanelMac.Dot) -> Color {
-    switch dot {
-    case .live: Palette.live
-    case .caution: Palette.waiting
-    case .open: Palette.acting
-    }
-  }
 }
 
 #if DEBUG
@@ -78,7 +55,7 @@ struct PanelMacRow: View {
     .padding()
   }
 
-  #Preview("In a window, Switch, and the caution, dark") {
+  #Preview("Open here, Switch, and the caution, dark") {
     VStack(spacing: 0) {
       ForEach(PreviewStates.panelVisiting.macs) { mac in
         PanelMacRow(mac: mac, isHighlighted: mac.id == "work", isPointed: false, hover: { _ in }) {}

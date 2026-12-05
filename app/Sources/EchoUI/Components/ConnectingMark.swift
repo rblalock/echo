@@ -49,12 +49,12 @@ struct ConnectingMark: View {
 
 #if DEBUG
   #Preview("Swapping") {
-    ConnectingMark(side: ViewerLayout.connectingMark, moves: true)
+    ConnectingMark(side: ControlLayout.tile, moves: true)
       .padding()
   }
 
   #Preview("Held still") {
-    ConnectingMark(side: ViewerLayout.connectingMark, moves: false)
+    ConnectingMark(side: ControlLayout.tile, moves: false)
       .padding()
   }
 #endif

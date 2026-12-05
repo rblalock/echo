@@ -1,21 +1,23 @@
 import SwiftUI
 
-/// What fills the window when there is no picture: the Mac it is about with what happened on its corner, the title and
-/// one line under it, then a code, a quiet wait or the buttons that lead on, and sometimes a help line. While
+/// What fills the card's stage when there is no picture: the Mac it is about with what happened on its corner, the
+/// title and one line under it, then a code, a quiet wait or the buttons that lead on, and sometimes a help line. While
 /// connecting, Echo's mark swaps its parts instead of a Mac.
-public struct ViewerMessageView: View {
+struct ViewerMessageView: View {
   let message: ViewerMessage
+  /// What it stands on, which the badge's ring is drawn in too.
+  let ground: Color
   let send: (ViewerEvent) -> Void
   @FocusState private var focused: Bool
 
-  /// Creates the message.
-  public init(message: ViewerMessage, send: @escaping (ViewerEvent) -> Void) {
+  /// Creates the message on `ground`, the card's.
+  init(message: ViewerMessage, ground: Color, send: @escaping (ViewerEvent) -> Void) {
     self.message = message
+    self.ground = ground
     self.send = send
   }
 
-  /// The view's content.
-  public var body: some View {
+  var body: some View {
     VStack(spacing: 0) {
       figure
       Text(message.title)
@@ -61,7 +63,7 @@ public struct ViewerMessageView: View {
     .animation(Motion.strong(Motion.crossFade), value: message)
     .frame(maxWidth: ViewerLayout.messageWidth)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Palette.stage)
+    .background(ground)
     // Esc closes an ended visit from anywhere on the stage; no button takes it, as Close is sometimes the default.
     .focusable(message.escape != nil)
     .focused($focused)
@@ -79,17 +81,9 @@ public struct ViewerMessageView: View {
   }
 
   @ViewBuilder private var figure: some View {
-    if message.isBusy {
-      ConnectingMark(side: ViewerLayout.connectingMark)
+    if let device = message.device {
+      DeviceBadge(device: device, badge: message.badge, figure: .message, ground: ground)
         .padding(.bottom, ViewerLayout.deviceGap)
-    } else if let device = message.device {
-      DeviceBadge(
-        device: device,
-        badge: message.badge?.symbol,
-        color: fill(message.badge?.tone),
-        ink: ink(message.badge?.tone)
-      )
-      .padding(.bottom, ViewerLayout.deviceGap)
     }
   }
 
@@ -132,76 +126,52 @@ public struct ViewerMessageView: View {
       .foregroundStyle(.secondary)
     return Text("\(lead) \(strong)")
   }
-
-  private func fill(_ tone: ViewerBadge.Tone?) -> Color {
-    switch tone {
-    case .waiting: Palette.waiting
-    case .ended, nil: Palette.badge
-    }
-  }
-
-  private func ink(_ tone: ViewerBadge.Tone?) -> Color {
-    switch tone {
-    case .waiting: Palette.onWaiting
-    case .ended, nil: Palette.onAccent
-    }
-  }
 }
 
 #if DEBUG
   #Preview("Ended") {
-    ViewerMessageView(message: PreviewStates.ended) { _ in }
+    ViewerMessageView(message: PreviewStates.ended, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Ended, dark") {
-    ViewerMessageView(message: PreviewStates.ended) { _ in }
+    ViewerMessageView(message: PreviewStates.ended, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
       .preferredColorScheme(.dark)
   }
 
   #Preview("Not the paired Mac") {
-    ViewerMessageView(message: PreviewStates.otherKey) { _ in }
+    ViewerMessageView(message: PreviewStates.otherKey, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Pairing lost") {
-    ViewerMessageView(message: PreviewStates.lostPairing) { _ in }
+    ViewerMessageView(message: PreviewStates.lostPairing, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Compare the code") {
-    ViewerMessageView(message: PreviewStates.compare) { _ in }
+    ViewerMessageView(message: PreviewStates.compare, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Waiting for Allow") {
-    ViewerMessageView(message: PreviewStates.matched) { _ in }
-      .frame(width: 520, height: 325)
-  }
-
-  #Preview("Connecting") {
-    ViewerMessageView(message: PreviewStates.connecting) { _ in }
-      .frame(width: 520, height: 325)
-  }
-
-  #Preview("Still connecting") {
-    ViewerMessageView(message: PreviewStates.stillConnecting) { _ in }
+    ViewerMessageView(message: PreviewStates.matched, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Screen Recording off there") {
-    ViewerMessageView(message: PreviewStates.screenRecordingOff) { _ in }
+    ViewerMessageView(message: PreviewStates.screenRecordingOff, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Echo reopening there") {
-    ViewerMessageView(message: PreviewStates.reopening) { _ in }
+    ViewerMessageView(message: PreviewStates.reopening, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
   }
 
   #Preview("Codes didn't match, dark") {
-    ViewerMessageView(message: PreviewStates.codesDiffer) { _ in }
+    ViewerMessageView(message: PreviewStates.codesDiffer, ground: Palette.card) { _ in }
       .frame(width: 520, height: 325)
       .preferredColorScheme(.dark)
   }
@@ -210,7 +180,7 @@ public struct ViewerMessageView: View {
     ScrollView {
       VStack(spacing: 0) {
         ForEach(PreviewStates.everyState, id: \.title) { message in
-          ViewerMessageView(message: message) { _ in }
+          ViewerMessageView(message: message, ground: Palette.card) { _ in }
             .frame(width: 520, height: 325)
           Divider()
         }
@@ -223,7 +193,7 @@ public struct ViewerMessageView: View {
     ScrollView {
       VStack(spacing: 0) {
         ForEach(PreviewStates.everyState, id: \.title) { message in
-          ViewerMessageView(message: message) { _ in }
+          ViewerMessageView(message: message, ground: Palette.card) { _ in }
             .frame(width: 520, height: 325)
           Divider()
         }

@@ -21,8 +21,6 @@ enum Palette {
     light: .black.withAlphaComponent(0.065),
     dark: .white.withAlphaComponent(0.06)
   )
-  /// Where the picture goes while there is none.
-  static let stage = adaptive(light: NSColor(hex: 0xECECEF), dark: NSColor(hex: 0x151517))
   /// A selected segment.
   static let segment = adaptive(light: .white, dark: .white.withAlphaComponent(0.17))
   /// The person using this Mac, in the panel.
@@ -62,7 +60,7 @@ enum Palette {
   static let shadow = Color.black
   private static let ink = NSColor(hex: 0x161618)
 
-  private static func adaptive(light: NSColor, dark: NSColor) -> Color {
+  static func adaptive(light: NSColor, dark: NSColor) -> Color {
     Color(
       nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light

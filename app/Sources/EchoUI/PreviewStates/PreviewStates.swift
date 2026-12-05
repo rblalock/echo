@@ -171,18 +171,6 @@
       escape: .close
     )
 
-    static let connecting = ViewerMessage(
-      isBusy: true,
-      title: "Connecting to Studio",
-      body: "This takes a moment the first time."
-    )
-
-    static let stillConnecting = ViewerMessage(
-      isBusy: true,
-      title: "Still connecting to Studio",
-      body: "Make sure Studio is awake and online."
-    )
-
     static let compare = ViewerMessage(
       title: "Check the code on Studio",
       body: "If Studio shows the same code, click They Match, then Allow on Studio.",
@@ -223,7 +211,7 @@
     /// Every viewer state without a picture, one of each.
     static let everyState = [
       ended, cantReach, lost, notAllowed, lostPairing, otherKey, newer, older, screenRecordingOff, reopening,
-      pictureStopped, cantDecode, cantDraw, connecting, stillConnecting, compare, matched, codesDiffer, locked,
+      pictureStopped, cantDecode, cantDraw, compare, matched, codesDiffer, locked,
     ]
 
     /// A picture paused by a reconnect that has lasted, so the line under the chip says what to check.
@@ -237,16 +225,6 @@
       state.statsLines = []
       state.reconnecting = "Reconnecting…"
       state.reconnectingDetail = "Still trying for up to 2 minutes. Make sure Studio is awake and online."
-      return state
-    }
-
-    static var endedChrome: ViewerChromeState {
-      var state = controlling
-      state.hasPicture = false
-      state.status = "Ended"
-      state.dot = .resting
-      state.trailing = nil
-      state.message = ended
       return state
     }
 
@@ -394,8 +372,14 @@
         detail: "⌘Space, ⌘Tab and Mission Control go to the other Mac.",
         isOn: true
       ),
-      takeControlTitle: "Take or give back control",
-      takeControlKeys: "⌘ Esc",
+      takeControl: ShortcutRowState(
+        title: "Take or give back control",
+        detail: nil,
+        keys: "⌘ Esc",
+        isRecording: false,
+        recordLabel: "Change the control shortcut",
+        reset: nil
+      ),
       keyboardFootnote: "Sending system shortcuts needs Accessibility on this Mac. It is on.",
       appName: "Echo",
       version: "Version 1.0 (1)",
@@ -576,6 +560,23 @@
     }()
 
     /// Settings with both permissions turned down.
+    /// Settings recording another control shortcut, after one macOS keeps was typed.
+    static let settingsRecording: SettingsState = {
+      var state = settings
+      state.takeControl.detail = "macOS keeps ⌘Tab for itself."
+      state.takeControl.keys = "Type a shortcut"
+      state.takeControl.isRecording = true
+      return state
+    }()
+
+    /// Settings with another control shortcut chosen.
+    static let settingsOwnShortcut: SettingsState = {
+      var state = settings
+      state.takeControl.keys = "⌃⌥ C"
+      state.takeControl.reset = "Use ⌘Esc"
+      return state
+    }()
+
     static let settingsTurnedDown: SettingsState = {
       var state = settings
       state.permissions = [screenRecordingTurnedDown, accessibilityTurnedDown]
@@ -686,13 +687,13 @@
       return state
     }
 
-    /// Studio open in a window: every other Mac that opens says Switch; one answered with another key; one offline,
+    /// Studio open here: every other Mac that opens says Switch; one answered with another key; one offline,
     /// under the pointer.
     static var panelVisiting: PanelState {
       var state = panelInUse
       state.person = nil
       state.macs[0].open = "Switch"
-      state.macs[1].detail = "In a window"
+      state.macs[1].detail = "Open here"
       state.macs[1].dot = .open
       state.macs[1].open = "Show"
       state.macs[2] = PanelMac(

@@ -16,11 +16,11 @@ public enum Motion {
   public static let cardIn = 0.15
   /// A card going out, a little faster.
   public static let cardOut = 0.1
-  /// The viewer window taking the other display's shape.
+  /// A window easing to a new frame, as the permission guide's dock does.
   public static let windowFit = 0.25
   /// The glyph settling to full after breathing.
   public static let glyphSettle = 0.2
-  /// A change of state in a window: a message giving way to the picture.
+  /// A change of state on the card: a message giving way to the picture.
   public static let crossFade = 0.15
   /// One breath of the glyph while connecting, in seconds.
   public static let breath = 1.2

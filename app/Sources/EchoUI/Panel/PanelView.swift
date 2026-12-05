@@ -58,7 +58,7 @@ public struct PanelView: View {
           EdgeInsets(top: PanelLayout.sectionGap, leading: PanelLayout.rowPadding, bottom: Spacing.xs, trailing: 0)
         )
       if state.isLooking {
-        looking
+        LookingRow(title: state.lookingTitle)
           .transition(.opacity)
       }
       if state.isEmpty {
@@ -130,22 +130,6 @@ public struct PanelView: View {
       focused = true
     }
     .topOfWindow()
-  }
-
-  // A row of its own while the list is empty and a look is under way: Echo's mark swapping in the tile's place.
-  private var looking: some View {
-    HStack(spacing: PanelLayout.rowGap) {
-      ConnectingMark(side: ControlLayout.tile)
-        // On glass the mark's secondary style resolves from a vibrant one, which its canvas can't draw, and it
-        // vanishes; from a plain colour it draws.
-        .foregroundStyle(Color.primary)
-      Text(state.lookingTitle)
-        .font(Typography.small)
-        .foregroundStyle(.secondary)
-    }
-    .padding(.horizontal, PanelLayout.rowPadding)
-    .frame(height: PanelLayout.row)
-    .accessibilityElement(children: .combine)
   }
 
   private var separator: some View {
@@ -269,12 +253,12 @@ public struct PanelView: View {
       .preferredColorScheme(.dark)
   }
 
-  #Preview("A Mac in a window") {
+  #Preview("A Mac open here") {
     PanelView(state: PreviewStates.panelVisiting, opening: 0) { _ in }
       .padding()
   }
 
-  #Preview("A Mac in a window, dark") {
+  #Preview("A Mac open here, dark") {
     PanelView(state: PreviewStates.panelVisiting, opening: 0) { _ in }
       .padding()
       .preferredColorScheme(.dark)

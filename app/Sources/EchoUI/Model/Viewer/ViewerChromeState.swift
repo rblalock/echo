@@ -1,4 +1,4 @@
-/// Everything the viewer window draws around and over the picture.
+/// Everything a visit shows round and over the picture: in the card's header, over the picture, and in its place.
 public struct ViewerChromeState: Equatable, Sendable {
   /// The other Mac's name and the state under it.
   public var name: String
@@ -13,7 +13,7 @@ public struct ViewerChromeState: Equatable, Sendable {
   /// Whether Control can be chosen: not while the other Mac lets this one only watch.
   public var canControl: Bool
   /// Whether control comes back by itself with the paused picture, as the person was controlling when it paused;
-  /// ⌘Esc then gives it back for good.
+  /// The control shortcut then gives it back for good.
   public var controlReturns = false
   /// What the person chose, which Watch · Control shows: Control while control comes back with the paused picture,
   /// though nothing goes until it does.

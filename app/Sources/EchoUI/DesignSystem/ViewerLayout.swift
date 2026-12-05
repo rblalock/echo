@@ -1,14 +1,11 @@
 import SwiftUI
 
-/// The viewer window's sizes.
+/// The sizes of a visit's picture and what is drawn on it and in its place.
 public enum ViewerLayout {
-  /// The toolbar's height, a band above the picture, never over it.
-  public static let toolbar: CGFloat = 52
-  /// The gap after the window's buttons at the toolbar's start.
-  public static let afterWindowButtons: CGFloat = 16
-  /// The toolbar's start in full screen, where there are no window buttons.
-  public static let fullScreenInset: CGFloat = 20
+  /// A header control's capsule, as the visit's toolbar had it: 10 inside the title band above and below it.
   static let control: CGFloat = 32
+  /// The inset of a header button's words inside its capsule, such as Disconnect's.
+  static let capsulePadding: CGFloat = 14
   static let ring: CGFloat = 2
   /// The picture's edge while files dragged over it would go there: twice the control ring, so it reads over it.
   static let dropEdge: CGFloat = 4
@@ -23,10 +20,6 @@ public enum ViewerLayout {
   public static let transferBottom = Spacing.m
   /// A note's distance from the bottom while the transfer chip sits there.
   static let noteOverChip: CGFloat = 64
-  /// The viewer window's own corner radius on macOS 26, measured: the ring's bottom corners follow it, as SwiftUI
-  /// can't learn the corners of an AppKit window it is hosted in.
-  static let windowCorner: CGFloat = 16
-  static let noteTop: CGFloat = 44
   static let statsWidth: CGFloat = 196
   static let statsTop: CGFloat = 36
   static let statsTrailing: CGFloat = 12
@@ -40,8 +33,6 @@ public enum ViewerLayout {
   static let badgeRing: CGFloat = 3
   /// Where the badge sits: 6 pt past the Mac's right edge, 4 pt up from its bottom.
   static let badgeOffset = CGSize(width: 6, height: -4)
-  /// The square Echo's mark swaps in while connecting.
-  static let connectingMark: CGFloat = 64
   /// The gaps down a viewer state: the Mac to the title, the title to its line, the line to what follows it.
   static let deviceGap: CGFloat = 14
   static let bodyGap: CGFloat = 6
@@ -56,7 +47,6 @@ public enum ViewerLayout {
   static let helpWidth: CGFloat = 320
   /// How dark a paused picture is drawn while reconnecting.
   static let paused = 0.45
-  static let capsulePadding: CGFloat = 14
   static let icon: CGFloat = 14
   static let chipGap: CGFloat = 10
   static let pausedText = 0.85

@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// The card in the picture's bottom-right corner while files go to the other Mac: what goes and how far, with Cancel,
-/// then for a moment how it ended. Liquid Glass, as the toolbar is, so the picture shows through it. Its percent's
-/// digits change in place; the window around it cross-fades the ending in, as it sizes the card to its words at once.
+/// then for a moment how it ended. Liquid Glass, as the header's controls are, so the picture shows through it. Its
+/// percent's digits change in place; the window around it cross-fades the ending in, as it sizes the card to its words
+/// at once.
 public struct TransferChip: View {
   let state: TransferState
   let send: (ViewerEvent) -> Void

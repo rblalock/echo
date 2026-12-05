@@ -1,33 +1,31 @@
 import SwiftUI
 
 /// What is ever drawn on the picture, all solid: the control ring, the lit edge while files dragged over it would go
-/// there, the control note, the stats card, the paused picture's dimming and chip, and a note at the bottom, above the
-/// transfer chip when there is one. It never takes a click; each part comes and goes with a short fade, and the ring
-/// and the control note with their own timing.
+/// there, the stats card, the paused picture's dimming and chip, and at the bottom the control note and a note, above
+/// the transfer chip when there is one. It never takes a click; each part comes and goes with a short fade, and the
+/// ring and the control note with their own timing.
 public struct ViewerOverlay: View {
   let state: ViewerChromeState
   /// Whether the control note shows now.
   let showsControlNote: Bool
-  /// Whether the picture is in a window, whose rounded bottom corners the ring follows; in full screen it is square.
-  let inWindow: Bool
+  /// The picture's corner, which the ring follows.
+  let corner: CGFloat
 
   /// Creates the overlay.
   ///
   /// - Parameters:
   ///   - state: What the window shows.
   ///   - showsControlNote: Whether the control note shows now.
-  ///   - inWindow: Whether the picture is in a window rather than full screen.
-  public init(state: ViewerChromeState, showsControlNote: Bool, inWindow: Bool) {
+  ///   - corner: The picture's corner: rounded in a window, square in full screen.
+  public init(state: ViewerChromeState, showsControlNote: Bool, corner: CGFloat) {
     self.state = state
     self.showsControlNote = showsControlNote
-    self.inWindow = inWindow
+    self.corner = corner
   }
 
-  // The picture's edge: square where it meets the toolbar, and at the bottom rounded as the window is, so the window
-  // never cuts the ring's corners away; square all round in full screen.
-  private var ring: UnevenRoundedRectangle {
-    let corner = inWindow ? ViewerLayout.windowCorner : 0
-    return UnevenRoundedRectangle(bottomLeadingRadius: corner, bottomTrailingRadius: corner)
+  // The picture's edge, its corners rounded as the picture's, so nothing cuts the ring's corners away.
+  private var ring: RoundedRectangle {
+    RoundedRectangle(cornerRadius: corner)
   }
 
   /// The view's content.
@@ -52,7 +50,7 @@ public struct ViewerOverlay: View {
         .transition(.opacity)
       }
       // Stroked on its edge at twice the width and clipped to the same shape, so only the inner half shows: the ring is
-      // the same width on every side, where the window's edge is and where it meets the toolbar.
+      // the same width on every side, its corners following the picture's.
       ring
         .stroke(Color.accentColor, lineWidth: ViewerLayout.ring * 2)
         .clipShape(ring)
@@ -67,15 +65,15 @@ public struct ViewerOverlay: View {
       .opacity(state.dropping ? 1 : 0)
       .animation(Motion.strong(Motion.crossFade), value: state.dropping)
       VStack {
+        Spacer()
         OverlayChip {
           Text(state.controlNote.lead)
           KeyCap(keys: state.controlNote.keys)
           Text(state.controlNote.tail)
         }
-        .padding(.top, ViewerLayout.noteTop)
         .opacity(showsControlNote ? 1 : 0)
         .animation(showsControlNote ? Motion.noteIn : Motion.noteOut, value: showsControlNote)
-        Spacer()
+        .padding(.bottom, state.note == nil && !state.noteRaised ? MainLayout.hintBottom : Spacing.s)
         if let note = state.note {
           OverlayChip(height: ControlLayout.noteChip) {
             Text(note)
@@ -111,33 +109,33 @@ public struct ViewerOverlay: View {
 
 #if DEBUG
   #Preview("Control begins, stats on") {
-    ViewerOverlay(state: PreviewStates.controlling, showsControlNote: true, inWindow: true)
+    ViewerOverlay(state: PreviewStates.controlling, showsControlNote: true, corner: MainLayout.screenRadius)
       .frame(width: 900, height: 560)
       .background(.gray)
   }
 
   #Preview("Files dragged over, light") {
-    ViewerOverlay(state: PreviewStates.dropping, showsControlNote: false, inWindow: true)
+    ViewerOverlay(state: PreviewStates.dropping, showsControlNote: false, corner: MainLayout.screenRadius)
       .frame(width: 900, height: 560)
       .background(.gray)
       .preferredColorScheme(.light)
   }
 
   #Preview("Files dragged over, dark") {
-    ViewerOverlay(state: PreviewStates.dropping, showsControlNote: false, inWindow: true)
+    ViewerOverlay(state: PreviewStates.dropping, showsControlNote: false, corner: MainLayout.screenRadius)
       .frame(width: 900, height: 560)
       .background(.gray)
       .preferredColorScheme(.dark)
   }
 
   #Preview("Files dragged over while watching") {
-    ViewerOverlay(state: PreviewStates.dropWhileWatching, showsControlNote: false, inWindow: true)
+    ViewerOverlay(state: PreviewStates.dropWhileWatching, showsControlNote: false, corner: MainLayout.screenRadius)
       .frame(width: 900, height: 560)
       .background(.gray)
   }
 
   #Preview("Reconnecting, still trying") {
-    ViewerOverlay(state: PreviewStates.stillReconnecting, showsControlNote: false, inWindow: true)
+    ViewerOverlay(state: PreviewStates.stillReconnecting, showsControlNote: false, corner: MainLayout.screenRadius)
       .frame(width: 900, height: 560)
       .background(.gray)
   }

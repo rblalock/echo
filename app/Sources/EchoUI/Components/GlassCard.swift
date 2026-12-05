@@ -1,7 +1,8 @@
 import SwiftUI
 
 extension View {
-  /// Liquid Glass behind small chrome: the panel, the prompt and the banner. Never used over the picture.
+  /// Liquid Glass behind small chrome: the panel, the prompt, the banner and the switch prompt. Over the picture only
+  /// for the switch prompt, which asks before the picture goes.
   ///
   /// - Parameter radius: The card's corner radius.
   /// - Returns: The view on glass.

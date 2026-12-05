@@ -112,7 +112,7 @@ public struct GuideView<DragIcon: View>: View {
       GuideView(state: state, icon: AppIconArt(side: GuideLayout.icon)) { _ in }
         .padding(Spacing.xxl)
         .background(
-          LinearGradient(colors: [Palette.stage, Palette.fill], startPoint: .topLeading, endPoint: .bottomTrailing)
+          LinearGradient(colors: [Palette.card, Palette.fill], startPoint: .topLeading, endPoint: .bottomTrailing)
         )
     }
 

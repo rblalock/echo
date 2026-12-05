@@ -3,6 +3,12 @@ import SwiftUI
 /// The shared components' sizes: tiles, rows, buttons, dots, chips and key caps.
 enum ControlLayout {
   static let tile: CGFloat = 28
+  /// A Mac's row, as the panel and the sidebar both draw it: its height, its inset, the gap after its tile, and the
+  /// symbol in the tile.
+  static let macRow: CGFloat = 44
+  static let macRowInset: CGFloat = 10
+  static let macRowGap: CGFloat = 10
+  static let macRowIcon: CGFloat = 15
   static let tileIcon: CGFloat = 15
   static let formTileIcon: CGFloat = 16
   static let rowHeight: CGFloat = 56
@@ -23,8 +29,8 @@ enum ControlLayout {
   static let statusDot: CGFloat = 7
   static let dotGap: CGFloat = 5
   static let segmentGap: CGFloat = 6
-  /// A segmented choice's height, and the toolbar buttons beside it.
-  static let segment: CGFloat = 28
+  /// A segment in a header control, and the round buttons beside it: the capsule less its inner inset.
+  static let segment = ViewerLayout.control - Spacing.xxs * 2
   /// The raised segment's shadow.
   static let segmentShadow = 0.14
   static let chip: CGFloat = 32

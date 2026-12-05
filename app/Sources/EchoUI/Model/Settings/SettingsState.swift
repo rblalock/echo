@@ -54,10 +54,8 @@ public struct SettingsState: Equatable, Sendable {
   public var showStats: SwitchRowState
   /// The switch that sends system shortcuts to the other Mac.
   public var systemShortcuts: SwitchRowState
-  /// "Take or give back control".
-  public var takeControlTitle: String
   /// The shortcut that takes or gives back control.
-  public var takeControlKeys: String
+  public var takeControl: ShortcutRowState
   /// Whether system shortcuts can go, as Accessibility here allows.
   public var keyboardFootnote: String
   /// The app's name, at the top of About.
@@ -96,8 +94,7 @@ public struct SettingsState: Equatable, Sendable {
     othersEmpty: String,
     showStats: SwitchRowState,
     systemShortcuts: SwitchRowState,
-    takeControlTitle: String,
-    takeControlKeys: String,
+    takeControl: ShortcutRowState,
     keyboardFootnote: String,
     appName: String,
     version: String,
@@ -130,8 +127,7 @@ public struct SettingsState: Equatable, Sendable {
     self.othersEmpty = othersEmpty
     self.showStats = showStats
     self.systemShortcuts = systemShortcuts
-    self.takeControlTitle = takeControlTitle
-    self.takeControlKeys = takeControlKeys
+    self.takeControl = takeControl
     self.keyboardFootnote = keyboardFootnote
     self.appName = appName
     self.version = version
