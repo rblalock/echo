@@ -46,6 +46,8 @@ public enum Motion {
   static let noteOut = strong(0.3)
   /// How long connecting waits before it shows, so a quick connect never flashes it.
   public static let connectingDelay = Duration.milliseconds(300)
+  /// How long files coming from the other Mac go before their card shows, so a small copy never flashes a ring.
+  public static let fetchDelay = Duration.milliseconds(500)
   /// How long connecting goes on before the viewer says it is still connecting and what to check.
   public static let stillConnecting = Duration.seconds(10)
   /// How long a reconnect goes on before the viewer says what to check and how long it keeps trying.

@@ -5,9 +5,6 @@ import EchoWire
 /// may post here, not while the screen is locked, and only when they leave a gigabyte of room; a pasted picture only
 /// when it is one, and small enough to hold in memory.
 enum DropGate {
-  /// The room a transfer must leave, in bytes, so files dropped never fill the disk.
-  static let spare: UInt64 = 1_000_000_000
-
   /// Why an offer is refused, or nil to take it.
   ///
   /// - Parameters:
@@ -29,20 +26,6 @@ enum DropGate {
     guard let room else {
       return .cantUseFolder
     }
-    return fits(offer.bytes, in: room) ? nil : .noRoom
-  }
-
-  /// Whether bytes fit in the room and leave ``spare``, without overflowing whatever the numbers.
-  ///
-  /// - Parameters:
-  ///   - bytes: The bytes offered.
-  ///   - room: The room left.
-  /// - Returns: Whether they fit.
-  static func fits(_ bytes: UInt64, in room: Int64) -> Bool {
-    guard room > 0 else {
-      return false
-    }
-    let room = UInt64(room)
-    return room > spare && room - spare > bytes
+    return Room.fits(offer.bytes, in: room) ? nil : .noRoom
   }
 }

@@ -1,7 +1,9 @@
-/// The chip at the bottom of the picture while files go to the other Mac, and for a moment after they went.
+/// The card at the bottom of the picture while files go to the other Mac or come from it, and for a moment after.
 public struct TransferState: Equatable, Sendable {
   /// How the transfer stands, which the chip's symbol shows.
   public enum Mark: Equatable, Sendable {
+    /// Waiting for the person to ask for it.
+    case offered
     /// Under way: a ring that fills as it goes, or turns while how far can't be told.
     case going
     /// It landed.
@@ -18,11 +20,14 @@ public struct TransferState: Equatable, Sendable {
   public var progress: Double?
   /// "40%", while sending.
   public var percent: String?
+  /// The button that asks for files waiting, "Bring"; nil for none.
+  public var action: String?
   /// The cancel button's name, while cancelling still changes anything.
   public var cancel: String?
   /// Under way, done or not.
   public var mark: Mark
-  /// What VoiceOver reads out as the transfer ends: how it ended; nil while it goes.
+  /// What VoiceOver reads out as the transfer ends, or as files wait for the person: how it ended, or what waits; nil
+  /// while it goes.
   public var announcement: String? {
     mark == .going ? nil : line
   }
@@ -33,6 +38,7 @@ public struct TransferState: Equatable, Sendable {
     detail: String? = nil,
     progress: Double? = nil,
     percent: String? = nil,
+    action: String? = nil,
     cancel: String? = nil,
     mark: Mark
   ) {
@@ -40,6 +46,7 @@ public struct TransferState: Equatable, Sendable {
     self.detail = detail
     self.progress = progress
     self.percent = percent
+    self.action = action
     self.cancel = cancel
     self.mark = mark
   }

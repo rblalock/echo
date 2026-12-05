@@ -28,6 +28,8 @@ public enum ViewerEvent: Equatable, Sendable {
   case codesMatch
   /// Asks the other Mac for the picture again after it stopped.
   case retryPicture
-  /// Cancels the files going to the other Mac.
+  /// Cancels the files going to the other Mac or coming from it, or puts away files waiting to be asked for.
   case cancelTransfer
+  /// Asks for the files waiting, copied on the other Mac.
+  case bringFiles
 }

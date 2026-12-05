@@ -23,7 +23,7 @@ struct Posting: Sendable {
   /// copy was looked at since.
   var again: @Sendable () async -> Void
   /// Puts what the viewer pasted on this Mac's clipboard, for the ⌘V that follows: whether it went on.
-  var copy: @Sendable (Pasted) async -> Bool
+  var copy: @Sendable (ClipboardFiles) async -> Bool
   /// Whether the screen is locked: now, then on every change.
   var locks: AsyncStream<Bool>
   /// Lets go of everything, stops watching, and ends `locks`.

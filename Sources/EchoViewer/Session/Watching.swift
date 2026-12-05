@@ -27,6 +27,8 @@ public struct Watching: Equatable, Sendable {
   public var retrying = false
   /// Whether something was copied there that macOS there wouldn't let Echo read.
   public var clipboardNotAllowed = false
+  /// Whether files were copied there that Echo there couldn't read, or more than a transfer carries.
+  public var filesUnreadable = false
   /// Whether the person there ended the session.
   public var ended = false
   /// Whether the shared Mac has stopped answering for a moment, as when it sleeps or drops off the network: the
@@ -63,7 +65,7 @@ public struct Watching: Equatable, Sendable {
     case .clipboardNotAllowed:
       clipboardNotAllowed = true
     case .filesUnreadable:
-      break
+      filesUnreadable = true
     case .ended:
       ended = true
     }

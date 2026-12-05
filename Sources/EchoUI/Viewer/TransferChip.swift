@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The card in the picture's bottom-right corner while files go to the other Mac: what goes and how far, with Cancel,
-/// then for a moment how it ended. Liquid Glass, as the header's controls are, so the picture shows through it. As wide
-/// as its words need in the width offered, which its host keeps to ``ViewerLayout/transferWidth`` at most, its words
-/// wrapping beyond it. Its percent's digits change in place; the view hosting it cross-fades the ending in, as it sizes
-/// the card to its words at once.
+/// The card in the picture's bottom-right corner while files go to the other Mac or come from it: what goes and how
+/// far, with Cancel, or what waits, with Bring; then for a moment how it ended. Liquid Glass, as the header's controls
+/// are, so the picture shows through it. As wide as its words need in the width offered, which its host keeps to
+/// ``ViewerLayout/transferWidth`` at most, its words wrapping beyond it. Its percent's digits change in place; the view
+/// hosting it cross-fades the ending in, as it sizes the card to its words at once.
 public struct TransferChip: View {
   let state: TransferState
   let send: (ViewerEvent) -> Void
@@ -13,7 +13,7 @@ public struct TransferChip: View {
   ///
   /// - Parameters:
   ///   - state: What it shows.
-  ///   - send: Called when the person cancels.
+  ///   - send: Called when the person cancels, or asks for what waits.
   public init(state: TransferState, send: @escaping (ViewerEvent) -> Void) {
     self.state = state
     self.send = send
@@ -49,6 +49,13 @@ public struct TransferChip: View {
       }
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(.updatesFrequently)
+      if let action = state.action {
+        Button(action) {
+          send(.bringFiles)
+        }
+        .buttonStyle(.glassProminent)
+        .controlSize(.small)
+      }
       if let cancel = state.cancel {
         Button {
           send(.cancelTransfer)
@@ -82,6 +89,9 @@ public struct TransferChip: View {
 
   @ViewBuilder private var mark: some View {
     switch state.mark {
+    case .offered:
+      Image(systemName: "arrow.down.circle.fill")
+        .foregroundStyle(Palette.acting)
     case .going:
       if let progress = state.progress {
         ProgressView(value: progress)
@@ -183,6 +193,36 @@ public struct TransferChip: View {
       .padding()
       .background(.teal)
       .preferredColorScheme(.dark)
+  }
+
+  #Preview("Over what comes by itself: Bring, light") {
+    TransferChip(state: PreviewStates.offeredToBring) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
+      .padding()
+      .background(.teal)
+      .preferredColorScheme(.light)
+  }
+
+  #Preview("Over what comes by itself: Bring, dark") {
+    TransferChip(state: PreviewStates.offeredToBring) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
+      .padding()
+      .background(.teal)
+      .preferredColorScheme(.dark)
+  }
+
+  #Preview("Getting a copy from the other Mac") {
+    TransferChip(state: PreviewStates.gettingCopy) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
+      .padding()
+      .background(.teal)
+  }
+
+  #Preview("Copied from the other Mac") {
+    TransferChip(state: PreviewStates.copiedFrom) { _ in }
+      .frame(maxWidth: ViewerLayout.transferWidth)
+      .padding()
+      .background(.teal)
   }
 
   #Preview("Not sent") {

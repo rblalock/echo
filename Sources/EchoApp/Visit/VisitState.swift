@@ -103,8 +103,9 @@ struct VisitState {
   /// the Mac no longer allows it.
   ///
   /// - Parameter watching: What it shows.
-  /// - Returns: What to ask of the window, if anything, and whether to say the Mac's clipboard can't be read.
-  mutating func connected(_ watching: Watching) -> (ask: DisplayAsk?, clipboardNote: Bool) {
+  /// - Returns: What to ask of the window, if anything, and whether to say the Mac's clipboard, or the files copied
+  ///   there, can't be read.
+  mutating func connected(_ watching: Watching) -> (ask: DisplayAsk?, notes: (clipboard: Bool, files: Bool)) {
     let before = watched
     var ask: DisplayAsk?
     if let chosenDisplay, watching.display?.id != chosenDisplay, requested != chosenDisplay,
@@ -119,6 +120,7 @@ struct VisitState {
       ask = DisplayAsk(display: display, newSession: before?.display == nil, actualSize: scale == .actual)
     }
     let clipboardNote = watching.clipboardNotAllowed && before?.clipboardNotAllowed != true
+    let filesNote = watching.filesUnreadable && before?.filesUnreadable != true
     phase = .connected(watching)
     if watching.pictureShown {
       onStage = true
@@ -130,7 +132,7 @@ struct VisitState {
     if watching.control != .allowed {
       mode = .watching
     }
-    return (ask, clipboardNote)
+    return (ask, (clipboardNote, filesNote))
   }
 
   /// The visit ended by itself: nothing stays paused, and the person watches.

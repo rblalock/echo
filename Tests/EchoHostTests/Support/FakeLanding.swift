@@ -18,7 +18,7 @@ final class FakeLanding: Sendable {
   let cleared = Mutex(0)
 
   var landing: Landing {
-    Landing(
+    let folder = ArrivalFolder(
       room: { self.room.withLock { $0 } },
       arrival: { (self.tree.store(at: "/arriving"), URL(filePath: "/arriving")) },
       keep: { items in
@@ -26,13 +26,16 @@ final class FakeLanding: Sendable {
         let folder = URL(filePath: "/kept")
         return items.map { folder.appending(path: $0.lastPathComponent) }
       },
+      reveal: { items in self.revealed.withLock { $0.append(items) } },
+      clear: { self.cleared.withLock { $0 += 1 } }
+    )
+    return Landing(
+      folder: folder,
       spot: { _ in self.under.withLock { $0 } },
       save: { items, folder in
         self.saved.withLock { $0.append((items, folder)) }
         return items.first?.lastPathComponent
-      },
-      reveal: { items in self.revealed.withLock { $0.append(items) } },
-      clear: { self.cleared.withLock { $0 += 1 } }
+      }
     )
   }
 }

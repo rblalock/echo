@@ -31,6 +31,10 @@ final class AppContainer {
           thisMac: thisMac,
           preferences: preferences,
           pane: pane,
+          arriving: {
+            let visit = configuration.arrivals.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            return .disk(at: visit, keeping: configuration.kept)
+          },
           present: present,
           download: {
             if let releases = configuration.releases {

@@ -219,15 +219,14 @@ struct ViewerAndSharedMacTests {
     }
     let source = FileTree(nodes)
     let target = FileTree()
-    let landing = Landing(
+    let folder = ArrivalFolder(
       room: { 1 << 40 },
       arrival: { (target.store(at: "/in"), URL(filePath: "/in")) },
       keep: { $0 },
-      spot: { _ in DropSpot() },
-      save: { _, _ in nil },
       reveal: { _ in },
       clear: {}
     )
+    let landing = Landing(folder: folder, spot: { _ in DropSpot() }, save: { _, _ in nil })
     let (arrivals, arrived) = AsyncStream<String>.makeStream()
     let transfers = Transfers(source: source.source, pause: { _ in }, report: { _ in })
     let session = ViewerSession(
@@ -295,6 +294,120 @@ struct ViewerAndSharedMacTests {
     for (path, node) in nodes where path.hasPrefix("/d/src/") {
       #expect(target.node("/in" + path.dropFirst(2)) == node)
     }
+    close()
+    _ = await shared
+    _ = await watching
+  }
+
+  @Test("files copied on the shared Mac are on the viewer's clipboard after it lets go, while frames go on arriving")
+  func copiedThere() async throws {
+    let (viewer, host, close) = Link.memoryPair(
+      viewer: KeyHash(bytes: Data(SHA256.hash(data: Data("viewer".utf8)))),
+      host: KeyHash(bytes: Data(SHA256.hash(data: Data("host".utf8))))
+    )
+    let acknowledged = Mutex(0)
+    let (frames, output) = AsyncStream<EncodedFrame>.makeStream()
+    let (notices, notify) = AsyncStream<Notice>.makeStream()
+    let capturing = Capturing(
+      displays: { Displays(firstOf: []) },
+      start: { StreamStarted(generation: 1, display: $0.display, width: $0.width, height: $0.height) },
+      acknowledged: { _, _ in acknowledged.withLock { $0 += 1 } },
+      probed: { _, _, _ in },
+      dropped: { _ in },
+      blocked: { _ in },
+      sideSent: { _, _ in },
+      keyFrame: { _ in },
+      finish: {
+        output.finish()
+        notify.finish()
+      },
+      frames: frames,
+      notices: notices,
+      displayChanges: AsyncStream { $0.finish() }
+    )
+    let copiedThere = FileTree([
+      "/d": .folder, "/d/report.pdf": .file(Data("%PDF".utf8), runs: false), "/d/notes": .folder,
+      "/d/notes/a.txt": .file(.prose(40_000), runs: false),
+    ])
+    let copies = Mutex<[ClipboardCopy]>([.files([URL(filePath: "/d/report.pdf"), URL(filePath: "/d/notes")])])
+    let target = FileTree()
+    let pasted = Recorder<ClipboardFiles>()
+    let folder = ArrivalFolder(
+      room: { 1 << 40 },
+      arrival: { (target.store(at: "/in"), URL(filePath: "/in")) },
+      keep: { $0 },
+      reveal: { _ in },
+      clear: {}
+    )
+    let bringing = Bringing(folder: folder) { files, _ in
+      pasted.record(files)
+      return true
+    }
+    let fetches = Fetches(bringing: bringing, pause: ManualClock.never, elapsed: { .zero }, report: { _ in })
+    let session = ViewerSession(
+      identity: try #require(Self.identity()),
+      name: "Home",
+      store: PairedMacsStore(file: Self.file(), seal: seal),
+      clock: ManualClock(),
+      copied: { _ in },
+      offered: { fetches.offer($0, from: $1, writes: true) },
+      fetches: fetches,
+      report: { _ in },
+      dial: { _, _, _, _ async throws(LinkError) in throw .closed }
+    )
+    let (locks, report) = AsyncStream<Bool>.makeStream()
+    let posting = Posting(
+      post: { _ in },
+      show: { _ in },
+      mayControl: { true },
+      point: { _, _ in nil },
+      drop: { _, _ in false },
+      copied: { files in files ? copies.withLock { $0.popLast() } : nil },
+      again: {},
+      copy: { _ in false },
+      locks: locks,
+      finish: { report.finish() }
+    )
+    async let shared: Void? = try? HostSession.run(
+      host,
+      capturing: capturing,
+      posting: posting,
+      mayControl: true,
+      pause: ManualClock.never,
+      ended: AsyncStream { _ in },
+      told: { _ in },
+      files: copiedThere.source,
+      paceWait: { _ in }
+    )
+    async let watching: Void? = try? session.run(viewer, name: "work")
+    var sent = 0
+    func frame() {
+      sent += 1
+      output.yield(
+        EncodedFrame(
+          id: UInt32(sent),
+          generation: 1,
+          qp: 30,
+          isKey: true,
+          isSharpening: false,
+          parameterSets: [],
+          units: Data([0, 0, 0, 1, 2]),
+          capturedAt: 1,
+          encodedAt: 2
+        )
+      )
+    }
+    frame()
+    await eventually { acknowledged.withLock { $0 } >= 1 }
+    fetches.letGo(since: 0)
+    session.send(.letGo(LetGo()))
+    for _ in 0..<3 {
+      frame()
+    }
+    await eventually { pasted.last != nil }
+    #expect(pasted.last == .files([URL(filePath: "/in/report.pdf"), URL(filePath: "/in/notes")]))
+    #expect(target.node("/in/notes/a.txt") == copiedThere.node("/d/notes/a.txt"))
+    await eventually { acknowledged.withLock { $0 } >= sent }
     close()
     _ = await shared
     _ = await watching

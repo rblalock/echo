@@ -40,7 +40,15 @@ struct ViewerFilesTests {
   }
 
   private func dragged(_ chrome: ViewerChromeState, _ control: ControlLeave = .allowed) -> ViewerChromeState {
-    ViewerPresenter.files(chrome, dragging: true, getting: nil, transfer: nil, control: control)
+    ViewerPresenter.files(
+      chrome,
+      dragging: true,
+      getting: nil,
+      transfer: nil,
+      fetch: nil,
+      fetchFirst: false,
+      control: control
+    )
   }
 
   @Test("files dragged over a picture being controlled light its edge and say where they go")
@@ -128,13 +136,23 @@ struct ViewerFilesTests {
   func onlyWithPicture() {
     var locked = chrome(.controlling, control: .locked)
     let report = TransferReport(name: "a", count: 1, stage: .reading)
-    locked = ViewerPresenter.files(locked, dragging: false, getting: nil, transfer: report, control: .allowed)
+    locked = ViewerPresenter.files(
+      locked,
+      dragging: false,
+      getting: nil,
+      transfer: report,
+      fetch: nil,
+      fetchFirst: false,
+      control: .allowed
+    )
     #expect(locked.transfer == nil)
     let shown = ViewerPresenter.files(
       chrome(.controlling),
       dragging: false,
       getting: "IMG.heic",
       transfer: nil,
+      fetch: nil,
+      fetchFirst: false,
       control: .allowed
     )
     #expect(shown.transfer?.line == ViewerWords.getting("IMG.heic"))

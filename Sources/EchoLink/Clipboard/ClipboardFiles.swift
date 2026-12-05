@@ -1,7 +1,7 @@
 import Foundation
 
-/// What the viewer pasted, once it arrived whole, for this Mac's clipboard.
-enum Pasted: Equatable, Sendable {
+/// Files or a picture that came whole from the other Mac, for this Mac's clipboard.
+public enum ClipboardFiles: Equatable, Sendable {
   /// Files and folders, where they are kept.
   case files([URL])
   /// A picture's PNG bytes, which never touched the disk.

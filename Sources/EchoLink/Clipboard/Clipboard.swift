@@ -60,26 +60,24 @@ public final class Clipboard {
     seen = pasteboard.changeCount
   }
 
-  /// Puts files the other Mac pasted on the clipboard by their URLs, as a copy in Finder does: Finder pastes the
-  /// files, a terminal their paths, and an app that takes files attaches them.
-  ///
-  /// - Parameter files: The files, on this Mac.
-  /// - Returns: Whether they went on.
-  public func write(files: [URL]) -> Bool {
-    pasteboard.clearContents()
-    let written = pasteboard.writeObjects(files.map { $0 as NSURL })
-    seen = pasteboard.changeCount
-    return written
+  /// The clipboard's change count, which macOS never asks about: a copy made since one was read changes it.
+  public var count: Int {
+    pasteboard.changeCount
   }
 
-  /// Puts a picture the other Mac pasted on the clipboard as PNG, which macOS also hands as TIFF to an app that asks
-  /// for that.
+  /// Puts files or a picture from the other Mac on the clipboard: files by their URLs, as a copy in Finder does, so
+  /// Finder pastes the files, a terminal their paths, and an app that takes files attaches them; a picture as PNG,
+  /// which macOS also hands as TIFF to an app that asks for that. What is written here is never handed out.
   ///
-  /// - Parameter picture: The picture's PNG bytes.
-  /// - Returns: Whether it went on.
-  public func write(picture: Data) -> Bool {
+  /// - Parameter files: The files, on this Mac, or the picture's PNG bytes.
+  /// - Returns: Whether they went on.
+  public func write(_ files: ClipboardFiles) -> Bool {
     pasteboard.clearContents()
-    let written = pasteboard.setData(picture, forType: .png)
+    let written =
+      switch files {
+      case .files(let urls): pasteboard.writeObjects(urls.map { $0 as NSURL })
+      case .picture(let png): pasteboard.setData(png, forType: .png)
+      }
     seen = pasteboard.changeCount
     return written
   }

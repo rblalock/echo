@@ -11,20 +11,12 @@ struct DropGateTests {
 
   @Test("an offer is refused when the room is under its bytes and a gigabyte")
   func room() throws {
-    let gigabyte = Int64(DropGate.spare)
+    let gigabyte = Int64(Room.spare)
     #expect(DropGate.refusal(for: try Self.offer(bytes: 10), mayDrop: true, locked: false, room: gigabyte + 11) == nil)
     #expect(
       DropGate.refusal(for: try Self.offer(bytes: 10), mayDrop: true, locked: false, room: gigabyte + 10) == .noRoom
     )
     #expect(DropGate.refusal(for: try Self.offer(bytes: 0), mayDrop: true, locked: false, room: gigabyte) == .noRoom)
-  }
-
-  @Test("room is weighed without overflowing, whatever the numbers")
-  func overflow() {
-    #expect(!DropGate.fits(.max, in: .max))
-    #expect(DropGate.fits(UInt64(Int64.max) - DropGate.spare - 1, in: .max))
-    #expect(!DropGate.fits(0, in: -1))
-    #expect(!DropGate.fits(0, in: 0))
   }
 
   @Test("an offer is refused while the screen is locked, or from a Mac that can't control, dropped or pasted")

@@ -104,7 +104,7 @@ enum HostSession {
     copy.finish()
     await posting.finish()
     await capturing.finish()
-    landing.clear()
+    landing.folder.clear()
     throw why
   }
 

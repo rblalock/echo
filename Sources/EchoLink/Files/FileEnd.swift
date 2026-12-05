@@ -1,6 +1,6 @@
 import EchoWire
 
-/// How a transfer ended, as the sender saw it.
+/// How a transfer ended, as the Mac that started it saw it.
 public enum FileEnd: Sendable, Equatable {
   /// It arrived, and this became of it.
   case landed(FileLanding)

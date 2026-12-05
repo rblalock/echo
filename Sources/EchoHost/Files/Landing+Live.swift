@@ -1,30 +1,17 @@
-import AppKit
+import CoreGraphics
 import EchoLink
+import Foundation
 
 extension Landing {
-  /// Files that arrive in a folder of Echo's own, made as the first one comes and removed by ``clear``, and kept once
-  /// whole in Echo's kept folder.
+  /// Files that arrive in a folder of Echo's own, made as the first one comes and removed as the session ends, and kept
+  /// once whole in Echo's kept folder.
   ///
   /// - Parameters:
   ///   - folder: The session's folder, inside Echo's own in Application Support.
   ///   - kept: Echo's kept folder.
   /// - Returns: The landing.
   static func live(at folder: URL, keeping kept: URL) -> Landing {
-    let arriving = ArrivalFolder.disk(at: folder, keeping: kept)
-    return Landing(
-      room: arriving.room,
-      arrival: arriving.arrival,
-      keep: arriving.keep,
-      spot: { spot(at: $0) },
-      save: { save($0, into: $1) },
-      reveal: { items in
-        let there = items.filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
-        await MainActor.run {
-          NSWorkspace.shared.activateFileViewerSelecting(there)
-        }
-      },
-      clear: arriving.clear
-    )
+    Landing(folder: .disk(at: folder, keeping: kept), spot: { spot(at: $0) }, save: { save($0, into: $1) })
   }
 
   // The window at the point, as the window server lists them front to back: one of Echo's own; the desktop, below

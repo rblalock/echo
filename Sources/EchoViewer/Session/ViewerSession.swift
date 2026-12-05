@@ -28,7 +28,9 @@ public actor ViewerSession {
   private let store: PairedMacsStore
   private let report: @Sendable (ViewerState) -> Void
   private let copied: @Sendable (ClipboardText) -> Void
+  private let offered: @Sendable (FilesOffered, Fetches.Session) -> Void
   private let transfers: Transfers?
+  private let fetches: Fetches?
   private let dial: Dial
   private let clock: any Clock<Duration>
   // Time since the session was made, on its clock: when the last clock reply came, and so silence, are told by it.
@@ -53,6 +55,8 @@ public actor ViewerSession {
   private var lastReply: Duration = .zero
   private var wakefulness = Wakefulness(pictureVisible: true)
   private var awake: (any NSObjectProtocol)?
+  // This session's turn at fetching, which its offers go up with.
+  private var fetching: Fetches.Session?
 
   /// Creates a session, not yet connected.
   ///
@@ -61,14 +65,19 @@ public actor ViewerSession {
   ///   - name: This Mac's name.
   ///   - store: The paired Macs, where the Mac is remembered once in.
   ///   - copied: Called with text copied on the shared Mac, on no particular thread.
+  ///   - offered: Called with files or a picture copied on the shared Mac, offered as this Mac let go, and the
+  ///     session's turn at fetching, on no particular thread.
   ///   - transfers: The visit's dropped files, sent on this session's link while it lasts.
+  ///   - fetches: The visit's fetches of what the shared Mac offers, made on this session's link while it lasts.
   ///   - report: Called as the connection moves on, on no particular thread.
   public init(
     identity: Identity,
     name: String,
     store: PairedMacsStore,
     copied: @escaping @Sendable (ClipboardText) -> Void,
+    offered: @escaping @Sendable (FilesOffered, Fetches.Session) -> Void = { _, _ in },
     transfers: Transfers? = nil,
+    fetches: Fetches? = nil,
     report: @escaping @Sendable (ViewerState) -> Void
   ) {
     self.init(
@@ -77,7 +86,9 @@ public actor ViewerSession {
       store: store,
       clock: ContinuousClock(),
       copied: copied,
+      offered: offered,
       transfers: transfers,
+      fetches: fetches,
       report: report
     ) {
       address,
@@ -94,7 +105,9 @@ public actor ViewerSession {
     store: PairedMacsStore,
     clock: any Clock<Duration>,
     copied: @escaping @Sendable (ClipboardText) -> Void,
+    offered: @escaping @Sendable (FilesOffered, Fetches.Session) -> Void = { _, _ in },
     transfers: Transfers? = nil,
+    fetches: Fetches? = nil,
     report: @escaping @Sendable (ViewerState) -> Void,
     dial: @escaping Dial
   ) {
@@ -105,7 +118,9 @@ public actor ViewerSession {
     elapsed = Self.elapsed(on: clock)
     self.report = report
     self.copied = copied
+    self.offered = offered
     self.transfers = transfers
+    self.fetches = fetches
     self.dial = dial
     (viewports, resizing) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     (sights, sighted) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -241,11 +256,17 @@ public actor ViewerSession {
     let arrivals = arrivals
     let clock = clock
     let transfers = transfers
+    let fetches = fetches
     do {
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { try await self.control(link) }
         if let transfers {
           group.addTask { await transfers.serve(link) }
+        }
+        if let fetches {
+          let session = fetches.begin()
+          fetching = session
+          group.addTask { await fetches.serve(link, as: session) }
         }
         group.addTask { try await Self.probe(link, every: clock) }
         group.addTask {
@@ -353,7 +374,12 @@ public actor ViewerSession {
         watching?.pictureStarted(started)
       case .clipboard(let text):
         copied(text)
-      default:
+      case .filesOffered(let files):
+        if let fetching {
+          offered(files, fetching)
+        }
+      // Pairing ends before the session starts, and what only a viewer sends was refused above.
+      case .hello, .welcome, .pairCommit, .pairValue, .pairReveal, .pairResult, .viewport, .keyFrameRequest:
         break
       }
       publish()

@@ -24,7 +24,7 @@ final class FakeHands: Sendable {
   /// Whether the place under a posted drop takes it.
   let takesDrops = Mutex(false)
   /// What each paste put on the clipboard, in turn.
-  let pasted = Mutex<[Pasted]>([])
+  let pasted = Mutex<[ClipboardFiles]>([])
   /// Whether the clipboard takes what is pasted.
   let takesPastes = Mutex(true)
   private let report: AsyncStream<Bool>.Continuation

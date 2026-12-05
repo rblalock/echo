@@ -37,7 +37,7 @@ enum Arrivals {
     arrived: @Sendable (String, Int) async -> Void
   ) async {
     // A picture is held in memory: no folder is made for it, and the disk's room isn't its limit.
-    let room = offer.purpose == .pastedPicture ? nil : landing.room()
+    let room = offer.purpose == .pastedPicture ? nil : landing.folder.room()
     if let refusal = DropGate.refusal(for: offer, mayDrop: gate.isAllowed, locked: gate.isLocked, room: room) {
       Log.files.notice("A transfer was refused: \(String(describing: refusal), privacy: .public)")
       try? await stream.send(.refuse(refusal))
@@ -62,7 +62,7 @@ enum Arrivals {
     // What is under the point now, as the person let go there, before the bytes take their time.
     let point = await posting.point(offer.x, offer.y)
     let spot = point.map(landing.spot)
-    guard let arrival = landing.arrival() else {
+    guard let arrival = landing.folder.arrival() else {
       try? await stream.send(.refuse(.cantUseFolder))
       return
     }
@@ -80,7 +80,7 @@ enum Arrivals {
       return
     }
     // Out of the session's folder before anything is handed over: an app that takes a drop holds only its path.
-    let items = landing.keep(roots.map { arrival.folder.appending(path: $0) })
+    let items = landing.folder.keep(roots.map { arrival.folder.appending(path: $0) })
     let (outcome, name) = await place(items, first, spot: spot, point: point, landing, posting, gate)
     Log.files.notice("A transfer arrived: \(String(describing: outcome), privacy: .public)")
     try? await stream.send(.landed(FileLanding(outcome: outcome, name: name)))
@@ -143,15 +143,15 @@ enum Arrivals {
   private static func into(
     _ offer: FileOffer,
     _ landing: Landing
-  ) -> (store: FileStore, pasted: @Sendable ([String]) -> Pasted?)? {
+  ) -> (store: FileStore, pasted: @Sendable ([String]) -> ClipboardFiles?)? {
     guard offer.purpose == .pastedFiles else {
       let picture = HeldPicture(expecting: offer.bytes)
       return (picture.store, { _ in HeldPicture.isPNG(picture.bytes) ? .picture(picture.bytes) : nil })
     }
-    guard let arrival = landing.arrival() else {
+    guard let arrival = landing.folder.arrival() else {
       return nil
     }
-    return (arrival.store, { roots in .files(landing.keep(roots.map { arrival.folder.appending(path: $0) })) })
+    return (arrival.store, { roots in .files(landing.folder.keep(roots.map { arrival.folder.appending(path: $0) })) })
   }
 
   // Dropped where the viewer let go, else saved into the folder there, else shown where it arrived.
@@ -183,7 +183,7 @@ enum Arrivals {
     if case .save(let folder) = placement, let saved = landing.save(items, folder) {
       return (.saved, saved)
     }
-    await landing.reveal(items)
+    await landing.folder.reveal(items)
     return (.shown, first)
   }
 }

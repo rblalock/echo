@@ -151,4 +151,14 @@ struct VisitStateTests {
     state.again()
     #expect(!state.onStage)
   }
+
+  @Test("files copied there that couldn't be read are said once, as the clipboard note is")
+  func filesNote() {
+    var state = VisitState()
+    var unreadable = watching(first)
+    _ = state.connected(unreadable)
+    unreadable.note(.filesUnreadable)
+    #expect(state.connected(unreadable).notes.files)
+    #expect(!state.connected(unreadable).notes.files)
+  }
 }

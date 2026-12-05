@@ -15,12 +15,16 @@ import Observation
 final class ViewerController {
   // A last copy made there arrives after the let go a disconnect sends, within this.
   private static let lastCopy = Duration.milliseconds(500)
+  // A copy that came by itself as the visit was left is let finish within this from leaving: the most that comes by
+  // itself, 32 MiB, at the 1.1 MB/s measured over the internet.
+  private static let lastFetch = Duration.seconds(30)
   // Long enough for a let go already handed over to leave the Mac before the link closes.
   private static let letGoGoes = Duration.milliseconds(100)
 
   private enum Update {
     case state(ViewerState)
     case copied(ClipboardText)
+    case offered(FilesOffered, Fetches.Session)
   }
 
   private struct Visit {
@@ -46,6 +50,7 @@ final class ViewerController {
   @ObservationIgnored private let thisMac: ThisMac
   @ObservationIgnored private let preferences: Preferences
   @ObservationIgnored private let rule: ReconnectRule
+  @ObservationIgnored private let arriving: () -> ArrivalFolder
   @ObservationIgnored private let onChange: () -> Void
   @ObservationIgnored private let download: () -> Void
   @ObservationIgnored private let present: () -> Void
@@ -87,6 +92,7 @@ final class ViewerController {
   ///   - preferences: Whether the stats show at first, and whether system shortcuts go to the other Mac.
   ///   - pane: The picture and what sits on it, which every visit uses in turn.
   ///   - rule: When a dropped link is tried again.
+  ///   - arriving: A folder for one visit's brought files, where they arrive and are kept.
   ///   - present: Brings the main window forward, where a visit shows.
   ///   - download: Opens the page Echo's update is downloaded from.
   ///   - onChange: Called after a visit moves on, so the paired Macs can be read again.
@@ -95,6 +101,7 @@ final class ViewerController {
     preferences: Preferences,
     pane: PicturePane,
     rule: ReconnectRule = ReconnectRule(),
+    arriving: @escaping () -> ArrivalFolder = { .refusing },
     present: @escaping () -> Void,
     download: @escaping () -> Void,
     onChange: @escaping () -> Void
@@ -103,6 +110,7 @@ final class ViewerController {
     self.preferences = preferences
     self.pane = pane
     self.rule = rule
+    self.arriving = arriving
     self.present = present
     self.download = download
     self.onChange = onChange
@@ -144,11 +152,15 @@ final class ViewerController {
     visiting = address
     // A new visit starts from nothing of the last: watching, fitted and drawing.
     state = VisitState(showsStats: preferences.showStats)
-    let files = VisitFiles { [weak self] in
-      self.map { ViewerPresenter.takesDrops($0.current) } ?? false
-    } changed: { [weak self] in
-      self?.redraw()
+    let serial = visits
+    let bringing = Bringing(folder: arriving()) { [weak self] files, since in
+      await self?.place(files, since: since, from: serial) ?? false
     }
+    let files = VisitFiles(
+      takesDrops: { [weak self] in self.map { ViewerPresenter.takesDrops($0.current) } ?? false },
+      bringing: bringing,
+      changed: { [weak self] in self?.redraw() }
+    )
     files.covered = covered
     self.files = files
     connects += 1
@@ -156,9 +168,12 @@ final class ViewerController {
     // Input reaches only the visit it was made for, so a late send from one left behind never reaches the next.
     let input = ViewerInput(
       pasting: { [transfers = files.transfers] in await VisitFiles.paste($0, on: transfers) },
-      send: { [weak self] message in
+      send: { [weak self, fetches = files.fetches] message in
         guard let self, self.connects == opened else {
           return
+        }
+        if case .letGo = message {
+          fetches.letGo(since: self.input?.count ?? 0)
         }
         self.session?.send(message)
       }
@@ -289,10 +304,21 @@ final class ViewerController {
     let task = task
     leaving = state.tookControl ? visit?.serial : nil
     let left = leaving
-    // Unstructured: the old session ends a moment later; a new visit doesn't wait for it.
+    let (fetches, folder) = (files?.fetches, files?.folder)
+    fetches?.leave()
+    // Unstructured: the old session ends a moment later, or once a copy that came by itself has come; a new visit
+    // doesn't wait for it.
     Task { [weak self] in
       try? await Task.sleep(for: Self.lastCopy)
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await fetches?.settled() }
+        group.addTask { try? await Task.sleep(for: Self.lastFetch - Self.lastCopy) }
+        await group.next()
+        group.cancelAll()
+      }
       task?.cancel()
+      await task?.value
+      folder?.clear()
       if self?.leaving == left {
         self?.leaving = nil
       }
@@ -383,6 +409,8 @@ final class ViewerController {
       download()
     case .cancelTransfer:
       files?.cancel()
+    case .bringFiles:
+      files?.bring(since: input?.count ?? 0)
     }
   }
 
@@ -498,9 +526,13 @@ final class ViewerController {
       name: thisMac.name,
       store: thisMac.store,
       copied: { report.yield(.copied($0)) },
+      offered: { report.yield(.offered($0, $1)) },
       transfers: files?.transfers,
+      fetches: files?.fetches,
       report: { report.yield(.state($0)) }
     )
+    // Kept for the visit's whole attempt, so an offer that comes as it is left still reaches its fetches.
+    let fetches = files?.fetches
     self.session = session
     session.showStats(state.showsStats)
     session.showPicture(state.pictureVisible)
@@ -530,6 +562,9 @@ final class ViewerController {
           continue
         }
         input?.write(text)
+      case .offered(let offered, let session):
+        let writes = state.writesCopy(current: self.visit?.serial == visit.serial, justLeft: leaving == visit.serial)
+        fetches?.offer(offered, from: session, writes: writes)
       }
     }
     let ended = await running
@@ -564,15 +599,18 @@ final class ViewerController {
       connection = .opening(visit.address)
     case .connected(let watching):
       let wasOnStage = state.onStage
-      let (ask, clipboardNote) = state.connected(watching)
+      let (ask, notes) = state.connected(watching)
       if state.onStage, !wasOnStage {
         preferences.lastOpened[ListedMac.choiceID(key: visit.key, address: visit.address)] = .now
       }
       if let ask {
         show(ask)
       }
-      if clipboardNote {
+      if notes.clipboard {
         showNote(ViewerWords.clipboardNotAllowed(visit.name))
+      }
+      if notes.files {
+        showNote(ViewerWords.filesUnreadable(visit.name))
       }
       connection = watching.display == nil ? .opening(visit.address) : .idle
     }
@@ -596,6 +634,16 @@ final class ViewerController {
     visiting = nil
     redraw()
     onChange()
+  }
+
+  // What came from the other Mac goes on this Mac's clipboard only from the visit it came in, or the one just left,
+  // while that visit may write there, and only when nothing was copied here since the clipboard read `since`.
+  private func place(_ files: ClipboardFiles, since: Int, from serial: Int) -> Bool {
+    let writes = state.writesCopy(current: visit?.serial == serial, justLeft: leaving == serial)
+    guard writes, let input, input.count == since else {
+      return false
+    }
+    return input.write(files)
   }
 
   private func showNote(_ note: String) {
@@ -662,6 +710,8 @@ final class ViewerController {
       dragging: files?.dragging ?? false,
       getting: files?.getting,
       transfer: files?.transfer,
+      fetch: files?.fetch,
+      fetchFirst: files?.fetchFirst ?? false,
       control: state.watched?.control ?? .allowed
     )
   }

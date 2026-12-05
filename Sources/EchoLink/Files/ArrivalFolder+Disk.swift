@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 extension ArrivalFolder {
   // Only the person here may look in what is arriving.
@@ -35,6 +35,12 @@ extension ArrivalFolder {
         return (FileStore.disk(at: arrival), arrival)
       },
       keep: { KeptFolder.keep($0, in: kept, now: .now) },
+      reveal: { items in
+        let there = items.filter { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+        await MainActor.run {
+          NSWorkspace.shared.activateFileViewerSelecting(there)
+        }
+      },
       clear: {
         try? FileManager.default.removeItem(at: folder)
         KeptFolder.prune(kept, now: .now)

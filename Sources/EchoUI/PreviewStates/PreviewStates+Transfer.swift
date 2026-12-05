@@ -35,6 +35,21 @@
       cancel: "Cancel",
       mark: .going
     )
+    static let offeredToBring = TransferState(
+      line: "movie.mov on Studio is 1.2 GB.",
+      detail: "Too big to bring along.",
+      action: "Bring",
+      cancel: "Cancel",
+      mark: .offered
+    )
+    static let gettingCopy = TransferState(
+      line: "Getting report.pdf from Studio…",
+      progress: 0.4,
+      percent: "40%",
+      cancel: "Cancel",
+      mark: .going
+    )
+    static let copiedFrom = TransferState(line: "Copied from Studio. Press ⌘V to paste.", mark: .done)
     static let transferFailed = TransferState(
       line: "The connection dropped. report.pdf wasn't sent.",
       mark: .problem

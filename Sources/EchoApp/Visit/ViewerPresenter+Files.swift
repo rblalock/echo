@@ -4,9 +4,9 @@ import EchoViewer
 import EchoWire
 import Foundation
 
-/// A visit's files: the lit edge and its note while files are dragged over the picture, and the transfer chip while
-/// they go and for a moment after; for a paste, only once its ⌘V stopped waiting for it, and not at all when it was
-/// pasted in time.
+/// A visit's files: the lit edge and its note while files are dragged over the picture, and the card while they go and
+/// for a moment after; for a paste, only once its ⌘V stopped waiting for it, and not at all when it was pasted in time.
+/// The one card shows whichever of a transfer and a fetch began last.
 extension ViewerPresenter {
   /// Whether files dragged over the picture would go: only while controlling a picture the other Mac shows, as a
   /// click would, whether or not the window is in front, as a drag is the person's own act.
@@ -24,6 +24,8 @@ extension ViewerPresenter {
   ///   - dragging: Whether files are being dragged over the picture.
   ///   - getting: The first promised file's name while an app still hands them over.
   ///   - transfer: The transfer under way, or how the last one ended while that shows.
+  ///   - fetch: The offer or fetch shown, or how the last one ended while that shows.
+  ///   - fetchFirst: Whether the fetch began after the transfer.
   ///   - control: Whether the other Mac lets this one control it.
   /// - Returns: The chrome.
   static func files(
@@ -31,6 +33,8 @@ extension ViewerPresenter {
     dragging: Bool,
     getting: String?,
     transfer: TransferReport?,
+    fetch: FetchReport?,
+    fetchFirst: Bool,
     control: ControlLeave
   ) -> ViewerChromeState {
     var state = chrome
@@ -44,10 +48,27 @@ extension ViewerPresenter {
     }
     if let getting {
       state.transfer = TransferState(line: ViewerWords.getting(getting), mark: .going)
+    } else if let fetch, showsFetch(transfer: transfer, fetch: fetch, fetchFirst: fetchFirst) {
+      state.transfer = Self.fetch(fetch, from: chrome.name, control: control)
     } else if let transfer, shows(transfer) {
       state.transfer = Self.transfer(transfer, to: chrome.name, control: control)
     }
     return state
+  }
+
+  /// Whether the one card shows the fetch rather than the transfer: the one that began last, or the fetch when the
+  /// transfer shows nothing.
+  ///
+  /// - Parameters:
+  ///   - transfer: The transfer under way, or how the last one ended while that shows.
+  ///   - fetch: The offer or fetch shown, or how the last one ended while that shows.
+  ///   - fetchFirst: Whether the fetch began after the transfer.
+  /// - Returns: Whether the fetch shows.
+  static func showsFetch(transfer: TransferReport?, fetch: FetchReport?, fetchFirst: Bool) -> Bool {
+    guard fetch != nil else {
+      return false
+    }
+    return fetchFirst || !(transfer.map(shows) ?? false)
   }
 
   /// Whether a transfer shows its chip: a paste not while its ⌘V waits for it, as the paste itself shows how it went,
@@ -102,7 +123,7 @@ extension ViewerPresenter {
     }
   }
 
-  private static let percentScale = 100
+  static let percentScale = 100
 
   private static func ended(
     _ end: FileEnd,

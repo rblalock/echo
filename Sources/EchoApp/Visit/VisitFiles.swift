@@ -3,8 +3,9 @@ import EchoLink
 import EchoUI
 import EchoViewer
 
-/// A visit's files: those dropped on its picture and those it pastes, sent on each of its sessions' links in turn, and
-/// how each transfer goes, shown as it moves on. Made fresh for each visit, so nothing of one reaches the next.
+/// A visit's files: those dropped on its picture and those it pastes, sent on each of its sessions' links in turn,
+/// those copied on the other Mac and brought here, and how each goes, shown as it moves on. One card shows whichever of
+/// a transfer and a fetch began last. Made fresh for each visit, so nothing of one reaches the next.
 @MainActor
 final class VisitFiles {
   // Each drop goes one way: as files here, or as promises an app keeps until it hands them over.
@@ -13,14 +14,30 @@ final class VisitFiles {
     case promised([NSFilePromiseReceiver])
   }
 
+  // What moved on: a transfer going there, or files coming here.
+  private enum Moved {
+    case transfer(TransferReport)
+    case fetch(FetchReport?)
+  }
+
   /// The visit's transfers, which each of its sessions sends on.
   let transfers: Transfers
+  /// The visit's fetches of what the other Mac offers, which each of its sessions makes.
+  let fetches: Fetches
+  /// Where what the visit brings arrives and is kept, cleared once the visit's last fetch is done.
+  let folder: ArrivalFolder
   /// Whether files are being dragged over the picture now.
   private(set) var dragging = false
   /// The first promised file's name, while an app still hands over the files dropped from it.
   private(set) var getting: String?
   /// The transfer under way, or how the last one ended, for a moment.
   private(set) var transfer: TransferReport?
+  /// The offer or fetch shown, once it has gone long enough to show, or how the last one ended, for a moment.
+  var fetch: FetchReport? {
+    fetchShown ? fetched : nil
+  }
+  /// Whether the card shows the fetch rather than the transfer: whichever began last.
+  private(set) var fetchFirst = false
   /// Whether the sidebar or the switch prompt is over the picture, or the window is changing Space, when nothing
   /// dragged there is the picture's.
   var covered = false
@@ -29,24 +46,34 @@ final class VisitFiles {
 
   private let takesDrops: () -> Bool
   private let changed: () -> Void
+  private var fetched: FetchReport?
+  private var fetchShown = false
   private var following: Task<Void, Never>?
   private var endShown: Task<Void, Never>?
+  private var fetchWait: Task<Void, Never>?
+  private var fetchEndShown: Task<Void, Never>?
   private var ended = false
 
-  /// Creates the visit's files and follows its transfers.
+  /// Creates the visit's files and follows its transfers and fetches.
   ///
   /// - Parameters:
   ///   - takesDrops: Whether the picture takes files now, as while controlling it.
+  ///   - bringing: Where files brought from the other Mac arrive and go.
   ///   - changed: Called whenever what the window shows of them changed.
-  init(takesDrops: @escaping () -> Bool, changed: @escaping () -> Void) {
-    let (reports, report) = AsyncStream<TransferReport>.makeStream()
-    transfers = Transfers { report.yield($0) }
+  init(takesDrops: @escaping () -> Bool, bringing: Bringing, changed: @escaping () -> Void) {
+    let (moves, move) = AsyncStream<Moved>.makeStream()
+    transfers = Transfers { move.yield(.transfer($0)) }
+    fetches = Fetches(bringing: bringing) { move.yield(.fetch($0)) }
+    folder = bringing.folder
     self.takesDrops = takesDrops
     self.changed = changed
-    // Unstructured: follows the visit's transfers in order; cancelled as the visit ends.
+    // Unstructured: follows the visit's transfers and fetches in order; cancelled as the visit ends.
     following = Task { [weak self] in
-      for await shown in reports {
-        self?.transferred(shown)
+      for await moved in moves {
+        switch moved {
+        case .transfer(let shown): self?.transferred(shown)
+        case .fetch(let shown): self?.fetched(shown)
+        }
       }
     }
   }
@@ -104,16 +131,29 @@ final class VisitFiles {
     }
   }
 
-  /// Cancels the transfer under way.
+  /// Cancels whichever the card shows: the transfer under way, or the fetch, or puts away files waiting for Bring.
   func cancel() {
-    transfers.cancel()
+    if ViewerPresenter.showsFetch(transfer: transfer, fetch: fetch, fetchFirst: fetchFirst) {
+      fetches.cancel()
+    } else {
+      transfers.cancel()
+    }
   }
 
-  /// The visit ended: nothing more of its transfers shows, and files still being handed over are let go.
+  /// Brings the files waiting for Bring.
+  ///
+  /// - Parameter since: This Mac's clipboard's change count now.
+  func bring(since: Int) {
+    fetches.bring(since: since)
+  }
+
+  /// The visit ended: nothing more of its transfers and fetches shows, and files still being handed over are let go.
   func end() {
     ended = true
     following?.cancel()
     endShown?.cancel()
+    fetchWait?.cancel()
+    fetchEndShown?.cancel()
   }
 
   // Waits for the app to hand the files over, then sends them, unless the visit ended or the picture stopped taking
@@ -164,6 +204,9 @@ final class VisitFiles {
       changed()
       return
     }
+    if case .reading = report.stage {
+      fetchFirst = false
+    }
     if case .ended = report.stage {
       // Unstructured: clears how the transfer ended after a moment; cancelled by the next report or the visit's end.
       endShown = Task { [weak self] in
@@ -171,6 +214,47 @@ final class VisitFiles {
           return
         }
         self.transfer = nil
+        self.changed()
+      }
+    }
+    changed()
+  }
+
+  // An offer or a fetch moved on. One that begins takes the card; coming, it shows only after a moment, while waiting
+  // for Bring, and how it ended, show at once, the end for a few seconds, unless another begins.
+  private func fetched(_ report: FetchReport?) {
+    // A new one begins with waiting for Bring, coming, or a picture too big to bring, after none or one that is over.
+    let began = (fetched?.isOver ?? true) && report.map { !$0.isOver || $0.stage == .tooBig } ?? false
+    fetched = report
+    fetchEndShown?.cancel()
+    if began {
+      fetchFirst = true
+    }
+    switch report?.stage {
+    case .getting where began:
+      fetchShown = false
+      fetchWait?.cancel()
+      // Unstructured: shows the card once the fetch has gone a moment; cancelled by the next fetch or the visit's end.
+      fetchWait = Task { [weak self] in
+        guard (try? await Task.sleep(for: Motion.fetchDelay)) != nil, let self else {
+          return
+        }
+        self.fetchShown = true
+        self.changed()
+      }
+    case .asking, .tooBig, .leftOffClipboard, .ended:
+      fetchWait?.cancel()
+      fetchShown = true
+    case .getting, nil:
+      break
+    }
+    if report?.isOver == true {
+      // Unstructured: clears how the fetch ended after a moment; cancelled by the next report or the visit's end.
+      fetchEndShown = Task { [weak self] in
+        guard (try? await Task.sleep(for: Motion.passingNote)) != nil, let self else {
+          return
+        }
+        self.fetched = nil
         self.changed()
       }
     }

@@ -160,4 +160,17 @@ final class ViewerInput {
   func write(_ text: ClipboardText) {
     clipboard.write(text)
   }
+
+  /// Puts files or a picture brought from the shared Mac on this Mac's clipboard; never sent back with a ⌘V.
+  ///
+  /// - Parameter files: The files, where they are kept, or the picture's PNG bytes.
+  /// - Returns: Whether they went on.
+  func write(_ files: ClipboardFiles) -> Bool {
+    clipboard.write(files)
+  }
+
+  /// This Mac's clipboard's change count, which tells a copy made here since.
+  var count: Int {
+    clipboard.count
+  }
 }

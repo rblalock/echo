@@ -31,12 +31,7 @@ extension Posting {
       drop: { files, point in await poster?.drop(files, at: point) ?? false },
       copied: { files in await clipboard.copied(asking: false, files: files) },
       again: { await clipboard.again() },
-      copy: { pasted in
-        switch pasted {
-        case .files(let files): await clipboard.write(files: files)
-        case .picture(let picture): await clipboard.write(picture: picture)
-        }
-      },
+      copy: { pasted in await clipboard.write(pasted) },
       locks: locks,
       finish: {
         watch.stop()
