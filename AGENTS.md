@@ -26,7 +26,7 @@ Four things decide every change, in this order when they conflict:
 
 ## Structure
 
-- One Swift package, `app/Package.swift`, one target per responsibility, each library target on one line.
+- One Swift package, `Package.swift`, one target per responsibility, each library target on one line.
   Levels: `EchoWire` and `EchoUI` are level 0. `EchoLink` is level 1, on Wire.
   `EchoHost` and `EchoViewer` are level 2, on Wire and Link. `EchoApp` is level 3. A target
   depends only on lower levels; Host and Viewer never on each other; only the app and the icon tool use
@@ -39,7 +39,7 @@ Four things decide every change, in this order when they conflict:
   picture's pane in the app, terminal input and drawing in the terminal. A front end draws through `EchoViewer`'s
   `PictureSink` and sends `EchoWire`'s input messages, so nothing below level 3 knows which one it serves.
 - `EchoWire` is pure: no IO, no framework but Foundation. A change to a message's bytes raises the
-  version, writes its fixtures into `app/Tests/EchoWireTests/Fixtures/` (by `internal/fixtures/wire/make-v3.py` or
+  version, writes its fixtures into `Tests/EchoWireTests/Fixtures/` (by `internal/fixtures/wire/make-v3.py` or
   its successor, from `internal/docs/wire.md` alone), and updates `internal/docs/wire.md`, in the same change. What
   `internal/docs/wire.md` lists under "Never changing" never changes.
 - A value that can't go on the wire can't be made: messages check their fields when they are built.
@@ -134,9 +134,9 @@ A new rule joins `rules.sh` with a case in its self-test.
 Without `internal/`, run the same checks but the rules:
 
 ```sh
-swift test --package-path app
-swift build -c release --package-path app -Xswiftc -warnings-as-errors
-swift format lint --strict -rs app/Sources app/Tests app/Package.swift
+swift test
+swift build -c release -Xswiftc -warnings-as-errors
+swift format lint --strict -rs Sources Tests Package.swift
 ```
 
 Unit checks are not proof. A change a person can see or feel is run between two Macs before it is called done, and a

@@ -36,10 +36,10 @@ jobs:
           swift --version
       - name: format
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: swift format lint --strict -rs app/Sources app/Tests app/Package.swift
+        run: swift format lint --strict -rs Sources Tests Package.swift
       - name: tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: swift test --package-path app
+        run: swift test
       - name: release build
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
-        run: swift build -c release --package-path app -Xswiftc -warnings-as-errors
+        run: swift build -c release -Xswiftc -warnings-as-errors
