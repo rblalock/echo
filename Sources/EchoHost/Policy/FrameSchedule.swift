@@ -129,7 +129,9 @@ struct FrameSchedule {
     let rate = pacer.link.bytesPerSecond
     if let changed = waiting {
       let area = keyNext ? pixels : changed
-      let qp = quality.qp(changed: area, bytesPerSecond: rate)
+      let qp =
+        keyNext
+        ? quality.keyQP(pixels: pixels, bytesPerSecond: rate) : quality.qp(changed: changed, bytesPerSecond: rate)
       guard pacer.mayEncode(quality.predicted(changed: area, qp: qp), at: now) else {
         return .wait(until: pacer.nextOverdue(after: now))
       }

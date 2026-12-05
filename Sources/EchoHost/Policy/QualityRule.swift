@@ -9,6 +9,10 @@ import Foundation
 struct QualityRule {
   static let finest: UInt8 = 18
   static let coarsest: UInt8 = 44
+  // A key frame that wouldn't fit its slot even at 44 goes coarser, to the codec's own limit, so a slow link queues
+  // about half as much of it: the codec probe's key frame of a dense 3456×2234 screen cost 221 KB at QP 42 and 115 KB
+  // at 48. Sharpening brings it sharp once the picture is still.
+  static let keyCoarsest: UInt8 = 51
   // One slot at 60 Hz: a frame that fits arrives within a frame's time at the link's rate. Replayed against modelled
   // links, 30 Hz slots held a link-limited scroll to about 31 frames a second, 60 Hz slots to about 51, a little
   // coarser.
@@ -50,6 +54,23 @@ struct QualityRule {
     let budget = Double(bytesPerSecond) / Self.slotsPerSecond
     let range = Self.finest...Self.coarsest
     return range.first { predicted(changed: changed, qp: $0) <= budget } ?? Self.coarsest
+  }
+
+  /// The quantizer for a key frame: as for a whole new picture, but past ``coarsest`` up to ``keyCoarsest`` when even
+  /// that wouldn't fit a slot.
+  ///
+  /// - Parameters:
+  ///   - pixels: The picture's size in pixels.
+  ///   - bytesPerSecond: The link's rate.
+  /// - Returns: The quantizer.
+  func keyQP(pixels: Int, bytesPerSecond: Int) -> UInt8 {
+    let qp = qp(changed: pixels, bytesPerSecond: bytesPerSecond)
+    guard qp == Self.coarsest else {
+      return qp
+    }
+    let budget = Double(bytesPerSecond) / Self.slotsPerSecond
+    let range = Self.coarsest...Self.keyCoarsest
+    return range.first { predicted(changed: pixels, qp: $0) <= budget } ?? Self.keyCoarsest
   }
 
   /// The predicted size of a picture.

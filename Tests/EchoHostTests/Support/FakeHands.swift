@@ -29,10 +29,28 @@ final class FakeHands: Sendable {
   let takesPastes = Mutex(true)
   private let report: AsyncStream<Bool>.Continuation
   private let locks: AsyncStream<Bool>
+  /// How many times letting go began.
+  let finishing = Mutex(0)
+  // Letting go waits until `letFinish()` while held, as a poster with orders still queued does.
+  private let held: Mutex<(on: Bool, waiting: [CheckedContinuation<Void, Never>])>
 
-  init(allowed: Bool = true) {
+  /// Hands that may post, or not, and whose letting go waits for ``letFinish()`` when `holdsFinish`.
+  init(allowed: Bool = true, holdsFinish: Bool = false) {
     self.allowed = Mutex(allowed)
+    held = Mutex((holdsFinish, []))
     (locks, report) = AsyncStream.makeStream()
+  }
+
+  /// Lets every letting go waiting, and any later, finish.
+  func letFinish() {
+    let waiting = held.withLock { held in
+      held.on = false
+      defer { held.waiting = [] }
+      return held.waiting
+    }
+    for continuation in waiting {
+      continuation.resume()
+    }
   }
 
   var posting: Posting {
@@ -64,6 +82,19 @@ final class FakeHands: Sendable {
       },
       locks: locks,
       finish: {
+        self.finishing.withLock { $0 += 1 }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+          let goes = self.held.withLock { held in
+            guard held.on else {
+              return true
+            }
+            held.waiting.append(continuation)
+            return false
+          }
+          if goes {
+            continuation.resume()
+          }
+        }
         self.finished.withLock { $0 = true }
         self.report.finish()
       }

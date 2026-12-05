@@ -24,7 +24,8 @@ public actor ViewerSession {
   static let probeInterval = Duration.milliseconds(50)
   // The stats overlay counts in whole seconds.
   static let statsInterval = Duration.seconds(1)
-  // What QUIC believes of the path is logged this often, in stats ticks, so the state before any stall is on record.
+  // What QUIC believes of the path is read each stats tick, and logged this often, so the state before any stall is on
+  // record.
   static let healthEvery = 10
   // Silence is judged four times a second, against the thresholds of ``StallRule``.
   static let silenceCheck = Duration.milliseconds(250)
@@ -52,10 +53,11 @@ public actor ViewerSession {
   // picture that comes back is drawn again.
   private let sights: AsyncStream<Bool>
   private let sighted: AsyncStream<Bool>.Continuation
-  // Asks for what QUIC believes of the path to be logged, in a task of its own, so a slow report never holds the
-  // silence check up.
-  private let healthAsks: AsyncStream<Void>
-  private let askHealth: AsyncStream<Void>.Continuation
+  // Asks for what QUIC believes of the path, read in a task of its own so a slow report never holds the silence check
+  // up: each second for the refresh rule, and logged when asked so. An ask that comes while a read is out replaces the
+  // one waiting, so reads never pile up on a stuck link; a log asked for then may give way to the next second's read.
+  private let healthAsks: AsyncStream<Bool>
+  private let askHealth: AsyncStream<Bool>.Continuation
   private let outbox = InputOutbox()
   private var watching: Watching?
   private var published: Watching?
@@ -69,6 +71,7 @@ public actor ViewerSession {
   private var fetching: Fetches.Session?
   private var silences = SilenceLog()
   private var stall = StallRule()
+  private var refresh = RefreshRule()
   // Whether the link stayed silent past every standby and was given up, or a standby took over from it.
   private var givenUp = false
   // The standby that took over, once one has: never overtaken by giving up, and never lost however the session ends.
@@ -378,14 +381,14 @@ public actor ViewerSession {
           while (try? await clock.sleep(for: Self.statsInterval)) != nil {
             await self.publishStats()
             ticks += 1
-            if ticks.isMultiple(of: Self.healthEvery) {
-              askHealth.yield()
-            }
+            askHealth.yield(ticks.isMultiple(of: Self.healthEvery))
           }
         }
         add {
-          for await _ in healthAsks {
-            await Self.logHealth(of: link)
+          // One read at a time: a report that never comes holds the connection until Network answers, so reads asked
+          // meanwhile are skipped rather than piled up, the newest kept.
+          for await logged in healthAsks {
+            await self.read(await link.health(), logged: logged)
           }
         }
         add {
@@ -472,6 +475,16 @@ public actor ViewerSession {
     }
   }
 
+  // A reading of the link: logged when asked, and judged by the refresh rule, whose finding is only logged for now.
+  private func read(_ health: LinkHealth?, logged: Bool) {
+    if logged, let health {
+      Log.viewing.notice("Link: \(health.logLine, privacy: .public)")
+    }
+    if refresh.read(health, at: elapsed()), let health {
+      Log.viewing.notice("The link looks poisoned, a refresh would go now: \(health.logLine, privacy: .public)")
+    }
+  }
+
   private static func logHealth(of link: Link) async {
     if let health = await link.health() {
       Log.viewing.notice("Link: \(health.logLine, privacy: .public)")
@@ -495,7 +508,7 @@ public actor ViewerSession {
         let now = elapsed()
         if let line = silences.replied(after: lastReply, at: now, arrived: arrivals.total) {
           Log.viewing.notice("\(line, privacy: .public)")
-          askHealth.yield()
+          askHealth.yield(true)
         }
         lastReply = now
         watching?.silent = false
@@ -659,7 +672,7 @@ public actor ViewerSession {
     }
     if let line = silences.checked(lastReply: lastReply, at: now) {
       Log.viewing.notice("\(line, privacy: .public)")
-      askHealth.yield()
+      askHealth.yield(true)
     }
     let step = stall.check(silentFor: quiet, at: now)
     if step == .giveUp {

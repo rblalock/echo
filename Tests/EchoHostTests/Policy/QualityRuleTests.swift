@@ -57,4 +57,18 @@ struct QualityRuleTests {
     #expect(after < before / 2)
     #expect(after > QualityRule.floor + Double(screen) * 0.009)
   }
+
+  @Test("a key frame goes as a whole new picture does, past QP 44 only when even that wouldn't fit a slot")
+  func keyFrame() {
+    let rule = QualityRule()
+    let pixels = 3456 * 2234
+    let fast = 50_000_000
+    let slow = 4_620_000
+    let slot = Double(slow) / QualityRule.slotsPerSecond
+    let qp = rule.keyQP(pixels: pixels, bytesPerSecond: slow)
+    #expect(rule.keyQP(pixels: pixels, bytesPerSecond: fast) == rule.qp(changed: pixels, bytesPerSecond: fast))
+    #expect(qp > QualityRule.coarsest)
+    #expect(rule.predicted(changed: pixels, qp: qp) <= slot)
+    #expect(rule.predicted(changed: pixels, qp: qp - 1) > slot)
+  }
 }

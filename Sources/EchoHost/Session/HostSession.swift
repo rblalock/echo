@@ -68,7 +68,8 @@ enum HostSession {
     let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, Arrivals.Opening)>.makeStream()
     let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, Offers.Opening)>.makeStream()
     let pacing = SidePacing()
-    let stoppedPicture = Mutex(false)
+    // Whether the end from here stopped the picture or left it to `retire` already.
+    let pictureSettled = Mutex(false)
     // What QUIC believes of the path is read and logged in a task of its own, so a slow report never holds a probe up.
     let (healthAsks, askHealth) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let arrivals = Arrivals(
@@ -119,8 +120,13 @@ enum HostSession {
         group.addTask { try await forward(capturing.notices, on: link, told: told) }
         group.addTask { try await locks(posting.locks, on: link, gate: allowed, told: told) }
         group.addTask {
-          try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) {
-            stoppedPicture.withLock { $0 = true }
+          try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) { closing in
+            pictureSettled.withLock { $0 = true }
+            if closing == .handOver {
+              await retire(capturing)
+            } else {
+              await capturing.finish()
+            }
           }
         }
         if let after {
@@ -144,8 +150,8 @@ enum HostSession {
     show.finish()
     copy.finish()
     await posting.finish()
-    // Stopped on a goodbye already; otherwise the viewer may be back on a new link at once.
-    if !stoppedPicture.withLock({ $0 }) {
+    // Unless the end from here dealt with it, the viewer may be back on a new link at once.
+    if !pictureSettled.withLock({ $0 }) {
       await retire(capturing)
     }
     landing.folder.clear()
@@ -370,8 +376,8 @@ enum HostSession {
   // Ended from here: input stops for good and held keys are let go. The goodbye is said while every lane is still open,
   // as a cancelled read would end its stream and the notice with it, with the picture stopping alongside: a link that
   // doesn't take the notice, as a stalled one doesn't, never keeps the capture running (one replaced so ran 30–40 s
-  // longer). Handing over, the picture is left running, and nothing waits on the notice. Ending the group then cancels
-  // the readers.
+  // longer). Handing over, the picture is kept for the next session before anything waits on the notice. Ending the
+  // group then cancels the readers.
   private static func end(
     when ended: AsyncStream<Closing>,
     _ link: Link,
@@ -379,7 +385,7 @@ enum HostSession {
     _ posting: Posting,
     allowed: InputGate,
     pause: @escaping @Sendable (Duration) async throws -> Void,
-    stoppingPicture: @Sendable () -> Void
+    settlingPicture: @Sendable (Closing) async -> Void
   ) async throws(LinkError) {
     var closing = Closing.goodbye
     // Ended without saying how is a goodbye.
@@ -392,20 +398,16 @@ enum HostSession {
     }
     allowed.withdraw()
     await posting.finish()
-    guard closing == .goodbye else {
-      // Unstructured: the same viewer is on its new link already and its picture waits for it, so nothing waits on
-      // the notice; it goes once the old link clears, if it ever does, and ends a second visit still on it.
-      Task { try? await link.control.send(.notice(.ended)) }
-      throw .closed
-    }
-    stoppingPicture()
-    async let stopped: Void = capturing.finish()
+    // Handing over, the picture is kept first, so the next session finds it at once whatever the notice takes.
+    async let settled: Void = settlingPicture(closing)
     // What other tasks send after it, the viewer ignores: it leaves on the notice.
     await within(goodbye, pause: pause) {
       try? await link.control.send(.notice(.ended))
     }
-    await stopped
-    await awaitClose(of: link, within: goodbye, pause: pause)
+    await settled
+    if closing == .goodbye {
+      await awaitClose(of: link, within: goodbye, pause: pause)
+    }
     throw .closed
   }
 

@@ -123,12 +123,15 @@ struct Pacer {
     gone = []
   }
 
-  /// The frames went over to a new link of the same viewer: those out on the old one, and its stall, count no more;
-  /// what was learned of the link holds.
+  /// The frames went over to a new link of the same viewer: those out on the old one, and its stall, count no more,
+  /// and the link is learned afresh, as a new connection carries none of the old one's queue: new links after the
+  /// stalls measured 200–700 KB/s at once, where the old ones had crawled at 52–86 KB/s.
   mutating func linkChanged() {
     out = []
     gone = []
     stalledFrom = nil
+    link = LinkEstimate()
+    roundTrip = RoundTrip()
   }
 
   /// When the next frame out turns overdue after `now`, so the picture can go on if its acknowledgement never comes.
