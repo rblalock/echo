@@ -147,8 +147,16 @@ final class VisitFiles {
     fetches.bring(since: since)
   }
 
-  /// The visit ended: nothing more of its transfers and fetches shows, and files still being handed over are let go.
+  /// The visit's tries are over: what waits for its turn or for the connection ends, as the link went.
+  func close() {
+    transfers.close()
+    fetches.close()
+  }
+
+  /// The visit ended: what waits ends, nothing more of its transfers and fetches shows, and files still being handed
+  /// over are let go.
   func end() {
+    close()
     ended = true
     following?.cancel()
     endShown?.cancel()
@@ -242,7 +250,7 @@ final class VisitFiles {
         self.fetchShown = true
         self.changed()
       }
-    case .asking, .tooBig, .leftOffClipboard, .ended:
+    case .asking, .tooBig, .leftOffClipboard, .paused, .ended:
       fetchWait?.cancel()
       fetchShown = true
     case .getting, nil:

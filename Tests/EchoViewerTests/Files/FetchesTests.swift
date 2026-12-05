@@ -378,4 +378,71 @@ struct FetchesTests {
     serving.cancel()
     await serving.value
   }
+
+  @Test("a fetch the link cut waits for the connection, and goes on from where it stopped on the next session")
+  func resumedNext() async throws {
+    let fake = FakeBringing()
+    let reports = Recorder<FetchReport?>()
+    let fetches = Fetches(bringing: fake.bringing, pause: ManualClock.never, elapsed: { .zero }, report: reports.record)
+    let offered = try Self.offered(["/d/movie.mov"])
+    let walk = FileWalk([URL(filePath: "/d/movie.mov")], source: Self.tree.source)
+    let offer = try #require(
+      FileOffer(purpose: offered.purpose, items: offered.items, bytes: offered.bytes, name: offered.name)
+    )
+    let item = try #require(walk.items.first)
+    let entry = item.entry
+    let file = try #require(item.source.flatMap(Self.tree.source.open))
+    let bytes = try #require(file.read(100_000))
+    // The first session: the shared Mac sends part of the file, then the link drops.
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let session = fetches.begin()
+    let serving = Task { await fetches.serve(viewer, as: session) }
+    fetches.letGo(since: 0)
+    fetches.offer(offered, from: session, writes: true)
+    let stream = try #require(await streams.next())
+    _ = try await stream.next()
+    try await stream.send(.offer(offer))
+    #expect(try await stream.next() == .accept)
+    try await stream.send(.entry(entry))
+    try await stream.send(.data(try #require(FileData(bytes.prefix(FileData.longest)))))
+    try await stream.send(.data(try #require(FileData(bytes.dropFirst(FileData.longest)))))
+    await eventually {
+      if case .getting(let taken, _) = reports.last??.stage { taken == 100_000 } else { false }
+    }
+    close()
+    serving.cancel()
+    await serving.value
+    guard case .paused(let taken, _) = reports.last??.stage else {
+      Issue.record("not waiting for the connection: \(String(describing: reports.last))")
+      return
+    }
+    #expect(taken == 100_000)
+    // The next session: the viewer takes it up, and the shared Mac goes on from where it stood.
+    let (next, nextHost, closeNext) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    var nextStreams = nextHost.fileStreams()
+      .makeAsyncIterator()
+    let nextSession = fetches.begin()
+    let nextServing = Task { await fetches.serve(next, as: nextSession) }
+    let resuming = try #require(await nextStreams.next())
+    let resume = FileResume(offer: offer)
+    #expect(try await resuming.next() == .resume(resume))
+    let end = await FileSending.resume(
+      walk,
+      as: resume,
+      on: resuming,
+      source: Self.tree.source,
+      pace: Self.wide,
+      cancelling: { _ in },
+      lingering: Self.never,
+      progress: { _ in }
+    )
+    await resuming.end()
+    #expect(end == .landed(FileLanding(outcome: .onClipboard, name: "movie.mov")))
+    #expect(fake.tree.events.contains("reopen /in/movie.mov at 100000"))
+    closeNext()
+    nextServing.cancel()
+    await nextServing.value
+  }
 }

@@ -8,6 +8,10 @@ extension ViewerWords {
     comment: "Viewer: files dragged over the picture while only watching"
   )
   static let cancelTransfer = String(localized: "Cancel", comment: "Viewer: stops the files going to the other Mac")
+  static let waitingForConnection = String(
+    localized: "Waiting for the connection…",
+    comment: "Viewer: files going either way wait, where they stood, for the dropped connection to come back"
+  )
   static let tooMany = String(
     localized: "That's more than 100,000 items. Nothing was sent.",
     comment: "Viewer: too many files dropped at once"

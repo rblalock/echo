@@ -628,6 +628,7 @@ final class ViewerController {
   }
 
   private func end(_ ending: ViewerEnding) {
+    files?.close()
     endPane()
     state.end(ending)
     connection = .idle

@@ -226,7 +226,13 @@ struct ViewerAndSharedMacTests {
       reveal: { _ in },
       clear: {}
     )
-    let landing = Landing(folder: folder, spot: { _ in DropSpot() }, save: { _, _ in nil })
+    let landing = Landing(
+      folder: folder,
+      spot: { _ in DropSpot() },
+      save: { _, _ in nil },
+      hold: { _ in nil },
+      adopt: { _ in nil }
+    )
     let (arrivals, arrived) = AsyncStream<String>.makeStream()
     let transfers = Transfers(source: source.source, pause: { _ in }, report: { _ in })
     let session = ViewerSession(
@@ -411,6 +417,163 @@ struct ViewerAndSharedMacTests {
     close()
     _ = await shared
     _ = await watching
+  }
+
+  // A screen that shows nothing, and hands that take no input: a session about files alone.
+  private static func stillScreen() -> (capturing: Capturing, posting: Posting) {
+    let (frames, output) = AsyncStream<EncodedFrame>.makeStream()
+    let (notices, notify) = AsyncStream<Notice>.makeStream()
+    let (locks, report) = AsyncStream<Bool>.makeStream()
+    let capturing = Capturing(
+      displays: { Displays(firstOf: []) },
+      start: { StreamStarted(generation: 1, display: $0.display, width: $0.width, height: $0.height) },
+      acknowledged: { _, _ in },
+      probed: { _, _, _ in },
+      dropped: { _ in },
+      blocked: { _ in },
+      sideSent: { _, _ in },
+      keyFrame: { _ in },
+      finish: {
+        output.finish()
+        notify.finish()
+      },
+      frames: frames,
+      notices: notices,
+      displayChanges: AsyncStream { $0.finish() }
+    )
+    let posting = Posting(
+      post: { _ in },
+      show: { _ in },
+      mayControl: { true },
+      point: { _, _ in nil },
+      drop: { _, _ in false },
+      copied: { _ in nil },
+      again: {},
+      copy: { _ in false },
+      locks: locks,
+      finish: { report.finish() }
+    )
+    return (capturing, posting)
+  }
+
+  // Where the shared Mac lands files in `target`: a drop arrives under /in, waits under /held once the link cuts it,
+  // and moves back as it is taken up. Each byte written lands only after `wrote` is told the count so far.
+  private static func landing(in target: FileTree, wrote: @escaping @Sendable (Int) -> Void) -> Landing {
+    let written = Mutex(0)
+    let move: @Sendable (URL, String) -> (store: FileStore, folder: URL)? = { folder, place in
+      guard target.move(folder.path(percentEncoded: false), to: place) else {
+        return nil
+      }
+      return (counted(target.store(at: place)), URL(filePath: place))
+    }
+    @Sendable func counted(_ store: FileStore) -> FileStore {
+      let wrap: @Sendable (FileWrite) -> FileWrite = { opened in
+        FileWrite(
+          write: { bytes in
+            wrote(
+              written.withLock { count in
+                count += bytes.count
+                return count
+              }
+            )
+            return opened.write(bytes)
+          },
+          close: opened.close
+        )
+      }
+      var store = store
+      let (file, reopen) = (store.file, store.reopen)
+      store.file = { path in
+        file(path)
+          .map(wrap)
+      }
+      store.reopen = { path, length in
+        reopen(path, length)
+          .map(wrap)
+      }
+      return store
+    }
+    let folder = ArrivalFolder(
+      room: { 1 << 40 },
+      arrival: { (counted(target.store(at: "/in")), URL(filePath: "/in")) },
+      keep: { $0 },
+      reveal: { _ in },
+      clear: {}
+    )
+    return Landing(
+      folder: folder,
+      spot: { _ in DropSpot() },
+      save: { _, _ in nil },
+      hold: { move($0, "/held") },
+      adopt: { move($0, "/in") }
+    )
+  }
+
+  @Test("a file dropped across a dropped link lands once, whole, and only the rest crosses the second link")
+  func droppedAcrossDrop() async throws {
+    let keys = (
+      viewer: KeyHash(bytes: Data(SHA256.hash(data: Data("viewer".utf8)))),
+      host: KeyHash(bytes: Data(SHA256.hash(data: Data("host".utf8))))
+    )
+    let big = Data.noise(2_000_000)
+    let source = FileTree(["/d": .folder, "/d/big": .file(big, runs: false)])
+    let target = FileTree()
+    let drops = HeldTransfers<HeldDrop>(pause: ManualClock.never, discard: { $0.discard() })
+    let transfers = Transfers(source: source.source, pause: { _ in }, report: { _ in })
+    let (arrivals, arrived) = AsyncStream<String>.makeStream()
+    var landed = arrivals.makeAsyncIterator()
+    let written = Mutex(0)
+    let cut = Mutex<(@Sendable () -> Void)?>(nil)
+    let landing = Self.landing(in: target) { count in
+      written.withLock { $0 = count }
+      if count > 500_000 {
+        cut.withLock { $0 }?()
+      }
+    }
+    var beforeCut = 0
+    for leg in 0..<2 {
+      let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+      cut.withLock { $0 = leg == 0 ? close : nil }
+      let screen = Self.stillScreen()
+      let session = ViewerSession(
+        identity: try #require(Self.identity()),
+        name: "Home",
+        store: PairedMacsStore(file: Self.file(), seal: seal),
+        clock: ManualClock(),
+        copied: { _ in },
+        transfers: transfers,
+        report: { _ in },
+        dial: { _, _, _, _ async throws(LinkError) in throw .closed }
+      )
+      async let shared: Void? = try? HostSession.run(
+        host,
+        capturing: screen.capturing,
+        posting: screen.posting,
+        mayControl: true,
+        pause: ManualClock.never,
+        ended: AsyncStream { _ in },
+        told: { _ in },
+        landing: landing,
+        arrived: { name, _ in arrived.yield(name) },
+        drops: drops
+      )
+      async let watching: Void? = try? session.run(viewer, name: "work")
+      if leg == 0 {
+        transfers.add(FileDrop(files: [URL(filePath: "/d/big")], x: 1, y: 2))
+        _ = await shared
+        _ = await watching
+        #expect(target.node("/held/big") != nil)
+        beforeCut = written.withLock { $0 }
+      } else {
+        #expect(await landed.next() == "big")
+        close()
+        _ = await shared
+        _ = await watching
+      }
+    }
+    #expect(target.node("/in/big") == .file(big, runs: false))
+    // Part of it came before the cut, and in all no byte was written twice: only the rest crossed the second link.
+    #expect(beforeCut > 0 && written.withLock { $0 } == big.count)
   }
 
   private static func file() -> URL {

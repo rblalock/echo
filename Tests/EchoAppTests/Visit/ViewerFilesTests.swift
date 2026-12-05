@@ -88,6 +88,15 @@ struct ViewerFilesTests {
     #expect(several.detail == ViewerWords.moreAfter(1))
   }
 
+  @Test("a transfer waiting for the connection says so, holds its bar where it stood, and may be cancelled")
+  func waitingForConnection() {
+    let waiting = TransferReport(name: "report.pdf", count: 1, stage: .paused(sent: 40, of: 100))
+    let shown = ViewerPresenter.transfer(waiting, to: "work", control: .allowed)
+    #expect(shown.line == ViewerWords.waitingForConnection)
+    #expect(shown.progress == 0.4 && shown.percent == ViewerWords.percent(40))
+    #expect(shown.cancel == ViewerWords.cancelTransfer)
+  }
+
   @Test("cancel shows only while cancelling still changes anything")
   func cancelOnlyWhileItCounts() {
     let handed = TransferReport(name: "a", count: 1, stage: .sending(sent: 9, of: 9))

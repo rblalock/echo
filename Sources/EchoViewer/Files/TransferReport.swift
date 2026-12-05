@@ -7,8 +7,10 @@ public struct TransferReport: Equatable, Sendable {
   public enum Stage: Equatable, Sendable {
     /// Looking at what was dropped, before anything is sent.
     case reading
-    /// Sending: the bytes of files handed to the link, of all of them.
+    /// Sending: the bytes of files handed to the link, of all of them, never fewer than shown before.
     case sending(sent: UInt64, of: UInt64)
+    /// The link dropped under it: it waits for the connection, where it stood, to go on once it is back.
+    case paused(sent: UInt64, of: UInt64)
     /// Over.
     case ended(FileEnd)
   }
@@ -53,7 +55,7 @@ public struct TransferReport: Equatable, Sendable {
   public var isCancellable: Bool {
     switch stage {
     case .reading: true
-    case .sending(let sent, let total): sent < total
+    case .sending(let sent, let total), .paused(let sent, let total): sent < total
     case .ended: false
     }
   }

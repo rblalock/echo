@@ -77,7 +77,7 @@ public struct PasteHold: Equatable, Sendable {
     case .landed, .refused(.noRoom), .refused(.tooManyItems), .failed(.couldntRead), .failed(.noRoom),
       .failed(.badEntry):
       false
-    case .refused, .failed, .dropped, .notOpened:
+    case .refused, .failed, .cut, .dropped, .notOpened:
       true
     }
   }

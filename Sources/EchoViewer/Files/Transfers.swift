@@ -4,11 +4,23 @@ import Foundation
 import Synchronization
 
 /// The files the person drops on the picture, or pastes, in one visit, sent one transfer at a time, a later one waiting
-/// its turn, at the side pace the visit's clock probes set. A transfer under way when the link drops fails, and so do
-/// those waiting: nothing is tried again.
+/// its turn, at the side pace the visit's clock probes set. A drop the link cuts waits, with those behind it, and goes
+/// on from where it stopped on the visit's next session, as ``CutRule`` says; a paste cut, waiting as a session ends,
+/// or made while none serves fails. What still waits when the visit is over fails then.
 public actor Transfers {
+  // One drop or paste to send, and where it stands: from the start, or taken up after the link cut it.
+  private struct Job {
+    let drop: FileDrop
+    // The walk, the offer it went as and where it is read, once the other Mac took it and the link cut it.
+    var cut: (walk: FileWalk, offer: FileOffer, source: FileSource)?
+    // Where it had got to on the card, carried across sessions.
+    var shown: TransferReport?
+  }
+
   private struct Queue {
-    var waiting: [FileDrop] = []
+    // A drop the link cut, which goes before those waiting once a session serves again.
+    var paused: Job?
+    var waiting: [Job] = []
     var current: TransferReport?
     // Wakes the session's loop when a drop comes.
     var wake: AsyncStream<Void>.Continuation?
@@ -22,6 +34,12 @@ public actor Transfers {
     var holds: [Int: Holding] = [:]
     var pastes = 0
     var holding: Int?
+    // Whether a session serves now.
+    var serving = false
+    // The visit is over: nothing waits from now.
+    var closed = false
+    // The offer of a drop cancelled while it waited for the connection, whose other half is told on the next session.
+    var cancelledOffer: FileOffer?
   }
 
   // A paste's hold, and where the paste waiting on it hears how it ended.
@@ -35,6 +53,9 @@ public actor Transfers {
   // How long the other Mac is given to end its side once a transfer is over: what it may still have to read is at
   // most the credit window, 256 KiB, which the slowest pace, 64 KB/s, sends in 4 s.
   private static let lingering = Duration.seconds(10)
+  // How long a link whose stream failed is given to show it ended: Network marks the connection failed as it fails
+  // its streams, within milliseconds, so this only bounds the wait when the other Mac ended the stream alone.
+  private static let linkEnding = Duration.milliseconds(500)
 
   private let source: FileSource
   private let report: @Sendable (TransferReport) -> Void
@@ -62,10 +83,18 @@ public actor Transfers {
   ///
   /// - Parameter drop: The drop.
   public nonisolated func add(_ drop: FileDrop) {
-    let (wake, current) = queue.withLock { queue in
-      queue.waiting.append(drop)
+    let (taken, wake, current) = queue.withLock { queue in
+      // A paste made while no session serves would land late, over whatever was copied there since.
+      guard !queue.closed, queue.serving || drop.purpose == .dropped else {
+        return (false, queue.wake, queue.current)
+      }
+      queue.waiting.append(Job(drop: drop))
       queue.current?.waiting = queue.waiting.count
-      return (queue.wake, queue.current)
+      return (true, queue.wake, queue.current)
+    }
+    guard taken else {
+      end(Job(drop: drop), .dropped)
+      return
     }
     if let current {
       report(current)
@@ -94,16 +123,41 @@ public actor Transfers {
     return await paste(FileDrop(files: [url], x: 0, y: 0, purpose: .pastedPicture, source: .bytes(picture, at: url)))
   }
 
-  /// Cancels the transfer under way, if cancelling still changes anything; those waiting go on.
+  /// Cancels the transfer under way, if cancelling still changes anything, or the one waiting for the connection, whose
+  /// other half the other Mac is told to throw away once it is back; those waiting behind it go on.
   public nonisolated func cancel() {
-    let cancel = queue.withLock { queue -> (@Sendable () -> Void)? in
+    let (cancel, waited) = queue.withLock { queue -> ((@Sendable () -> Void)?, Job?) in
+      if let job = queue.paused, job.shown?.isCancellable == true {
+        queue.paused = nil
+        queue.cancelledOffer = job.cut?.offer
+        return (nil, job)
+      }
       guard queue.current?.isCancellable == true, !queue.cancelled else {
-        return nil
+        return (nil, nil)
       }
       queue.cancelled = true
-      return queue.cancel
+      return (queue.cancel, nil)
     }
     cancel?()
+    if let waited {
+      end(waited, .failed(.cancelled))
+    }
+  }
+
+  /// The visit is over: whatever waits, for its turn or for the connection, fails, as the link went.
+  public nonisolated func close() {
+    let left = queue.withLock { queue in
+      defer {
+        queue.closed = true
+        queue.paused = nil
+        queue.waiting = []
+        queue.cancelledOffer = nil
+      }
+      return (queue.paused.map { [$0] } ?? []) + queue.waiting
+    }
+    for job in left {
+      end(job, .dropped)
+    }
   }
 
   /// A clock probe came back, which sets the pace.
@@ -115,39 +169,54 @@ public actor Transfers {
     pacing.heard(roundTrip, at: at)
   }
 
-  /// Sends what is dropped on the link of one session, until it is cancelled; then whatever was under way or waiting
-  /// fails, as the link went.
+  /// Sends what is dropped on the link of one session, until it is cancelled or its link ends: first the word that a
+  /// drop the last link cut was cancelled, if one was, which waits up to the other Mac's lingering; then a drop the
+  /// last link cut, taken up where it stopped. Then pastes still waiting fail, as one landing late could overwrite a
+  /// newer copy on the other Mac; drops wait for the next session.
   ///
   /// - Parameter link: The session's link.
   func serve(_ link: Link) async {
     let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    queue.withLock { $0.wake = wake }
+    let cancelled = queue.withLock { queue in
+      queue.serving = true
+      queue.wake = wake
+      defer { queue.cancelledOffer = nil }
+      return queue.cancelledOffer
+    }
+    if let cancelled {
+      await tell(cancelled, on: link)
+    }
     var waking = wakes.makeAsyncIterator()
-    while !Task.isCancelled {
-      guard let drop = next() else {
+    // A link that ended sends nothing more: what was kept waits for the next session, in order.
+    while !Task.isCancelled, !link.hasEnded {
+      guard let job = next() else {
         _ = await waking.next(isolation: #isolation)
         continue
       }
-      await send(drop, on: link)
+      await run(job, on: link)
     }
-    let left = queue.withLock { queue in
+    let pastes = queue.withLock { queue in
       defer {
-        queue.waiting = []
+        queue.waiting.removeAll { $0.drop.purpose != .dropped }
+        queue.serving = false
         queue.wake = nil
       }
-      return queue.waiting
+      return queue.waiting.filter { $0.drop.purpose != .dropped }
     }
-    for drop in left {
-      report(
-        TransferReport(
-          name: Self.name(of: drop),
-          count: drop.files.count,
-          stage: .ended(.dropped),
-          purpose: drop.purpose,
-          hold: settle(drop, .dropped)
-        )
-      )
-      drop.finished()
+    for job in pastes {
+      end(job, .dropped)
+    }
+    // A drop waiting for the connection shows again, as a paste's end took the card.
+    let paused = queue.withLock { queue -> TransferReport? in
+      guard !pastes.isEmpty, var shown = queue.paused?.shown else {
+        return nil
+      }
+      shown.waiting = queue.waiting.count
+      queue.current = shown
+      return shown
+    }
+    if let paused {
+      report(paused)
     }
   }
 
@@ -221,27 +290,106 @@ public actor Transfers {
     }
   }
 
-  private func next() -> FileDrop? {
+  private func next() -> Job? {
     queue.withLock { queue in
-      queue.waiting.isEmpty ? nil : queue.waiting.removeFirst()
+      if let paused = queue.paused {
+        queue.paused = nil
+        return paused
+      }
+      return queue.waiting.isEmpty ? nil : queue.waiting.removeFirst()
     }
   }
 
-  private func send(_ drop: FileDrop, on link: Link) async {
-    defer { drop.finished() }
-    var shown = TransferReport(
-      name: Self.name(of: drop),
-      count: drop.files.count,
-      stage: .reading,
-      purpose: drop.purpose
+  // Sends a job, from the start or taken up, and does what ``CutRule`` says once its stream ended: on this session at
+  // once, or kept for the next.
+  private func run(_ job: Job, on link: Link) async {
+    var job = job
+    var shown = job.shown ?? TransferReport(name: Self.name(of: job.drop), count: job.drop.files.count, stage: .reading)
+    shown.purpose = job.drop.purpose
+    start(&shown, holding: job.drop.hold)
+    let resuming = job.cut != nil
+    let end: FileEnd
+    if let cut = job.cut {
+      end = await resume(cut, &shown, on: link)
+    } else {
+      (end, job.cut) = await transfer(job.drop, &shown, on: link)
+    }
+    // The card as last shown, which the sender's progress moved on from the one it began with.
+    if let latest = queue.withLock({ $0.current?.stage }) {
+      shown.stage = latest
+    }
+    let linkEnded = await Self.ended(link, after: end, pause: pause)
+    let ending = Task.isCancelled || linkEnded
+    let next = CutRule.next(
+      after: end,
+      resumable: job.drop.purpose == .dropped,
+      resuming: resuming,
+      sessionEnding: ending
     )
-    start(&shown, holding: drop.hold)
-    let end = await transfer(drop, &shown, on: link)
-    shown.hold = settle(drop, end)
-    update(&shown, .ended(end))
+    job.shown = shown
+    switch next {
+    case .end(let end):
+      shown.hold = settle(job.drop, end)
+      update(&shown, .ended(end))
+      job.drop.finished()
+    case .keep(let resumes):
+      job.cut = resumes ? job.cut : nil
+      keep(job, &shown)
+    case .resumeNow:
+      await run(job, on: link)
+    case .sendAgain:
+      job.cut = nil
+      await run(job, on: link)
+    }
   }
 
-  private func transfer(_ drop: FileDrop, _ shown: inout TransferReport, on link: Link) async -> FileEnd {
+  // Keeps a job to go first once a session serves again, its card saying it waits for the connection where it stood;
+  // once the visit is over, it ends instead.
+  private func keep(_ job: Job, _ shown: inout TransferReport) {
+    var job = job
+    let (sent, total) =
+      switch shown.stage {
+      case .sending(let sent, let total), .paused(let sent, let total): (sent, total)
+      case .reading, .ended: (0, shown.bytes)
+      }
+    shown.stage = .paused(sent: sent, of: total)
+    job.shown = shown
+    let kept = queue.withLock { [shown] queue in
+      guard !queue.closed else {
+        return false
+      }
+      var current = shown
+      current.waiting = queue.waiting.count
+      queue.paused = job
+      queue.current = current
+      return true
+    }
+    guard kept else {
+      end(job, .dropped)
+      return
+    }
+    report(shown)
+  }
+
+  // Ends a job that never runs again: its card, its paste's hold, and its copies.
+  private nonisolated func end(_ job: Job, _ end: FileEnd) {
+    var shown = job.shown ?? TransferReport(name: Self.name(of: job.drop), count: job.drop.files.count, stage: .reading)
+    shown.purpose = job.drop.purpose
+    shown.stage = .ended(end)
+    shown.hold = settle(job.drop, end)
+    shown.waiting = queue.withLock { queue in
+      queue.current = nil
+      return queue.waiting.count
+    }
+    report(shown)
+    job.drop.finished()
+  }
+
+  private func transfer(
+    _ drop: FileDrop,
+    _ shown: inout TransferReport,
+    on link: Link
+  ) async -> (FileEnd, (walk: FileWalk, offer: FileOffer, source: FileSource)?) {
     let source = drop.source ?? source
     let walk = FileWalk(drop.files, source: source)
     shown.name = walk.roots.first ?? shown.name
@@ -249,13 +397,13 @@ public actor Transfers {
     shown.bytes = walk.bytes
     if let unreadable = walk.unreadable {
       shown.name = unreadable
-      return .failed(.couldntRead)
+      return (.failed(.couldntRead), nil)
     }
     guard !walk.tooMany else {
-      return .refused(.tooManyItems)
+      return (.refused(.tooManyItems), nil)
     }
     guard !isCancelled else {
-      return .failed(.cancelled)
+      return (.failed(.cancelled), nil)
     }
     guard
       let offer = FileOffer(
@@ -267,8 +415,62 @@ public actor Transfers {
         name: shown.name
       )
     else {
-      return .failed(.couldntRead)
+      return (.failed(.couldntRead), nil)
     }
+    let end = await send(walk, &shown, on: link) { stream, pace, cancelling, lingering, progress in
+      await FileSending.send(
+        walk,
+        as: offer,
+        on: stream,
+        source: source,
+        pace: pace,
+        cancelling: cancelling,
+        lingering: lingering,
+        progress: progress
+      )
+    }
+    return (end, (walk, offer, source))
+  }
+
+  // Takes up a drop the link cut, on a stream that resumes it.
+  private func resume(
+    _ cut: (walk: FileWalk, offer: FileOffer, source: FileSource),
+    _ shown: inout TransferReport,
+    on link: Link
+  ) async -> FileEnd {
+    let message = FileResume(offer: cut.offer)
+    return await send(cut.walk, &shown, on: link) { stream, pace, cancelling, lingering, progress in
+      do {
+        try await stream.send(.resume(message))
+      } catch {
+        return .dropped
+      }
+      return await FileSending.resume(
+        cut.walk,
+        as: message,
+        on: stream,
+        source: cut.source,
+        pace: pace,
+        cancelling: cancelling,
+        lingering: lingering,
+        progress: progress
+      )
+    }
+  }
+
+  // Opens a stream and sends on it, from the start or taken up, at the side pace, then lets the stream go.
+  private func send(
+    _ walk: FileWalk,
+    _ shown: inout TransferReport,
+    on link: Link,
+    sending: (
+      _ stream: SideStream<FileMessage>,
+      _ pace: FileSending.Pace,
+      _ cancelling: (@escaping @Sendable () -> Void) -> Void,
+      _ lingering: @escaping @Sendable () async -> Void,
+      _ progress: @escaping @Sendable (UInt64) -> Void
+    ) async -> FileEnd
+  ) async -> FileEnd {
     let stream: SideStream<FileMessage>
     do {
       stream = try await link.openFileStream()
@@ -277,25 +479,50 @@ public actor Transfers {
     } catch {
       return .dropped
     }
-    update(&shown, .sending(sent: 0, of: walk.bytes))
-    let end = await FileSending.send(
-      walk,
-      as: offer,
-      on: stream,
-      source: source,
-      pace: pacing.begin(pause: pause, cancelled: { [weak self] in self?.isCancelled ?? true }),
-      cancelling: { [weak self] cancel in self?.cancelling(cancel) },
-      lingering: { [weak self, pause] in
+    let before =
+      switch shown.stage {
+      case .sending(let sent, _), .paused(let sent, _): sent
+      case .reading, .ended: UInt64(0)
+      }
+    update(&shown, .sending(sent: before, of: walk.bytes))
+    let pause = pause
+    let end = await sending(
+      stream,
+      pacing.begin(pause: pause, cancelled: { [weak self] in self?.isCancelled ?? true }),
+      { [weak self] cancel in self?.cancelling(cancel) },
+      { [weak self] in
         self?.over()
         try? await pause(Self.lingering)
       },
-      progress: { [weak self] sent in self?.sent(sent, of: walk.bytes) }
+      { [weak self] sent in self?.sent(sent, of: walk.bytes) }
     )
     let (over, handed) = queue.withLock { ($0.over ?? .now, $0.handed) }
     await stream.end()
-    let ended = Task.isCancelled ? FileEnd.dropped : end
-    pacing.ended(ended, handed: handed, of: walk.bytes, over: over)
-    return ended
+    pacing.ended(end, handed: handed, of: walk.bytes, over: over)
+    return end
+  }
+
+  // Tells the other Mac a drop it holds was cancelled while it waited for the connection, so it throws it away now,
+  // and waits for it to end its side, for as long as it is given.
+  private func tell(_ offer: FileOffer, on link: Link) async {
+    guard let stream = try? await link.openFileStream() else {
+      return
+    }
+    try? await stream.send(.resume(FileResume(offer: offer)))
+    try? await stream.send(.failed(.cancelled))
+    try? await stream.finish()
+    let pause = pause
+    await withTaskGroup(of: Void.self) { group in
+      group.addTask {
+        while (try? await stream.next()) != nil {}
+      }
+      group.addTask {
+        try? await pause(Self.lingering)
+      }
+      await group.next()
+      group.cancelAll()
+    }
+    await stream.end()
   }
 
   // The transfer's sending is over, and the other Mac is given time to end its side.
@@ -318,11 +545,13 @@ public actor Transfers {
     }
   }
 
+  // The bytes handed so far, shown a whole percent at a time and never fewer than shown before: a transfer taken up
+  // starts a little behind where it was cut, and one whose file goes again from its start starts from that file.
   private nonisolated func sent(_ bytes: UInt64, of total: UInt64) {
     let shown = queue.withLock { queue -> TransferReport? in
       queue.handed = bytes
       guard var current = queue.current, case .sending(let before, _) = current.stage,
-        Self.whole(before, of: total) != Self.whole(bytes, of: total) || bytes == total
+        bytes > before, Self.whole(before, of: total) != Self.whole(bytes, of: total) || bytes == total
       else {
         return nil
       }
@@ -335,7 +564,8 @@ public actor Transfers {
     }
   }
 
-  // A new transfer: nothing cancelled yet, and the paste it is, if it is one.
+  // A new run of a transfer: nothing cancelled yet, and the paste it is, if it is one. One that had got somewhere
+  // keeps its card, which says how far, until it sends again.
   private func start(_ shown: inout TransferReport, holding: Int?) {
     queue.withLock { queue in
       queue.cancelled = false
@@ -343,6 +573,9 @@ public actor Transfers {
       queue.handed = 0
       queue.over = nil
       queue.holding = holding
+    }
+    guard case .reading = shown.stage else {
+      return
     }
     update(&shown, .reading)
   }
@@ -364,6 +597,18 @@ public actor Transfers {
       return current
     }
     report(shown)
+  }
+
+  // Whether the link went under a transfer whose stream failed, given a moment to show it.
+  private static func ended(
+    _ link: Link,
+    after end: FileEnd,
+    pause: @escaping @Sendable (Duration) async throws -> Void
+  ) async -> Bool {
+    switch end {
+    case .cut, .dropped, .notOpened: await link.ends(within: linkEnding, pause: pause)
+    case .landed, .refused, .failed: link.hasEnded
+    }
   }
 
   private static func whole(_ bytes: UInt64, of total: UInt64) -> UInt64 {

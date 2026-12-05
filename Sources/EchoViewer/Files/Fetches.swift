@@ -6,14 +6,9 @@ import Synchronization
 /// The files and pictures the other Mac offers in one visit, fetched one at a time on the link of the session that
 /// offered them: what ``BringRule`` brings comes by itself, what it asks about waits for Bring, and a newer offer takes
 /// the place of one waiting. What comes is checked by ``TakeGate`` and ``FileIntake``, kept, and put on this Mac's
-/// clipboard, or shown in Finder when something was copied here since. A fetch under way when the link drops fails, and
-/// so does an offer waiting, as its number ends with its session: nothing is tried again.
-/// The files and pictures the other Mac offers in one visit, fetched one at a time on the link of the session that
-/// offered them: what ``BringRule`` brings comes by itself, what it asks about waits for Bring, and a newer offer takes
-/// the place of one waiting. What comes is checked by ``TakeGate`` and ``FileIntake``, kept, and put on this Mac's
 /// clipboard, or shown in Finder when something was copied here since. Offer numbers are counted in a session: one from
-/// a session that ended is never fetched, and a fetch under way when the link drops fails, as does an offer waiting.
-/// Nothing is tried again.
+/// a session that ended is never fetched, and an offer waiting when the link drops ends with it. A fetch the link cuts
+/// is kept, with what came of it, and goes on from where it stopped on the visit's next session, as ``CutRule`` says.
 public actor Fetches {
   /// One session's turn at fetching: what it offers is fetched only on its own link.
   public struct Session: Equatable, Sendable {
@@ -49,6 +44,14 @@ public actor Fetches {
     case dropped
   }
 
+  // A fetch the link cut: what was wanted, the offer it came as, where it is written, and what came of it.
+  private struct Held {
+    let wanted: Wanted
+    let offer: FileOffer
+    let into: Into
+    let partial: PartialArrival
+  }
+
   private struct State {
     // The session fetching now, counted up, and whether it still is.
     var session = 0
@@ -60,6 +63,7 @@ public actor Fetches {
     var asking: FilesOffered?
     var waiting: Wanted?
     var current: Wanted?
+    var held: Held?
     var cancel: (@Sendable () -> Void)?
     var cancelled = false
     // The share of the fetch under way last reported, in whole percent.
@@ -193,9 +197,21 @@ public actor Fetches {
     wake?.yield()
   }
 
-  /// The person pressed the card's ✕: a fetch under way is cancelled, the other Mac told and nothing kept; else an
-  /// offer waiting for Bring is put away.
+  /// The person pressed the card's ✕: a fetch under way is cancelled, the other Mac told and nothing kept; one waiting
+  /// for the connection ends, and what came of it is thrown away; else an offer waiting for Bring is put away.
   public nonisolated func cancel() {
+    let waited = state.withLock { state -> Held? in
+      guard state.current == nil else {
+        return nil
+      }
+      defer { state.held = nil }
+      return state.held
+    }
+    if let waited {
+      waited.partial.store.discard()
+      report(FetchReport(waited.wanted.offered, stage: .ended(.failed(.cancelled))))
+      return
+    }
     let (dismissed, cancel) = state.withLock { state -> (Bool, (@Sendable () -> Void)?) in
       if state.current != nil {
         guard !state.cancelled else {
@@ -233,11 +249,24 @@ public actor Fetches {
     cancel?()
   }
 
-  /// Returns once no fetch is under way or waiting, or the caller is cancelled.
+  /// The visit is over: a fetch waiting for the connection ends, and what came of it is thrown away.
+  public nonisolated func close() {
+    let held = state.withLock { state in
+      defer { state.held = nil }
+      return state.held
+    }
+    if let held {
+      held.partial.store.discard()
+      report(FetchReport(held.wanted.offered, stage: .ended(.dropped)))
+    }
+  }
+
+  /// Returns once no fetch is under way or waiting, or the caller is cancelled; one kept for the connection counts only
+  /// while a session serves, which may take it up, as one kept with none serving can't move.
   public nonisolated func settled() async {
     let (settles, settle) = AsyncStream<Void>.makeStream()
     let waiter = state.withLock { state -> Int? in
-      guard state.current != nil || state.waiting != nil else {
+      guard state.current != nil || state.waiting != nil || state.held != nil && state.serving else {
         return nil
       }
       state.waiters += 1
@@ -253,8 +282,8 @@ public actor Fetches {
     for await _ in settles {}
   }
 
-  /// Fetches what one session offers on its link, until it is cancelled; then a fetch under way, and an offer
-  /// waiting, fail, as their numbers end with the session.
+  /// Fetches what one session offers on its link, until it is cancelled, first taking up a fetch a link cut; then an
+  /// offer waiting fails, as its number ends with the session.
   ///
   /// - Parameters:
   ///   - link: The session's link.
@@ -263,7 +292,12 @@ public actor Fetches {
     let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     state.withLock { $0.wake = wake }
     var waking = wakes.makeAsyncIterator()
-    while !Task.isCancelled {
+    // A link that ended fetches nothing more: what was kept waits for the next session.
+    while !Task.isCancelled, !link.hasEnded {
+      if let held = takeHeld() {
+        await resume(held, on: link)
+        continue
+      }
       guard let wanted = next() else {
         _ = await waking.next(isolation: #isolation)
         continue
@@ -295,28 +329,84 @@ public actor Fetches {
     state.taken = false
   }
 
+  // The fetch a link cut, now under way again: a cancel from here reaches it as one under way.
+  private func takeHeld() -> Held? {
+    state.withLock { state in
+      guard let held = state.held else {
+        return nil
+      }
+      state.held = nil
+      Self.underWay(held.wanted, &state)
+      return held
+    }
+  }
+
+  // A fetch's run begins: nothing cancelled yet.
+  private static func underWay(_ wanted: Wanted, _ state: inout State) {
+    state.current = wanted
+    state.cancel = nil
+    state.cancelled = false
+  }
+
   private func next() -> Wanted? {
     state.withLock { state in
-      defer { state.waiting = nil }
-      return state.waiting
+      guard let wanted = state.waiting else {
+        return nil
+      }
+      state.waiting = nil
+      Self.underWay(wanted, &state)
+      return wanted
     }
   }
 
   private func fetch(_ wanted: Wanted, on link: Link) async {
-    state.withLock { state in
-      state.current = wanted
-      state.cancel = nil
-      state.cancelled = false
-      state.shown = 0
-    }
-    report(FetchReport(wanted.offered, stage: .getting(taken: 0, of: wanted.offered.bytes)))
+    begin(wanted, from: 0)
     let ended = await transfer(wanted, on: link)
-    Log.files.notice("A fetch ended: \(String(describing: ended), privacy: .public)")
+    finish(wanted, ended, resumed: false, linkEnded: link.hasEnded)
+  }
+
+  // Takes up a fetch the link cut, on a stream that resumes it: what is still to come must fit in the room here.
+  private func resume(_ held: Held, on link: Link) async {
+    begin(held.wanted, from: held.partial.written)
+    let ended = await transfer(held, on: link)
+    finish(held.wanted, ended, resumed: true, linkEnded: link.hasEnded)
+  }
+
+  // A fetch's card from what came of it so far.
+  private func begin(_ wanted: Wanted, from taken: UInt64) {
+    let bytes = wanted.offered.bytes
     state.withLock { state in
+      state.shown = bytes == 0 ? Self.percent : taken * Self.percent / bytes
+    }
+    report(FetchReport(wanted.offered, stage: .getting(taken: taken, of: bytes)))
+  }
+
+  // A fetch's run ended. Cut, it is kept as ``CutRule`` says, its card saying it waits for the connection; else it is
+  // over, so.
+  private func finish(_ wanted: Wanted, _ ended: FetchReport.Stage, resumed: Bool, linkEnded: Bool) {
+    Log.files.notice("A fetch ended: \(String(describing: ended), privacy: .public)")
+    let dropped = state.withLock { state -> PartialArrival? in
       state.current = nil
       state.cancel = nil
+      guard case .paused = ended, let held = state.held else {
+        return nil
+      }
+      let next = CutRule.next(
+        after: .cut,
+        resumable: true,
+        resuming: resumed,
+        sessionEnding: Task.isCancelled || linkEnded
+      )
+      switch next {
+      case .keep, .resumeNow:
+        return nil
+      case .end, .sendAgain:
+        state.held = nil
+        return held.partial
+      }
     }
-    report(FetchReport(wanted.offered, stage: Task.isCancelled ? .ended(.dropped) : ended))
+    dropped?.store.discard()
+    report(FetchReport(wanted.offered, stage: dropped == nil ? ended : .ended(.dropped)))
     settle()
   }
 
@@ -336,6 +426,55 @@ public actor Fetches {
     let ended = await take(wanted, fetch, on: stream)
     await stream.end()
     return ended
+  }
+
+  // Opens a stream that resumes a cut fetch, once what is still to come fits here, and takes the rest of it, then
+  // lets the stream go. One the shared Mac no longer holds ends as the link that cut it.
+  private func transfer(_ held: Held, on link: Link) async -> FetchReport.Stage {
+    let still = held.offer.bytes - min(held.partial.written, held.offer.bytes)
+    let room = bringing.folder.room()
+    if case .folder = held.into, !(room.map { Room.fits(still, in: $0) } ?? false) {
+      held.partial.store.discard()
+      return .ended(.failed(.noRoom))
+    }
+    guard let stream = try? await link.openFileStream() else {
+      return keep(held)
+    }
+    let ended = await take(held, on: stream)
+    await stream.end()
+    return ended == .ended(.refused(.gone)) ? .ended(.dropped) : ended
+  }
+
+  private func take(_ held: Held, on stream: SideStream<FileMessage>) async -> FetchReport.Stage {
+    do {
+      try await stream.send(.resume(FileResume(offer: held.offer)))
+    } catch {
+      return keep(held)
+    }
+    let pause = pause
+    let arrival = await FileReceiving.resume(
+      held.partial,
+      on: stream,
+      cancelling: { [weak self] cancel in self?.cancelling(cancel) },
+      lingering: { try? await pause(Self.lingering) },
+      progress: { [weak self] taken in self?.took(taken, of: held.wanted.offered) }
+    )
+    return await arrived(arrival, held.wanted, held.offer, held.into, on: stream)
+  }
+
+  // Keeps a cut fetch, as it stood, to be taken up again; one the person cancelled meanwhile ends.
+  private func keep(_ held: Held) -> FetchReport.Stage {
+    let cancelled = state.withLock { state in
+      if !state.cancelled {
+        state.held = held
+      }
+      return state.cancelled
+    }
+    guard !cancelled else {
+      held.partial.store.discard()
+      return .ended(.failed(.cancelled))
+    }
+    return .paused(taken: held.partial.written, of: held.wanted.offered.bytes)
   }
 
   private func take(_ wanted: Wanted, _ fetch: FileFetch, on stream: SideStream<FileMessage>) async -> FetchReport.Stage
@@ -459,6 +598,17 @@ public actor Fetches {
       lingering: { try? await pause(Self.lingering) },
       progress: { [weak self] taken in self?.took(taken, of: wanted.offered) }
     )
+    return await arrived(arrival, wanted, offer, into, on: stream)
+  }
+
+  // What came: whole, kept and put in place; cut, kept with what came of it, to be taken up.
+  private func arrived(
+    _ arrival: FileArrival,
+    _ wanted: Wanted,
+    _ offer: FileOffer,
+    _ into: Into,
+    on stream: SideStream<FileMessage>
+  ) async -> FetchReport.Stage {
     switch (arrival, into) {
     case (.arrived(let roots), .memory(let held)):
       return await land(picture: held.bytes, named: roots.first ?? offer.name, since: wanted.since, on: stream)
@@ -467,8 +617,10 @@ public actor Fetches {
       return await land(files: files, named: roots.first ?? offer.name, since: wanted.since, on: stream)
     case (.failed(let failure), _):
       return .ended(.failed(failure))
-    case (.dropped, _):
-      return .ended(.dropped)
+    case (.refused(let refusal), _):
+      return .ended(.refused(refusal))
+    case (.cut(let partial), _):
+      return keep(Held(wanted: wanted, offer: offer, into: into, partial: partial))
     }
   }
 
@@ -528,9 +680,13 @@ public actor Fetches {
 
   private nonisolated func took(_ taken: UInt64, of offered: FilesOffered) {
     let whole = offered.bytes == 0 ? Self.percent : taken * Self.percent / offered.bytes
+    // Never back: a fetch taken up whose file comes again from its start stays where it was until it passes it.
     let moved = state.withLock { state in
-      defer { state.shown = whole }
-      return whole != state.shown
+      guard whole > state.shown else {
+        return false
+      }
+      state.shown = whole
+      return true
     }
     if moved {
       report(FetchReport(offered, stage: .getting(taken: taken, of: offered.bytes)))
@@ -540,7 +696,7 @@ public actor Fetches {
   // Those waiting for the fetches to settle go on, once nothing is under way or waiting.
   private nonisolated func settle() {
     let settled = state.withLock { state -> [AsyncStream<Void>.Continuation] in
-      guard state.current == nil, state.waiting == nil else {
+      guard state.current == nil, state.waiting == nil, state.held == nil || !state.serving else {
         return []
       }
       defer { state.settling = [:] }

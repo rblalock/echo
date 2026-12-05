@@ -108,22 +108,49 @@ extension ViewerPresenter {
         mark: .going
       )
     case .sending(let sent, let total):
-      let share = total == 0 ? 1 : Double(sent) / Double(total)
-      let whole = share * Double(percentScale)
-      return TransferState(
-        line: ViewerWords.sending(report.name, count: report.count, to: name),
+      return going(
+        ViewerWords.sending(report.name, count: report.count, to: name),
+        sent,
+        of: total,
         detail: waiting,
-        progress: share,
-        percent: ViewerWords.percent(Int(whole.rounded(.down))),
-        cancel: cancel,
-        mark: .going
+        cancel: cancel
       )
+    case .paused(let sent, let total):
+      return going(ViewerWords.waitingForConnection, sent, of: total, detail: waiting, cancel: cancel)
     case .ended(let end):
       return ended(end, report, to: name, control: control)
     }
   }
 
   static let percentScale = 100
+
+  /// A card for files on their way, or waiting where they stood: the line, and how far they have got.
+  ///
+  /// - Parameters:
+  ///   - line: What it says.
+  ///   - done: The bytes gone so far.
+  ///   - total: The bytes of every file.
+  ///   - detail: What it says below, if anything.
+  ///   - cancel: The cancel button's title, if it may be cancelled.
+  /// - Returns: The card.
+  static func going(
+    _ line: String,
+    _ done: UInt64,
+    of total: UInt64,
+    detail: String? = nil,
+    cancel: String?
+  ) -> TransferState {
+    let share = total == 0 ? 1 : Double(done) / Double(total)
+    let whole = share * Double(percentScale)
+    return TransferState(
+      line: line,
+      detail: detail,
+      progress: share,
+      percent: ViewerWords.percent(Int(whole.rounded(.down))),
+      cancel: cancel,
+      mark: .going
+    )
+  }
 
   private static func ended(
     _ end: FileEnd,
@@ -158,7 +185,7 @@ extension ViewerPresenter {
       return problem(refused(refusal, bytes: report.bytes, name: name, control: control))
     case .failed(let failure):
       return problem(failed(failure, file: file, name: name))
-    case .dropped:
+    case .cut, .dropped:
       return problem(ViewerWords.linkDropped(file))
     case .notOpened:
       return problem(ViewerWords.notOpened(name, file))

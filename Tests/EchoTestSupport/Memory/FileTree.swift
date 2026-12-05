@@ -20,7 +20,6 @@ public final class FileTree: Sendable {
 
   private struct State {
     var nodes: [String: Node]
-    var reads: [String: Int] = [:]
     var settled: [String: FileItem] = [:]
     var events: [String] = []
   }
@@ -39,9 +38,24 @@ public final class FileTree: Sendable {
     state.withLock { $0.nodes[path] }
   }
 
-  /// Puts a node at a path, replacing what is there, as a file changing while it is read does.
+  /// Puts a node at a path, replacing what is there, as a file changing does: an open made after sees it.
   public func put(_ node: Node, at path: String) {
     state.withLock { $0.nodes[path] = node }
+  }
+
+  /// Moves a node and everything under it to another path; false when nothing is there or something is at the other.
+  public func move(_ path: String, to place: String) -> Bool {
+    state.withLock { state in
+      guard state.nodes[path] != nil, state.nodes[place] == nil else {
+        return false
+      }
+      for (key, node) in state.nodes where key == path || key.hasPrefix(path + "/") {
+        state.nodes[key] = nil
+        state.nodes[place + key.dropFirst(path.count)] = node
+      }
+      state.events.append("move \(path) to \(place)")
+      return true
+    }
   }
 
   /// Every path, sorted.
@@ -49,7 +63,8 @@ public final class FileTree: Sendable {
     state.withLock { $0.nodes.keys.sorted() }
   }
 
-  /// What the store did, in order: "folder /x", "file /x/a", "link /x/l", "settle /x/a", "discard /x".
+  /// What the store did, in order: "folder /x", "file /x/a", "reopen /x/a at 4", "link /x/l", "settle /x/a",
+  /// "discard /x".
   public var events: [String] {
     state.withLock { $0.events }
   }
@@ -78,16 +93,12 @@ public final class FileTree: Sendable {
         }
         return self.children(of: path)
       },
+      // Each open reads the file as it is then, from its start, as a file handle of its own would.
       open: { url in
-        let path = url.path(percentEncoded: false)
-        guard case .file = self.node(path) else {
+        guard case .file(let data, _) = self.node(url.path(percentEncoded: false)) else {
           return nil
         }
-        self.state.withLock { $0.reads[path] = 0 }
-        return FileRead(
-          read: { count in self.read(path, count) },
-          close: {}
-        )
+        return .bytes(data)
       }
     )
   }
@@ -109,10 +120,25 @@ public final class FileTree: Sendable {
         guard self.make(.file(Data(), runs: false), at: at, "file") else {
           return nil
         }
-        return FileWrite(
-          write: { bytes in self.append(bytes, at: at) },
-          close: { true }
-        )
+        return self.writing(at)
+      },
+      reopen: { path, length in
+        let at = place(path)
+        let kept = self.state.withLock { state in
+          guard case .file(let data, let runs) = state.nodes[at], UInt64(data.count) >= length else {
+            return false
+          }
+          state.nodes[at] = .file(data.prefix(Int(length)), runs: runs)
+          state.events.append("reopen \(at) at \(length)")
+          return true
+        }
+        return kept ? self.writing(at) : nil
+      },
+      read: { path in
+        guard case .file(let data, _) = self.node(place(path)) else {
+          return nil
+        }
+        return .bytes(data)
       },
       link: { path, target in self.make(.link(target), at: place(path), "link") },
       settle: { path, item, _ in
@@ -135,6 +161,13 @@ public final class FileTree: Sendable {
     )
   }
 
+  private func writing(_ path: String) -> FileWrite {
+    FileWrite(
+      write: { bytes in self.append(bytes, at: path) },
+      close: { true }
+    )
+  }
+
   private func children(of path: String) -> [String] {
     let prefix = path == "/" ? "/" : path + "/"
     return state.withLock { state in
@@ -144,17 +177,6 @@ public final class FileTree: Sendable {
           return key.hasPrefix(prefix) && !rest.contains("/") && key != path
         }
         .map { String($0.dropFirst(prefix.count)) }
-    }
-  }
-
-  private func read(_ path: String, _ count: Int) -> Data? {
-    state.withLock { state in
-      guard case .file(let data, _) = state.nodes[path], let offset = state.reads[path] else {
-        return nil
-      }
-      let end = min(data.count, offset + count)
-      state.reads[path] = end
-      return data.subdata(in: offset..<max(offset, end))
     }
   }
 

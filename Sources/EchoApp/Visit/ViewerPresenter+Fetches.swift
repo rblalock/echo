@@ -31,15 +31,10 @@ extension ViewerPresenter {
     case .leftOffClipboard:
       return problem(ViewerWords.copiedHereMeanwhile(report.name))
     case .getting(let taken, let total):
-      let share = total == 0 ? 1 : Double(taken) / Double(total)
-      let whole = share * Double(percentScale)
-      return TransferState(
-        line: ViewerWords.gettingFrom(report.name, items: report.items, picture: picture, from: name),
-        progress: share,
-        percent: ViewerWords.percent(Int(whole.rounded(.down))),
-        cancel: report.isCancellable ? ViewerWords.cancelTransfer : nil,
-        mark: .going
-      )
+      let line = ViewerWords.gettingFrom(report.name, items: report.items, picture: picture, from: name)
+      return going(line, taken, of: total, cancel: ViewerWords.cancelTransfer)
+    case .paused(let taken, let total):
+      return going(ViewerWords.waitingForConnection, taken, of: total, cancel: ViewerWords.cancelTransfer)
     case .ended(let end):
       return ended(end, report, from: name, size: size, control: control)
     }
@@ -66,7 +61,7 @@ extension ViewerPresenter {
       return problem(refused(refusal, report, from: name, size: size, control: control))
     case .failed(let failure):
       return problem(failed(failure, file: file, from: name))
-    case .dropped:
+    case .cut, .dropped:
       return problem(ViewerWords.droppedNotBrought(file))
     case .notOpened:
       return problem(ViewerWords.didntAnswer(name, file))

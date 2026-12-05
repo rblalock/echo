@@ -9,8 +9,10 @@ public struct FetchReport: Equatable, Sendable {
     case asking
     /// A picture larger than one is held: never fetched.
     case tooBig
-    /// Coming: the bytes of files taken so far, of all of them.
+    /// Coming: the bytes of files taken so far, of all of them, never fewer than shown before.
     case getting(taken: UInt64, of: UInt64)
+    /// The link dropped under it: it waits for the connection, where it stood, to go on once it is back.
+    case paused(taken: UInt64, of: UInt64)
     /// A picture came whole, but something was copied here meanwhile, so it was left off the clipboard, as a picture
     /// has nowhere else to go.
     case leftOffClipboard
@@ -45,16 +47,16 @@ public struct FetchReport: Equatable, Sendable {
   /// Whether nothing more becomes of it.
   public var isOver: Bool {
     switch stage {
-    case .asking, .getting: false
+    case .asking, .getting, .paused: false
     case .tooBig, .leftOffClipboard, .ended: true
     }
   }
 
-  /// Whether it is coming, and so may be cancelled.
+  /// Whether it is coming, or waits to, and so may be cancelled.
   public var isCancellable: Bool {
-    guard case .getting = stage else {
-      return false
+    switch stage {
+    case .getting, .paused: true
+    case .asking, .tooBig, .leftOffClipboard, .ended: false
     }
-    return true
   }
 }
