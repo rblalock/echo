@@ -32,12 +32,12 @@ Four things decide every change, in this order when they conflict:
   depends only on lower levels; Host and Viewer never on each other; only the app and the icon tool use
   `EchoUI`, which imports SwiftUI alone. A target is created in the change that first puts real code
   in it; none exists empty.
-- Each front end is its own level-3 executable target over the same levels below it: `EchoApp`, the menu bar
-  app, today; a terminal viewer joins beside it as `EchoTerminal`. Everything a front end shares lives below level
-  3: the wire, the link, trust and identity in `EchoLink`, and in `EchoViewer` the session, decoding and pacing.
-  What a front end owns stays in it: AppKit input (`InputMapping`, `KeyCapture`) and the Metal renderer's window in
-  the app, terminal input and drawing in the terminal. A front end draws through `EchoViewer`'s `PictureSink` and
-  sends `EchoWire`'s input messages, so nothing below level 3 knows which one it serves.
+- Each front end is its own level-3 executable target over the same levels below it: `EchoApp`, the app with its
+  window and its menu bar item, today; a terminal viewer joins beside it as `EchoTerminal`. Everything a front end
+  shares lives below level 3: the wire, the link, trust and identity in `EchoLink`, and in `EchoViewer` the session,
+  decoding and pacing. What a front end owns stays in it: AppKit input (`InputMapping`, `KeyCapture`) and the
+  picture's pane in the app, terminal input and drawing in the terminal. A front end draws through `EchoViewer`'s
+  `PictureSink` and sends `EchoWire`'s input messages, so nothing below level 3 knows which one it serves.
 - `EchoWire` is pure: no IO, no framework but Foundation. A change to a message's bytes raises the
   version, writes its fixtures into `app/Tests/EchoWireTests/Fixtures/` (by `internal/fixtures/wire/make-v3.py` or
   its successor, from `internal/docs/wire.md` alone), and updates `internal/docs/wire.md`, in the same change. What
@@ -46,7 +46,8 @@ Four things decide every change, in this order when they conflict:
 - One type per file, named after it. `Type+Role.swift` for extensions. Tests mirror the source folders.
 - Folders inside a package are named for what they hold (`Capture`, `Encode`, `Policy`, `Input`), and
   `Policy` folders are pure.
-- The app target is grouped per window: one controller, one presenter and one words file each.
+- The app target is grouped per window (`Windows/`) and per feature that serves one (`Visit/`, the open Mac on the
+  main window's card): one controller, one presenter and one words file each.
 
 ## Swift
 
@@ -93,8 +94,8 @@ Four things decide every change, in this order when they conflict:
   and posting it.
 - Keys go with exactly the modifiers that were sent. Input is posted to the session event tap only.
   Everything held is let go when the window stops being key, the session ends, or the Mac locks.
-- A session can never click or type into Echo's own windows. Echo's viewer windows are left out of the picture,
-  so no third Mac's screen goes on; the banner and the prompt are in it.
+- A session can never click or type into Echo's own windows. Echo's window is left out of the picture while it shows
+  another Mac, so no third Mac's screen goes on; the banner and the prompt are in it.
 
 ## Views
 
