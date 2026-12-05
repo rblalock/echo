@@ -30,4 +30,6 @@ public enum ControlMessage: Sendable, Equatable {
   case clipboard(ClipboardText)
   /// Files or a picture copied on the shared Mac, offered when the viewer lets go.
   case filesOffered(FilesOffered)
+  /// The files a drag there carries, offered as the pointer left the picture with its press.
+  case dragOffered(DragOffered)
 }

@@ -3,6 +3,8 @@ public struct Click: WireMessage {
   static let kind: UInt8 = 4
   // macOS numbers up to 32 buttons.
   static let buttons: ClosedRange<UInt8> = 0...31
+  /// The primary button's number.
+  public static let primary: UInt8 = 0
 
   /// The button's number as macOS counts them: 0 the primary, 1 the secondary, 2 the middle, then back, forward and
   /// the rest.

@@ -28,6 +28,7 @@ extension ControlMessage: LaneMessage {
     case ClockReply.kind: .clockReply(try Framing.decode(ClockReply.self, from: body))
     case ClipboardText.kind: .clipboard(try Framing.decode(ClipboardText.self, from: body))
     case FilesOffered.kind: .filesOffered(try Framing.decode(FilesOffered.self, from: body))
+    case DragOffered.kind: .dragOffered(try Framing.decode(DragOffered.self, from: body))
     default: throw .unknownKind(kind)
     }
   }
@@ -50,6 +51,7 @@ extension ControlMessage: LaneMessage {
     case .clockReply(let message): Framing.encode(message)
     case .clipboard(let message): Framing.encode(message)
     case .filesOffered(let message): Framing.encode(message)
+    case .dragOffered(let message): Framing.encode(message)
     }
   }
 
@@ -57,7 +59,8 @@ extension ControlMessage: LaneMessage {
   public var sender: Sender {
     switch self {
     case .hello, .pairCommit, .pairReveal, .viewport, .keyFrameRequest: .viewer
-    case .welcome, .pairValue, .pairResult, .displays, .streamStarted, .notice, .clipboard, .filesOffered: .sharedMac
+    case .welcome, .pairValue, .pairResult, .displays, .streamStarted, .notice, .clipboard, .filesOffered, .dragOffered:
+      .sharedMac
     case .clockProbe, .clockReply: .either
     }
   }

@@ -46,9 +46,13 @@ public struct WirePath: Sendable, Hashable {
     !parts.isEmpty && parts.count <= longest && parts.allSatisfy(isAllowed)
   }
 
-  // Byte for byte, as the file system reads a path: strings compare by characters, and a `/` with a mark after it is
-  // one character that isn't "/", though its byte still splits the path there.
-  private static func isAllowed(_ part: String) -> Bool {
+  /// Whether a name may be one part of a path: byte for byte, as the file system reads a path, since strings compare
+  /// by characters, and a `/` with a mark after it is one character that isn't "/", though its byte still splits the
+  /// path there.
+  ///
+  /// - Parameter part: The name, as it may be sent.
+  /// - Returns: Whether it isn't empty, `.` or `..`, and holds no `/`.
+  static func isAllowed(_ part: String) -> Bool {
     let bytes = Array(part.utf8)
     return !bytes.isEmpty && bytes != Array(".".utf8) && bytes != Array("..".utf8)
       && !bytes.contains(UInt8(ascii: "/"))

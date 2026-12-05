@@ -101,6 +101,17 @@ struct FileMessageTests {
     #expect(refusal.encoded() == bytes)
   }
 
+  @Test("a resume that would take up a drag out of the picture isn't read")
+  func resumeOfADrag() throws {
+    let offer = try #require(FileOffer(purpose: .dragged, items: 1, bytes: 0, name: "a"))
+    let body = FileMessage.resume(FileResume(offer: offer))
+      .encoded()
+      .dropFirst(Framing.headerSize)
+    #expect(throws: WireError.unknownValue) {
+      try FileMessage.decode(kind: 13, body: Data(body))
+    }
+  }
+
   @Test("only dropped files say where they were dropped")
   func offerPoint() {
     #expect(FileOffer(purpose: .pastedFiles, x: 1, items: 1, bytes: 0, name: "a") == nil)

@@ -6,7 +6,7 @@ extension InputMessage {
     case .pointer(let pointer): pointer.sent
     case .click(let click): click.sent
     case .scroll(let scroll): scroll.sent
-    case .frameAck, .letGo, .clipboard: nil
+    case .frameAck, .letGo, .draggedOut, .clipboard: nil
     }
   }
 
@@ -28,7 +28,7 @@ extension InputMessage {
     case .scroll(var scroll):
       scroll.sent = now
       return .scroll(scroll)
-    case .frameAck, .letGo, .clipboard:
+    case .frameAck, .letGo, .draggedOut, .clipboard:
       return self
     }
   }
@@ -41,7 +41,7 @@ extension InputMessage {
     case .click(let click): !click.down
     case .scroll(let scroll):
       scroll.phase == .ended || scroll.phase == .cancelled || scroll.momentum == .ended
-    case .frameAck, .pointer, .letGo, .clipboard: false
+    case .frameAck, .pointer, .letGo, .draggedOut, .clipboard: false
     }
   }
 }

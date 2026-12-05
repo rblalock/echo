@@ -44,6 +44,11 @@ struct Sample: Sendable, CustomTestStringConvertible {
         try #require(FilesOffered(id: 7, purpose: .pastedFiles, items: 3, bytes: 5_000_000_123, name: "report.pdf"))
       )
     },
+    Sample("control-drag-offered") {
+      let file = try #require(DragItem(.file, named: "report.pdf"))
+      let folder = try #require(DragItem(.folder, named: "Photos"))
+      return ControlMessage.dragOffered(try #require(DragOffered(id: 8, items: [file, folder])))
+    },
     Sample("control-clock-probe") { ControlMessage.clockProbe(ClockProbe(id: 9, sent: 1_000_000_123)) },
     Sample("control-clock-reply") {
       ControlMessage.clockReply(ClockReply(id: 9, sent: 1_000_000_123, received: 2_000_000_456, replied: 2_000_000_789))
@@ -82,6 +87,7 @@ struct Sample: Sendable, CustomTestStringConvertible {
         .stamped(7_000_000_004)
     },
     Sample("input-let-go") { InputMessage.letGo(LetGo()) },
+    Sample("input-dragged-out") { InputMessage.draggedOut(DraggedOut()) },
     Sample("control-clipboard") { ControlMessage.clipboard(try #require(ClipboardText("hi é\n"))) },
     Sample("input-clipboard") { InputMessage.clipboard(try #require(ClipboardText("hi é\n"))) },
     Sample("file-offer") {
@@ -90,6 +96,9 @@ struct Sample: Sendable, CustomTestStringConvertible {
           FileOffer(purpose: .dropped, x: 32768, y: 16384, items: 3, bytes: 5_000_000_123, name: "report.pdf")
         )
       )
+    },
+    Sample("file-offer-dragged") {
+      FileMessage.offer(try #require(FileOffer(purpose: .dragged, items: 2, bytes: 4096, name: "report.pdf")))
     },
     Sample("file-accept") { FileMessage.accept },
     Sample("file-refuse") { FileMessage.refuse(.noRoom) },

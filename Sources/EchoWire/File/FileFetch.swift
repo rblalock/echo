@@ -3,7 +3,7 @@
 public struct FileFetch: WireMessage {
   static let kind: UInt8 = 9
 
-  /// The number of the ``FilesOffered`` the shared Mac sent in this session.
+  /// The number of the ``FilesOffered`` or ``DragOffered`` the shared Mac sent in this session.
   public let id: UInt32
 
   /// Creates a fetch; nil for number 0, which no offer has.

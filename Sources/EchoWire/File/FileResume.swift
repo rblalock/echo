@@ -1,6 +1,7 @@
 /// The viewer's first message of a stream that takes up a transfer the link cut, in place of an offer or a fetch: the
 /// offer the transfer began with, which must be exactly the one the other Mac holds. It names no file. Its purpose
-/// says which way the transfer goes: a drop from the viewer, or copied files or a picture from the shared Mac.
+/// says which way the transfer goes: a drop from the viewer, or copied files or a picture from the shared Mac; never a
+/// drag out of the picture, which neither Mac holds, so one naming it isn't read.
 public struct FileResume: WireMessage {
   static let kind: UInt8 = 13
 
@@ -16,6 +17,9 @@ public struct FileResume: WireMessage {
 
   init(from reader: inout ByteReader) throws(WireError) {
     offer = try FileOffer(from: &reader)
+    guard offer.purpose != .dragged else {
+      throw .unknownValue
+    }
   }
 
   func write(to writer: inout ByteWriter) {

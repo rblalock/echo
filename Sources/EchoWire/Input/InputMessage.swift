@@ -12,6 +12,8 @@ public enum InputMessage: Sendable, Equatable {
   case scroll(Scroll)
   /// Everything held goes up.
   case letGo(LetGo)
+  /// The pointer left the picture with the primary button held.
+  case draggedOut(DraggedOut)
   /// Text copied on the viewer, sent just before the ⌘V that pastes it.
   case clipboard(ClipboardText)
 }
