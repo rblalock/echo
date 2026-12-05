@@ -125,4 +125,29 @@ struct FrameScheduleTests {
       return
     }
   }
+
+  @Test("side bytes that left are counted in what the link delivered")
+  func sideBytes() {
+    // 15 KB frames every 10 ms on a 10 ms path, and as many side bytes beside each when `beside`.
+    func delivered(beside: Bool) -> Int? {
+      var schedule = FrameSchedule(pixels: screen)
+      let path = 10 * millisecond
+      for index in UInt64(0)..<20 {
+        let at = index * 10 * millisecond
+        schedule.probed(2 * path, oneWay: path, at: at)
+        schedule.captured(changed: screen / 100, at: at)
+        _ = schedule.next(at: at)
+        let id = UInt32(index + 1)
+        schedule.encoded(id: id, bytes: 15_000, qp: 30, changed: screen / 100, sharpened: false, key: false, at: at)
+        if beside {
+          schedule.sideSent(15_000, at: at + 5 * millisecond)
+        }
+        schedule.acknowledged(id, received: at + path, at: at + 2 * path)
+      }
+      return schedule.delivered
+    }
+    let alone = delivered(beside: false) ?? 0
+    #expect(alone > 0)
+    #expect(delivered(beside: true) == 2 * alone)
+  }
 }

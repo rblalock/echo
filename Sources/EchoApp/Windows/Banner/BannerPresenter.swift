@@ -58,12 +58,12 @@ enum BannerPresenter {
         fix: fix(.accessibility, line: BannerWords.needsAccessibility)
       )
     }
-    if let received = host.received {
+    if let transferred = host.transferred {
       return BannerState(
         title: BannerWords.connected(viewer),
-        detail: BannerWords.arrived(received.name, count: received.count),
+        detail: BannerWords.transferred(transferred.name, count: transferred.count, way: transferred.way),
         stop: BannerWords.stop,
-        arrival: received.number
+        transfer: transferred.number
       )
     }
     return BannerState(

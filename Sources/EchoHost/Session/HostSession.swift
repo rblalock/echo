@@ -2,15 +2,13 @@ import EchoLink
 import EchoWire
 
 /// One viewer's session on this Mac, from the moment it is let in until it leaves: the displays, the picture for
-/// what the viewer shows, its acknowledgements, its input, clock replies, and this Mac's own clock probes, which time
-/// the path for the picture's pacing.
+/// what the viewer shows, its acknowledgements, its input, clock replies, this Mac's own clock probes, which time the
+/// path for the picture's pacing and the side pace, what was copied here, and files going either way.
 ///
 /// Each lane has one reader for the session's life, and the control lane's reader never waits on the screen, so a
 /// clock probe is answered the moment it arrives.
 enum HostSession {
   private static let recheck = Duration.seconds(1)
-  // Four probes a second: enough to follow a path that changes within a second, a few dozen bytes each.
-  private static let probeEvery = Duration.milliseconds(250)
   // How long the viewer is given to close after it is told the session ended, so the notice isn't cut off.
   static let goodbye = Duration.milliseconds(500)
 
@@ -29,6 +27,10 @@ enum HostSession {
   ///   - landing: Where files the viewer drops arrive, and go; whatever is still arriving is thrown away as the
   ///     session ends, and what was handed over stays kept.
   ///   - arrived: Told what arrived, for the banner: the first item's name and how many were dropped together.
+  ///   - sent: Told what the viewer fetched, for the banner: the first item's name and how many were copied together.
+  ///   - files: Where files copied here are read; the disk outside tests.
+  ///   - paceWait: Waits between pieces of the files the viewer fetches, at the side pace; the clock's sleep outside
+  ///     tests.
   /// - Throws: ``LinkError/closed`` when the viewer leaves, ``LinkError/garbled`` when it sends what only this Mac may.
   static func run(
     _ link: Link,
@@ -39,20 +41,36 @@ enum HostSession {
     ended: AsyncStream<Void>,
     told: @escaping @Sendable (Notice) async -> Void,
     landing: Landing = .refusing,
-    arrived: @escaping @Sendable (String, Int) async -> Void = { _, _ in }
+    arrived: @escaping @Sendable (String, Int) async -> Void = { _, _ in },
+    sent: @escaping @Sendable (String, Int) async -> Void = { _, _ in },
+    files: FileSource = .disk,
+    paceWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) async throws(LinkError) {
     // Whether input is posted now: set once a second by `followAccessibility`, read for every event.
     let allowed = InputGate(mayControl && posting.mayControl())
     let (viewports, show) = AsyncStream<Viewport>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let (copies, copy) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, FileOffer)>.makeStream()
+    let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, FileFetch)>.makeStream()
+    let pacing = SidePacing()
+    let offers = Offers(
+      pacing: pacing,
+      gate: allowed,
+      sideSent: capturing.sideSent,
+      wait: paceWait,
+      pause: pause,
+      again: posting.again
+    )
     let why: LinkError
     do {
       try await withThrowingTaskGroup(of: Void.self) { group in
         group.addTask { try await describe(capturing, on: link, pause: pause, told: told) }
-        group.addTask { try await control(link, capturing, show: { show.yield($0) }) }
+        group.addTask { try await control(link, capturing, pacing, show: { show.yield($0) }) }
         group.addTask { try await start(viewports, capturing, posting, on: link, gate: allowed, told: told) }
         group.addTask { try await input(link, capturing, posting, allowed: allowed) { copy.yield() } }
-        group.addTask { try await clipboard(copies, posting, on: link, told: told) }
+        group.addTask {
+          try await clipboard(copies, posting, offers, files: files, gate: allowed, on: link, told: told)
+        }
         group.addTask {
           try await followAccessibility(
             link,
@@ -68,9 +86,11 @@ enum HostSession {
         group.addTask { try await forward(capturing.notices, on: link, told: told) }
         group.addTask { try await locks(posting.locks, on: link, gate: allowed, told: told) }
         group.addTask { try await end(when: ended, link, capturing, posting, allowed: allowed, pause: pause) }
+        group.addTask { await FileDoor.sort(link.fileStreams(), pause: pause, arriving: arrive, leaving: leave) }
         group.addTask {
-          await Arrivals.take(link.fileStreams(), landing: landing, posting: posting, gate: allowed, arrived: arrived)
+          await Arrivals.take(arriving, landing: landing, posting: posting, gate: allowed, arrived: arrived)
         }
+        group.addTask { await offers.serve(leaving, sent: sent) }
         defer { group.cancelAll() }
         while try await group.next() != nil {}
       }
@@ -93,7 +113,7 @@ enum HostSession {
     pause: @escaping @Sendable (Duration) async throws -> Void
   ) async throws(LinkError) {
     var id: UInt32 = 0
-    while (try? await pause(probeEvery)) != nil {
+    while (try? await pause(ProbeBeat.interval)) != nil {
       id &+= 1
       try await link.control.send(.clockProbe(ClockProbe(id: id, sent: HostTime.now())))
     }
@@ -137,6 +157,7 @@ enum HostSession {
   private static func control(
     _ link: Link,
     _ capturing: Capturing,
+    _ pacing: SidePacing,
     show: @escaping @Sendable (Viewport) -> Void
   ) async throws(LinkError) {
     while true {
@@ -150,17 +171,22 @@ enum HostSession {
         let reply = ClockReply(answering: probe, received: received, replied: HostTime.now())
         try await link.control.send(.clockReply(reply))
       case .clockReply(let reply):
-        // The round trip on this Mac's clock alone, less the moment the viewer held the probe; and the way there,
-        // across the two clocks, which only differences make sense of.
+        // The round trip on this Mac's clock alone, less the moment the viewer held the probe, for the side pace and,
+        // on the picture's beat, the picture; and the way there, across the two clocks, which only differences make
+        // sense of.
         let now = HostTime.now()
         let held = reply.replied &- reply.received
         if now >= reply.sent, now - reply.sent >= held {
-          capturing.probed(now - reply.sent - held, reply.received &- reply.sent, now)
+          let roundTrip = now - reply.sent - held
+          pacing.heard(.nanoseconds(Int64(clamping: roundTrip)), at: now)
+          if ProbeBeat.timesPicture(reply.id) {
+            capturing.probed(roundTrip, reply.received &- reply.sent, now)
+          }
         }
       // What only this Mac sends, and pairing, which a viewer may send but only before the session: neither has a
       // place here, which the sender alone can't say.
       case .hello, .pairCommit, .pairReveal, .welcome, .pairValue, .pairResult, .displays, .streamStarted, .notice,
-        .clipboard:
+        .clipboard, .filesOffered:
         throw .garbled
       }
     }
@@ -218,21 +244,45 @@ enum HostSession {
     }
   }
 
+  // What was copied here goes as the viewer lets go: text as it is, files or a picture as an offer the viewer may
+  // fetch, only while it may control this Mac and the screen isn't locked; until then such a copy waits on the
+  // clipboard. Any newer copy withdraws the offer standing. Each notice of a copy that can't go is said once a
+  // session.
   private static func clipboard(
     _ copies: AsyncStream<Void>,
     _ posting: Posting,
+    _ offers: Offers,
+    files: FileSource,
+    gate: InputGate,
     on link: Link,
     told: @Sendable (Notice) async -> Void
   ) async throws(LinkError) {
     var saidNotAllowed = false
+    var saidUnreadable = false
     for await _ in copies {
-      switch await posting.copied() {
+      guard let copy = await posting.copied(OfferGate.offers(mayControl: gate.isAllowed, locked: gate.isLocked)) else {
+        continue
+      }
+      await offers.withdraw()
+      switch copy {
       case .text(let text):
         try await link.control.send(.clipboard(text))
       case .notAllowed where !saidNotAllowed:
         saidNotAllowed = true
         try await say(.clipboardNotAllowed, on: link, told: told)
-      default:
+      case .files, .picture:
+        switch Offered.look(at: copy, files: files) {
+        case .offered(let offered):
+          if let message = await offers.stand(offered) {
+            try await link.control.send(.filesOffered(message))
+          }
+        case .unreadable where !saidUnreadable:
+          saidUnreadable = true
+          try await say(.filesUnreadable, on: link, told: told)
+        case .unreadable, .none:
+          break
+        }
+      case .notAllowed:
         break
       }
     }

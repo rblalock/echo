@@ -17,6 +17,7 @@ extension Capturing {
       probed: { picture.probed($0, oneWay: $1, at: $2) },
       dropped: { picture.dropped($0) },
       blocked: { picture.blocked(at: $0) },
+      sideSent: { picture.sideSent($0, at: $1) },
       keyFrame: { picture.keyFrame(for: $0) },
       finish: {
         watch.stop()

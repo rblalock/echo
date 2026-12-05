@@ -1,3 +1,4 @@
+import EchoHost
 import Foundation
 
 /// The banner's words.
@@ -16,10 +17,17 @@ enum BannerWords {
     String(localized: "\(name) is connected", comment: "Banner: a Mac is connected to this one")
   }
 
-  static func arrived(_ file: String, count: Int) -> String {
-    count == 1
-      ? String(localized: "\(file) arrived", comment: "Banner: the Mac connected dropped a file here")
-      : String(localized: "\(count) items arrived", comment: "Banner: the Mac connected dropped files here")
+  static func transferred(_ file: String, count: Int, way: Transferred.Way) -> String {
+    switch (way, count) {
+    case (.arrived, 1):
+      String(localized: "\(file) arrived", comment: "Banner: the Mac connected dropped a file here")
+    case (.arrived, _):
+      String(localized: "\(count) items arrived", comment: "Banner: the Mac connected dropped files here")
+    case (.sent, 1):
+      String(localized: "\(file) was sent", comment: "Banner: a file copied here went to the Mac connected")
+    case (.sent, _):
+      String(localized: "\(count) items were sent", comment: "Banner: files copied here went to the Mac connected")
+    }
   }
 
   static func cantSeeScreen(_ name: String) -> String {

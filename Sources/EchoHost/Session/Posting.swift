@@ -16,8 +16,12 @@ struct Posting: Sendable {
   /// Drops files at a point ``point`` gave, as a person's drag would, in turn with the input, which waits for it, and
   /// only while it is on the display shown: whether the place there took them.
   var drop: @Sendable (_ files: [URL], _ point: CGPoint) async -> Bool
-  /// What was copied on this Mac since the last look, read only where macOS doesn't ask.
-  var copied: @Sendable () async -> ClipboardCopy?
+  /// What was copied on this Mac since the last look, read only where macOS doesn't ask: text, and files or a picture
+  /// only when they are taken now; otherwise such a copy waits for a look that takes it.
+  var copied: @Sendable (_ files: Bool) async -> ClipboardCopy?
+  /// The files or picture handed out last go again at the next look, as they never reached the viewer; unless a newer
+  /// copy was looked at since.
+  var again: @Sendable () async -> Void
   /// Puts what the viewer pasted on this Mac's clipboard, for the ⌘V that follows: whether it went on.
   var copy: @Sendable (Pasted) async -> Bool
   /// Whether the screen is locked: now, then on every change.

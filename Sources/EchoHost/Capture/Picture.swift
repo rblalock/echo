@@ -21,6 +21,7 @@ actor Picture {
     case probed(UInt64, oneWay: UInt64, at: UInt64)
     case dropped(UInt32)
     case blocked(at: UInt64)
+    case sideSent(Int, at: UInt64)
     case keyFrame(UInt32)
   }
 
@@ -118,6 +119,15 @@ actor Picture {
   /// - Parameter at: When, in host time.
   nonisolated func blocked(at: UInt64) {
     send.yield(.blocked(at: at))
+  }
+
+  /// Side bytes left on the link beside the frames, which it counts in what the link delivers.
+  ///
+  /// - Parameters:
+  ///   - bytes: How many.
+  ///   - at: When they left, in host time.
+  nonisolated func sideSent(_ bytes: Int, at: UInt64) {
+    send.yield(.sideSent(bytes, at: at))
   }
 
   /// Starts the picture for what the viewer shows, replacing a running one; its first frame is a key frame.
@@ -417,6 +427,8 @@ actor Picture {
       schedule.dropped(id)
     case .blocked(let at):
       schedule.blocked(at: at)
+    case .sideSent(let bytes, let at):
+      schedule.sideSent(bytes, at: at)
     case .keyFrame(let generation):
       guard generation == self.generation else {
         return

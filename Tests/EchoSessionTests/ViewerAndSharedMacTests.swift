@@ -31,6 +31,7 @@ struct ViewerAndSharedMacTests {
       probed: { _, _, _ in },
       dropped: { _ in },
       blocked: { _ in },
+      sideSent: { _, _ in },
       keyFrame: { _ in },
       finish: {
         output.finish()
@@ -62,7 +63,8 @@ struct ViewerAndSharedMacTests {
       mayControl: { true },
       point: { _, _ in nil },
       drop: { _, _ in false },
-      copied: { copies.withLock { $0.popLast() } },
+      copied: { _ in copies.withLock { $0.popLast() } },
+      again: {},
       copy: { _ in false },
       locks: locks,
       finish: { report.finish() }
@@ -125,6 +127,7 @@ struct ViewerAndSharedMacTests {
       probed: { _, _, _ in },
       dropped: { _ in },
       blocked: { _ in },
+      sideSent: { _, _ in },
       keyFrame: { _ in },
       finish: {
         output.finish()
@@ -141,7 +144,8 @@ struct ViewerAndSharedMacTests {
       mayControl: { true },
       point: { _, _ in nil },
       drop: { _, _ in false },
-      copied: { nil },
+      copied: { _ in nil },
+      again: {},
       copy: { _ in false },
       locks: locks,
       finish: { report.finish() }
@@ -198,6 +202,7 @@ struct ViewerAndSharedMacTests {
       probed: { _, _, _ in },
       dropped: { _ in },
       blocked: { _ in },
+      sideSent: { _, _ in },
       keyFrame: { _ in },
       finish: {
         output.finish()
@@ -242,7 +247,8 @@ struct ViewerAndSharedMacTests {
       mayControl: { true },
       point: { _, _ in nil },
       drop: { _, _ in false },
-      copied: { nil },
+      copied: { _ in nil },
+      again: {},
       copy: { _ in false },
       locks: locks,
       finish: { report.finish() }

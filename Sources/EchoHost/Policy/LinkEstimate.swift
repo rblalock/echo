@@ -66,7 +66,8 @@ struct LinkEstimate {
   private static let longestHold: UInt64 = 250_000_000
   // The least path delay is forgotten after ten seconds, so a path that moves (relayed to direct) is followed.
   private static let pathMemory: UInt64 = 10_000_000_000
-  // The path's swing is read from the last five seconds of probes, which go four times a second, as the round trip's.
+  // The path's swing is read from the last five seconds of probes, which it hears four times a second, as the round
+  // trip's.
   private static let swingCount = 20
   // Late this long in a row is a slower path, not a queue.
   private static let lateFor: UInt64 = 1_000_000_000

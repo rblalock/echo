@@ -177,7 +177,7 @@ struct HostSessionTests {
     #expect(screen.finished.withLock { $0 })
   }
 
-  @Test("this Mac probes the viewer four times a second, and each round trip reaches the picture's pacing")
+  @Test("this Mac probes the viewer every 50 ms, and every fifth round trip reaches the picture's pacing")
   func probes() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
     let screen = FakeScreen()
@@ -191,19 +191,30 @@ struct HostSessionTests {
       ended: AsyncStream { _ in },
       told: { _ in }
     )
-    // The probes and the Accessibility check wait on the clock.
-    await eventually { clock.sleeping == 2 }
-    clock.advance(by: .milliseconds(250))
-    var probe: ClockProbe?
-    while probe == nil {
-      if case .clockProbe(let sent) = try await viewer.control.receive() {
-        probe = sent
+    var heard: [Int] = []
+    var sent: ClockProbe?
+    for _ in 0..<5 {
+      // The probes and the Accessibility check wait on the clock, the probes again once each has gone.
+      await eventually { clock.sleeping == 2 }
+      clock.advance(by: .milliseconds(50))
+      var probe: ClockProbe?
+      while probe == nil {
+        if case .clockProbe(let sent) = try await viewer.control.receive() {
+          probe = sent
+        }
       }
+      let replied = try #require(probe)
+      try await viewer.control.send(
+        .clockReply(ClockReply(id: replied.id, sent: replied.sent, received: 7, replied: 7))
+      )
+      // The control lane is read in order, so a probe of the viewer's answered means the reply before it was read.
+      _ = try await Self.answered(probe: replied.id, on: viewer)
+      heard.append(screen.probes.withLock { $0.count })
+      sent = replied
     }
-    let sent = try #require(probe)
-    try await viewer.control.send(.clockReply(ClockReply(id: sent.id, sent: sent.sent, received: 7, replied: 7)))
-    await eventually { screen.probes.withLock { $0.count } == 1 }
-    #expect(try #require(screen.probes.withLock { $0.first }) <= HostTime.now() - sent.sent)
+    #expect(heard == [0, 0, 0, 0, 1])
+    let last = try #require(sent)
+    #expect(try #require(screen.probes.withLock { $0.first }) <= HostTime.now() - last.sent)
     close()
     _ = await session
   }

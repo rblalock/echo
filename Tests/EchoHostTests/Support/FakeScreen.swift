@@ -11,6 +11,7 @@ final class FakeScreen: Sendable {
   let probes = Mutex<[UInt64]>([])
   let dropped = Mutex<[UInt32]>([])
   let blocked = Mutex<[UInt64]>([])
+  let sideSent = Mutex(0)
   let keyFrames = Mutex<[UInt32]>([])
   let starts = Mutex(0)
   /// How many listings of the displays fail, as a busy capture service may, before they work.
@@ -56,6 +57,7 @@ final class FakeScreen: Sendable {
       probed: { trip, _, _ in self.probes.withLock { $0.append(trip) } },
       dropped: { id in self.dropped.withLock { $0.append(id) } },
       blocked: { at in self.blocked.withLock { $0.append(at) } },
+      sideSent: { bytes, _ in self.sideSent.withLock { $0 += bytes } },
       keyFrame: { generation in self.keyFrames.withLock { $0.append(generation) } },
       finish: {
         self.finished.withLock { $0 = true }

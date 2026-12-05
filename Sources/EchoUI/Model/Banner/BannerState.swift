@@ -25,15 +25,15 @@ public struct BannerState: Equatable, Sendable {
   public var stop: String
   /// What this Mac can't give, which keeps the banner up until it is fixed or stopped; nil for none.
   public var fix: Fix?
-  /// Which arrival of files the detail names, so a second of the same name shows the banner again; 0 for none.
-  public var arrival: Int
+  /// Which transfer of files the detail names, so a second of the same name shows the banner again; 0 for none.
+  public var transfer: Int
 
   /// Creates the state.
-  public init(title: String, detail: String, stop: String, fix: Fix? = nil, arrival: Int = 0) {
+  public init(title: String, detail: String, stop: String, fix: Fix? = nil, transfer: Int = 0) {
     self.title = title
     self.detail = detail
     self.stop = stop
     self.fix = fix
-    self.arrival = arrival
+    self.transfer = transfer
   }
 }

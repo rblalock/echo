@@ -74,7 +74,7 @@ public actor HostService {
   ///   - hidden: Echo's windows the picture leaves out: those showing another Mac, and the drop's panel.
   ///   - opening: The guard's opening for the drop's own events.
   ///   - arrivals: Echo's own folder where dropped files arrive, a folder for each session in it.
-  ///   - kept: Echo's own folder where dropped files stay once handed over, for as long as ``Keeping`` says.
+  ///   - kept: Echo's own folder where dropped files stay once handed over, for as long as ``KeptFolder`` keeps them.
   ///   - report: Called with every change, on no particular thread.
   public init(
     identity: Identity,
@@ -287,7 +287,9 @@ public actor HostService {
         ended: ended,
         told: { [weak self] notice in await self?.noted(notice, number) },
         landing: landing(),
-        arrived: { [weak self] name, count in await self?.arrived(name, count, number) }
+        arrived: { [weak self] name, count in await self?.transferred(name, count, .arrived, number) },
+        sent: { [weak self] name, count in await self?.transferred(name, count, .sent, number) },
+        paceWait: pause
       )
     } catch {
       Log.sharing.notice("A session ended: \(String(describing: error), privacy: .public)")
@@ -303,15 +305,16 @@ public actor HostService {
     state.viewerMayControl = false
     state.pictureBlocked = false
     state.controlBlocked = false
-    state.received = nil
+    state.transferred = nil
   }
 
-  // Files arrived in the session running: the banner names them.
-  private func arrived(_ name: String, _ count: Int, _ number: Int) {
+  // Files went one way or the other in the session running: the banner names them.
+  private func transferred(_ name: String, _ count: Int, _ way: Transferred.Way, _ number: Int) {
     guard current?.number == number, state.viewer != nil else {
       return
     }
-    state.received = Received(name: name, count: count, number: (state.received?.number ?? 0) + 1)
+    let next = (state.transferred?.number ?? 0) + 1
+    state.transferred = Transferred(name: name, count: count, way: way, number: next)
   }
 
   // What the session running told its viewer this Mac can't give, so the person here hears it too; a session already
@@ -327,7 +330,7 @@ public actor HostService {
       state.controlBlocked = true
     case .controlBack:
       state.controlBlocked = false
-    case .locked, .unlocked, .ended, .pictureFailed, .watchOnly, .clipboardNotAllowed:
+    case .locked, .unlocked, .ended, .pictureFailed, .watchOnly, .clipboardNotAllowed, .filesUnreadable:
       break
     }
   }

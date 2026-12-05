@@ -22,19 +22,21 @@ struct BannerPresenterTests {
     #expect(BannerPresenter.banner(host, since: since)?.detail == BannerWords.watching(since: time))
   }
 
-  @Test("the banner names what arrived, one then a count, and shows again for each arrival")
-  func arrived() {
+  @Test("the banner names what arrived or was sent, one then a count, and shows again for each transfer")
+  func transferred() {
     var host = HostState()
     host.viewer = "work"
     host.viewerMayControl = true
-    host.received = Received(name: "report.pdf", count: 1, number: 1)
+    host.transferred = Transferred(name: "report.pdf", count: 1, way: .arrived, number: 1)
     let one = BannerPresenter.banner(host, since: .now)
-    #expect(one?.detail == BannerWords.arrived("report.pdf", count: 1))
+    #expect(one?.detail == BannerWords.transferred("report.pdf", count: 1, way: .arrived))
     #expect(one?.title == BannerWords.connected("work"))
-    host.received = Received(name: "report.pdf", count: 1, number: 2)
+    host.transferred = Transferred(name: "report.pdf", count: 1, way: .arrived, number: 2)
     #expect(BannerPresenter.banner(host, since: .now) != one)
-    host.received = Received(name: "a.txt", count: 12, number: 3)
-    #expect(BannerPresenter.banner(host, since: .now)?.detail == BannerWords.arrived("a.txt", count: 12))
+    host.transferred = Transferred(name: "a.txt", count: 12, way: .sent, number: 3)
+    let sent = BannerPresenter.banner(host, since: .now)?.detail
+    #expect(sent == BannerWords.transferred("a.txt", count: 12, way: .sent))
+    #expect(sent != BannerWords.transferred("a.txt", count: 12, way: .arrived))
   }
 
   @Test("with Screen Recording off here the banner says the Mac can't see this screen, with the permission's next step")

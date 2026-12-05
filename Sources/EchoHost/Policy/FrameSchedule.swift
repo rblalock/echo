@@ -188,6 +188,15 @@ struct FrameSchedule {
     pacer.blocked(at: at)
   }
 
+  /// Side bytes left on the link beside the frames, which count in what it delivers.
+  ///
+  /// - Parameters:
+  ///   - bytes: How many.
+  ///   - at: When they left, in host time.
+  mutating func sideSent(_ bytes: Int, at: UInt64) {
+    pacer.sideSent(bytes, at: at)
+  }
+
   /// The viewer received a frame.
   ///
   /// - Parameters:

@@ -71,7 +71,7 @@ struct ArrivalsTests {
       pace: during.map { Self.pace(once: $0, viewer) } ?? Self.pace,
       cancelling: { _ in },
       lingering: Self.never,
-      progress: { _, _ in }
+      progress: { _ in }
     )
     await stream.end()
     close()

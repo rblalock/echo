@@ -12,8 +12,13 @@ final class FakeHands: Sendable {
   let shown = Mutex<[UInt32]>([])
   let finished = Mutex(false)
   let allowed: Mutex<Bool>
-  /// What each look at the clipboard finds, in turn; nothing once used up.
+  /// What each look at the clipboard finds, in turn; nothing once used up. Files or a picture wait for a look that
+  /// takes them.
   let copies = Mutex<[ClipboardCopy?]>([])
+  /// How many times the clipboard was looked at.
+  let looks = Mutex(0)
+  /// How many times files or a picture were handed back to go again.
+  let handedBack = Mutex(0)
   /// The files each posted drop carried, in turn.
   let drops = Mutex<[[URL]]>([])
   /// Whether the place under a posted drop takes it.
@@ -40,7 +45,19 @@ final class FakeHands: Sendable {
         self.drops.withLock { $0.append(files) }
         return self.takesDrops.withLock { $0 }
       },
-      copied: { self.copies.withLock { $0.isEmpty ? nil : $0.removeFirst() } },
+      copied: { files in
+        self.looks.withLock { $0 += 1 }
+        return self.copies.withLock { copies in
+          guard let first = copies.first else {
+            return nil
+          }
+          switch first {
+          case .files?, .picture?: return files ? copies.removeFirst() : nil
+          default: return copies.removeFirst()
+          }
+        }
+      },
+      again: { self.handedBack.withLock { $0 += 1 } },
       copy: { pasted in
         self.pasted.withLock { $0.append(pasted) }
         return self.takesPastes.withLock { $0 }

@@ -154,7 +154,8 @@ extension ViewerPresenter {
     case .locked: ViewerWords.lockedThere(name)
     case .noRoom:
       ViewerWords.noRoom(name, for: ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file))
-    case .cantUseFolder: ViewerWords.cantTakeFiles(name)
+    // Answers only a fetch: a sender takes it as a bad entry, so it never ends a drop.
+    case .cantUseFolder, .gone: ViewerWords.cantTakeFiles(name)
     case .tooManyItems: ViewerWords.tooMany
     }
   }

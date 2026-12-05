@@ -29,7 +29,8 @@ extension Posting {
       mayControl: { poster?.mayControl ?? false },
       point: { x, y in await poster?.point(x: x, y: y) },
       drop: { files, point in await poster?.drop(files, at: point) ?? false },
-      copied: { await clipboard.copied(asking: false) },
+      copied: { files in await clipboard.copied(asking: false, files: files) },
+      again: { await clipboard.again() },
       copy: { pasted in
         switch pasted {
         case .files(let files): await clipboard.write(files: files)

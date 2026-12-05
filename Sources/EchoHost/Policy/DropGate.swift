@@ -1,5 +1,5 @@
+import EchoLink
 import EchoWire
-import Foundation
 
 /// Whether this Mac takes files the viewer offers, dropped or pasted: only while the viewer may control it and Echo
 /// may post here, not while the screen is locked, and only when they leave a gigabyte of room; a pasted picture only
@@ -7,10 +7,6 @@ import Foundation
 enum DropGate {
   /// The room a transfer must leave, in bytes, so files dropped never fill the disk.
   static let spare: UInt64 = 1_000_000_000
-  /// The most a pasted picture may take, in bytes: it is held in memory, never written, until it is on the clipboard.
-  static let longestPicture: UInt64 = 64 << 20
-  // The eight bytes every PNG starts with.
-  private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
 
   /// Why an offer is refused, or nil to take it.
   ///
@@ -28,10 +24,7 @@ enum DropGate {
       return .notAllowed
     }
     if offer.purpose == .pastedPicture {
-      guard offer.items == 1 else {
-        return .tooManyItems
-      }
-      return offer.bytes <= longestPicture ? nil : .noRoom
+      return offer.bytes <= HeldPicture.longest ? nil : .noRoom
     }
     guard let room else {
       return .cantUseFolder
@@ -51,13 +44,5 @@ enum DropGate {
     }
     let room = UInt64(room)
     return room > spare && room - spare > bytes
-  }
-
-  /// Whether a pasted picture's bytes are a PNG, as the clipboard here is told they are; anything else isn't put there.
-  ///
-  /// - Parameter bytes: The bytes that arrived.
-  /// - Returns: Whether they start as a PNG does.
-  static func isPNG(_ bytes: Data) -> Bool {
-    bytes.starts(with: pngSignature)
   }
 }

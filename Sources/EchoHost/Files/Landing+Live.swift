@@ -2,9 +2,6 @@ import AppKit
 import EchoLink
 
 extension Landing {
-  // Only the person here may look in what is arriving.
-  private static let ownerOnly = 0o700
-
   /// Files that arrive in a folder of Echo's own, made as the first one comes and removed by ``clear``, and kept once
   /// whole in Echo's kept folder.
   ///
@@ -13,29 +10,11 @@ extension Landing {
   ///   - kept: Echo's kept folder.
   /// - Returns: The landing.
   static func live(at folder: URL, keeping kept: URL) -> Landing {
-    let made: @Sendable () -> Bool = {
-      let attributes: [FileAttributeKey: Any] = [.posixPermissions: ownerOnly]
-      let made: Void? = try? FileManager.default
-        .createDirectory(at: folder, withIntermediateDirectories: true, attributes: attributes)
-      return made != nil
-    }
+    let arriving = ArrivalFolder.disk(at: folder, keeping: kept)
     return Landing(
-      room: {
-        guard made() else {
-          return nil
-        }
-        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-        return values?.volumeAvailableCapacityForImportantUsage
-      },
-      arrival: {
-        let arrival = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        guard made(), (try? FileManager.default.createDirectory(at: arrival, withIntermediateDirectories: false)) != nil
-        else {
-          return nil
-        }
-        return (FileStore.disk(at: arrival), arrival)
-      },
-      keep: { KeptFolder.keep($0, in: kept, now: .now) },
+      room: arriving.room,
+      arrival: arriving.arrival,
+      keep: arriving.keep,
       spot: { spot(at: $0) },
       save: { save($0, into: $1) },
       reveal: { items in
@@ -44,10 +23,7 @@ extension Landing {
           NSWorkspace.shared.activateFileViewerSelecting(there)
         }
       },
-      clear: {
-        try? FileManager.default.removeItem(at: folder)
-        KeptFolder.prune(kept, now: .now)
-      }
+      clear: arriving.clear
     )
   }
 

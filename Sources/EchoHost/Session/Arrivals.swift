@@ -7,37 +7,35 @@ import Foundation
 /// memory; then dropped files put where the viewer let them go, as ``Placement`` says, and pasted ones on the
 /// clipboard, and the viewer told what became of them.
 enum Arrivals {
-  /// Takes each transfer the viewer opens until the session stops reading them.
+  /// Takes each transfer the viewer offers until the session stops taking them.
   ///
   /// - Parameters:
-  ///   - streams: The file lane's streams.
+  ///   - offers: Each offer, on its stream.
   ///   - landing: Where files arrive and go.
   ///   - posting: This Mac's input, which posts the drop in turn with the viewer's.
   ///   - gate: Whether the viewer may control this Mac now, and whether it is locked.
   ///   - arrived: Told the first item's name as it landed, and how many items were at the top, for the banner.
   static func take(
-    _ streams: AsyncStream<SideStream<FileMessage>>,
+    _ offers: AsyncStream<(SideStream<FileMessage>, FileOffer)>,
     landing: Landing,
     posting: Posting,
     gate: InputGate,
     arrived: @escaping @Sendable (String, Int) async -> Void
   ) async {
-    for await stream in streams {
-      await take(stream, landing: landing, posting: posting, gate: gate, arrived: arrived)
+    for await (stream, offer) in offers {
+      await take(offer, on: stream, landing: landing, posting: posting, gate: gate, arrived: arrived)
       await stream.end()
     }
   }
 
   private static func take(
-    _ stream: SideStream<FileMessage>,
+    _ offer: FileOffer,
+    on stream: SideStream<FileMessage>,
     landing: Landing,
     posting: Posting,
     gate: InputGate,
     arrived: @Sendable (String, Int) async -> Void
   ) async {
-    guard case .offer(let offer) = try? await stream.next() else {
-      return
-    }
     // A picture is held in memory: no folder is made for it, and the disk's room isn't its limit.
     let room = offer.purpose == .pastedPicture ? nil : landing.room()
     if let refusal = DropGate.refusal(for: offer, mayDrop: gate.isAllowed, locked: gate.isLocked, room: room) {
@@ -147,8 +145,8 @@ enum Arrivals {
     _ landing: Landing
   ) -> (store: FileStore, pasted: @Sendable ([String]) -> Pasted?)? {
     guard offer.purpose == .pastedFiles else {
-      let picture = PastedPicture(expecting: offer.bytes)
-      return (picture.store, { _ in DropGate.isPNG(picture.bytes) ? .picture(picture.bytes) : nil })
+      let picture = HeldPicture(expecting: offer.bytes)
+      return (picture.store, { _ in HeldPicture.isPNG(picture.bytes) ? .picture(picture.bytes) : nil })
     }
     guard let arrival = landing.arrival() else {
       return nil

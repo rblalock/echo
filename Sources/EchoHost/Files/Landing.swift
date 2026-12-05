@@ -11,8 +11,8 @@ struct Landing: Sendable {
   var room: @Sendable () -> Int64?
   /// A new folder for one transfer, and the store that writes in it; nil when it can't be made.
   var arrival: @Sendable () -> (store: FileStore, folder: URL)?
-  /// Moves items that arrived whole into a folder of their own in Echo's kept folder, where ``Keeping`` says how long
-  /// they stay: where each is now, moved or, when it couldn't be, where it arrived.
+  /// Moves items that arrived whole into a folder of their own in Echo's kept folder, for as long as ``KeptFolder``
+  /// keeps them: where each is now, moved or, when it couldn't be, where it arrived.
   var keep: @Sendable ([URL]) -> [URL]
   /// What is under a point on this Mac's screen, in global points from the top left.
   var spot: @Sendable (CGPoint) -> DropSpot

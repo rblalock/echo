@@ -1,5 +1,5 @@
+import EchoLink
 import EchoWire
-import Foundation
 import Testing
 
 @testable import EchoHost
@@ -40,21 +40,11 @@ struct DropGateTests {
     #expect(DropGate.refusal(for: try Self.offer(bytes: 1), mayDrop: true, locked: false, room: nil) == .cantUseFolder)
   }
 
-  @Test("a pasted picture is one file of at most 64 MiB, whatever the room on the disk")
+  @Test("a pasted picture is at most 64 MiB, whatever the room on the disk")
   func picture() throws {
-    let longest = try Self.offer(bytes: DropGate.longestPicture, purpose: .pastedPicture)
+    let longest = try Self.offer(bytes: HeldPicture.longest, purpose: .pastedPicture)
     #expect(DropGate.refusal(for: longest, mayDrop: true, locked: false, room: nil) == nil)
-    let over = try Self.offer(bytes: DropGate.longestPicture + 1, purpose: .pastedPicture)
+    let over = try Self.offer(bytes: HeldPicture.longest + 1, purpose: .pastedPicture)
     #expect(DropGate.refusal(for: over, mayDrop: true, locked: false, room: .max) == .noRoom)
-    let two = try #require(FileOffer(purpose: .pastedPicture, items: 2, bytes: 2, name: "a"))
-    #expect(DropGate.refusal(for: two, mayDrop: true, locked: false, room: .max) == .tooManyItems)
-  }
-
-  @Test("a pasted picture goes on the clipboard only when it starts as a PNG does")
-  func png() {
-    let signature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-    #expect(DropGate.isPNG(signature + Data(count: 4)))
-    #expect(!DropGate.isPNG(Data("\u{89}PNG picture".utf8)))
-    #expect(!DropGate.isPNG(Data()))
   }
 }

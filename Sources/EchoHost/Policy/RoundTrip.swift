@@ -6,7 +6,7 @@
 struct RoundTrip {
   // How long the least is kept, so a path that moves to a faster route is followed.
   private static let memory: UInt64 = 10_000_000_000
-  // Probes go four times a second, so four in a row are a second of them.
+  // The picture hears four probes a second (`ProbeBeat`), so four in a row are a second of them.
   private static let recentCount = 4
   // Four probes in a row this much slower than the least: the path is slower now, not one probe unlucky.
   private static let slower: UInt64 = 40_000_000

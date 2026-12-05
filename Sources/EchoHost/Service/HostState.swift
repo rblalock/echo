@@ -15,8 +15,8 @@ public struct HostState: Equatable, Sendable {
   public var controlBlocked = false
   /// A problem the person should hear about, such as an allowed Mac that couldn't be saved.
   public var problem: LinkError?
-  /// What last arrived from the Mac connected, until the session ends.
-  public var received: Received?
+  /// What last went between this Mac and the Mac connected, until the session ends.
+  public var transferred: Transferred?
 
   /// Nothing shared yet.
   public init() {}
