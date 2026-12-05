@@ -32,6 +32,7 @@ extension Posting {
       copied: { files in await clipboard.copied(asking: false, files: files) },
       again: { await clipboard.again() },
       copy: { pasted in await clipboard.write(pasted) },
+      drags: .live,
       locks: locks,
       finish: {
         watch.stop()

@@ -62,6 +62,9 @@ struct Arrivals {
     case .pastedFiles, .pastedPicture:
       await paste(offer, on: stream)
       return nil
+    // Turned away at the door: what is dragged out of the picture goes only from this Mac.
+    case .dragged:
+      return nil
     }
   }
 

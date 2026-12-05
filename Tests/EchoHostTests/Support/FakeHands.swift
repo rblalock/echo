@@ -27,6 +27,10 @@ final class FakeHands: Sendable {
   let pasted = Mutex<[ClipboardFiles]>([])
   /// Whether the clipboard takes what is pasted.
   let takesPastes = Mutex(true)
+  /// What the drag pasteboard names now: a drag the test begins changes its count.
+  let drag = Mutex(DragLook.Named(count: 0, files: [], promises: 0))
+  /// How many times the drag pasteboard's count was read, as a press noted it.
+  let dragCounts = Mutex(0)
   private let report: AsyncStream<Bool>.Continuation
   private let locks: AsyncStream<Bool>
   /// How many times letting go began.
@@ -80,6 +84,13 @@ final class FakeHands: Sendable {
         self.pasted.withLock { $0.append(pasted) }
         return self.takesPastes.withLock { $0 }
       },
+      drags: DragLook(
+        count: {
+          self.dragCounts.withLock { $0 += 1 }
+          return self.drag.withLock { $0.count }
+        },
+        named: { self.drag.withLock { $0 } }
+      ),
       locks: locks,
       finish: {
         self.finishing.withLock { $0 += 1 }

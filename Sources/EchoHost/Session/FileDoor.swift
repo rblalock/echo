@@ -2,8 +2,9 @@ import EchoLink
 import EchoWire
 
 /// Each file stream the viewer opens, sorted by its first message: an offer of files goes to those arriving, a fetch of
-/// what this Mac offered to those leaving, a resume to whichever way its transfer went, and anything else, or nothing
-/// in time, ends the stream. Each stream's first message is waited for on its own, so one that says nothing never holds
+/// what this Mac offered to those leaving, a resume to whichever way its transfer went; an offer of what is dragged out
+/// of the picture, which goes only from this Mac, is a bad entry; and anything else, or nothing in time, ends the
+/// stream. Each stream's first message is waited for on its own, so one that says nothing never holds
 /// those after it.
 enum FileDoor {
   /// How long a new stream is given to say what it is: a viewer sends its first message the moment it opens one.
@@ -34,6 +35,9 @@ enum FileDoor {
       for await stream in streams {
         group.addTask {
           switch await word(on: stream, pause: pause) {
+          case .offer(let offer) where offer.purpose == .dragged:
+            try? await stream.send(.failed(.badEntry))
+            await stream.end()
           case .offer(let offer):
             arriving.yield((stream, .offer(offer)))
           case .fetch(let fetch):

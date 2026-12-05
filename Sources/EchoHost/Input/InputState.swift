@@ -28,7 +28,7 @@ struct InputState: Equatable {
         buttons.remove(click.button)
       }
       return false
-    case .frameAck, .pointer, .scroll, .letGo, .clipboard:
+    case .frameAck, .pointer, .scroll, .letGo, .draggedOut, .clipboard:
       return false
     }
   }

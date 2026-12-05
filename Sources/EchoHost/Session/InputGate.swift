@@ -5,7 +5,7 @@ import Synchronization
 /// good when the session is ended from this Mac. It also follows the lock, for files dropped. A class, as its `Mutex`
 /// can't be copied.
 final class InputGate: Sendable {
-  private let state: Mutex<(allowed: Bool, withdrawn: Bool, locked: Bool, waiting: Bool)>
+  private let state: Mutex<(allowed: Bool, withdrawn: Bool, locked: Bool, waiting: Bool, stops: Int)>
 
   /// Creates the gate.
   ///
@@ -13,7 +13,13 @@ final class InputGate: Sendable {
   ///   - allowed: Whether input is posted to begin with.
   ///   - waiting: Whether it stays shut until ``open()``, as while the session replaced lets go.
   init(_ allowed: Bool, waiting: Bool = false) {
-    state = Mutex((allowed, false, false, waiting))
+    state = Mutex((allowed, false, false, waiting, 0))
+  }
+
+  /// How many times input stopped being taken, by losing control, the lock or the end from here: a press noted before
+  /// the last stop is no longer the viewer's.
+  var stops: Int {
+    state.withLock { $0.stops }
   }
 
   /// The session replaced has let go of everything: input may be posted from now.
@@ -30,7 +36,10 @@ final class InputGate: Sendable {
   ///
   /// - Parameter locked: Whether it is locked.
   func lock(_ locked: Bool) {
-    state.withLock { $0.locked = locked }
+    state.withLock { state in
+      state.stops += locked && !state.locked ? 1 : 0
+      state.locked = locked
+    }
   }
 
   /// Whether input is posted.
@@ -42,7 +51,10 @@ final class InputGate: Sendable {
   ///
   /// - Parameter allowed: Whether input is posted.
   func set(_ allowed: Bool) {
-    state.withLock { $0.allowed = allowed }
+    state.withLock { state in
+      state.stops += !allowed && state.allowed ? 1 : 0
+      state.allowed = allowed
+    }
   }
 
   /// Whether the session was ended from this Mac.
@@ -52,6 +64,9 @@ final class InputGate: Sendable {
 
   /// Withdraws it for the rest of the session: nothing more is posted, whatever Accessibility says.
   func withdraw() {
-    state.withLock { $0.withdrawn = true }
+    state.withLock { state in
+      state.stops += state.withdrawn ? 0 : 1
+      state.withdrawn = true
+    }
   }
 }

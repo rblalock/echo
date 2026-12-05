@@ -2,8 +2,8 @@ import EchoLink
 import EchoWire
 import Foundation
 
-/// Files or a picture copied on this Mac, walked as they will be sent: what the viewer may fetch while it is the offer
-/// standing.
+/// Files or a picture copied on this Mac, or files dragged out of the picture, walked as they will be sent: what the
+/// viewer may fetch while it is the offer standing.
 struct Offered: Sendable {
   /// What a copy became: files or a picture to offer, files that can't be, which the viewer is told, or nothing.
   enum Look: Sendable {
@@ -12,7 +12,7 @@ struct Offered: Sendable {
     case none
   }
 
-  /// Copied files, or a copied picture.
+  /// Copied files, a copied picture, or files dragged out of the picture.
   let purpose: FilePurpose
   /// The entries, as they go.
   let walk: FileWalk
@@ -29,11 +29,8 @@ struct Offered: Sendable {
   static func look(at copy: ClipboardCopy, files: FileSource) -> Look {
     switch copy {
     case .files(let copied):
-      let walk = FileWalk(copied, source: files)
-      guard walk.unreadable == nil, !walk.tooMany, !walk.items.isEmpty else {
-        return .unreadable
-      }
-      return .offered(Offered(purpose: .pastedFiles, walk: walk, source: files))
+      let walked = walked(copied, as: .pastedFiles, files: files)
+      return walked.map(Look.offered) ?? .unreadable
     case .picture(let png):
       guard UInt64(png.count) <= HeldPicture.longest else {
         return .none
@@ -45,6 +42,21 @@ struct Offered: Sendable {
     case .text, .notAllowed:
       return .none
     }
+  }
+
+  /// Walks files as they will be sent, never on the main actor.
+  ///
+  /// - Parameters:
+  ///   - urls: The files.
+  ///   - purpose: Why they go.
+  ///   - files: Where they are read; the disk outside tests.
+  /// - Returns: Them, walked; nil when they can't all be looked at, are none, or are more than a transfer carries.
+  static func walked(_ urls: [URL], as purpose: FilePurpose, files: FileSource) -> Offered? {
+    let walk = FileWalk(urls, source: files)
+    guard walk.unreadable == nil, !walk.tooMany, !walk.items.isEmpty else {
+      return nil
+    }
+    return Offered(purpose: purpose, walk: walk, source: files)
   }
 
   /// The offer the viewer is sent, under this number; nil when the walk doesn't fit one.

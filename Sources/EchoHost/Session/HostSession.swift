@@ -9,7 +9,20 @@ import Synchronization
 /// Each lane has one reader for the session's life, and the control lane's reader never waits on the screen, so a
 /// clock probe is answered the moment it arrives.
 enum HostSession {
+  // What the viewer's primary button did, for the drag a press may begin here: down, up (or everything let go), or
+  // carried out of the picture.
+  private enum Press {
+    case down
+    case up
+    case draggedOut
+  }
+
   private static let recheck = Duration.seconds(1)
+  // How many times, and how far apart, a drag the press carried out is looked for: the app there begins its drag a few
+  // points into the moves before the pointer left, which may still be on their way to it. Not measured: a guess that
+  // waits at most 200 ms.
+  private static let dragLooks = 3
+  private static let dragLookAgain = Duration.milliseconds(100)
   // How long the viewer is given to close after it is told the session ended, so the notice isn't cut off.
   static let goodbye = Duration.milliseconds(500)
 
@@ -38,6 +51,8 @@ enum HostSession {
   ///   - files: Where files copied here are read; the disk outside tests.
   ///   - paceWait: Waits between pieces of the files the viewer fetches, at the side pace; the clock's sleep outside
   ///     tests.
+  ///   - dragWait: Waits before a drag the viewer's press carried out is looked for again; the clock's sleep outside
+  ///     tests.
   ///   - retire: What becomes of the picture when the session ends without stopping it: stopped unless said, or kept
   ///     a moment for the same viewer coming back.
   ///   - after: Returns once the session this one replaced has let go of everything: nothing is posted before, so a
@@ -58,6 +73,7 @@ enum HostSession {
     fetches: HeldTransfers<Offered>? = nil,
     files: FileSource = .disk,
     paceWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    dragWait: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
     retire: @escaping @Sendable (Capturing) async -> Void = { await $0.finish() },
     after: (@Sendable () async -> Void)? = nil
   ) async throws(LinkError) {
@@ -65,6 +81,7 @@ enum HostSession {
     let allowed = InputGate(mayControl && posting.mayControl(), waiting: after != nil)
     let (viewports, show) = AsyncStream<Viewport>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let (copies, copy) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let (presses, press) = AsyncStream<Press>.makeStream()
     let (arriving, arrive) = AsyncStream<(SideStream<FileMessage>, Arrivals.Opening)>.makeStream()
     let (leaving, leave) = AsyncStream<(SideStream<FileMessage>, Offers.Opening)>.makeStream()
     let pacing = SidePacing()
@@ -88,7 +105,8 @@ enum HostSession {
       sideSent: capturing.sideSent,
       wait: paceWait,
       pause: pause,
-      again: posting.again
+      again: posting.again,
+      files: files
     )
     let why: LinkError
     do {
@@ -96,7 +114,10 @@ enum HostSession {
         group.addTask { try await describe(capturing, on: link, pause: pause, told: told) }
         group.addTask { try await control(link, capturing, pacing, show: { show.yield($0) }) }
         group.addTask { try await start(viewports, capturing, posting, on: link, gate: allowed, told: told) }
-        group.addTask { try await input(link, capturing, posting, allowed: allowed) { copy.yield() } }
+        group.addTask {
+          try await input(link, capturing, posting, allowed: allowed, onLetGo: { copy.yield() }) { press.yield($0) }
+        }
+        group.addTask { try await drags(presses, posting.drags, offers, gate: allowed, pause: dragWait, on: link) }
         group.addTask {
           try await clipboard(copies, posting, offers, files: files, gate: allowed, on: link, told: told)
         }
@@ -246,7 +267,7 @@ enum HostSession {
       // What only this Mac sends, and pairing, which a viewer may send but only before the session: neither has a
       // place here, which the sender alone can't say.
       case .hello, .pairCommit, .pairReveal, .welcome, .pairValue, .pairResult, .displays, .streamStarted, .notice,
-        .clipboard, .filesOffered:
+        .clipboard, .filesOffered, .dragOffered:
         throw .garbled
       }
     }
@@ -277,13 +298,15 @@ enum HostSession {
   // Acknowledgements are stamped here, as they arrive, and input is handed to the poster without waiting on it, only
   // while this viewer may control and Echo may post here, and only when it didn't wait out a stall on the way. When
   // the viewer lets go, the person is leaving for their own Mac, so what was copied here goes with them, on its own
-  // task so a long copy never holds input back.
+  // task so a long copy never holds input back; and what the primary button does goes to the drag it may begin, the
+  // same way.
   private static func input(
     _ link: Link,
     _ capturing: Capturing,
     _ posting: Posting,
     allowed: InputGate,
-    onLetGo: @Sendable () -> Void
+    onLetGo: @Sendable () -> Void,
+    onPress: @Sendable (Press) -> Void
   ) async throws(LinkError) {
     var freshness = InputFreshness()
     while true {
@@ -294,12 +317,64 @@ enum HostSession {
         freshness.heard(ack, arrived: arrived)
         continue
       }
+      // An up goes to the drag a press may begin whether it is posted or not, as a press must never outlive it.
+      switch message {
+      case .letGo:
+        onPress(.up)
+      case .click(let click) where click.button == Click.primary && !click.down:
+        onPress(.up)
+      default:
+        break
+      }
       guard allowed.isAllowed, freshness.admits(message, arrived: arrived) else {
         continue
       }
       posting.post(message)
-      if case .letGo = message {
+      switch message {
+      case .letGo:
         onLetGo()
+      case .click(let click) where click.button == Click.primary && click.down:
+        onPress(.down)
+      case .draggedOut:
+        onPress(.draggedOut)
+      default:
+        break
+      }
+    }
+  }
+
+  // A drag here is offered as the viewer's pointer leaves the picture, once a press, only when it began under that
+  // press, as ``DragPress`` and ``DragGate`` say; one not begun yet is looked for again a moment later.
+  private static func drags(
+    _ presses: AsyncStream<Press>,
+    _ looking: DragLook,
+    _ offers: Offers,
+    gate: InputGate,
+    pause: @escaping @Sendable (Duration) async throws -> Void,
+    on link: Link
+  ) async throws(LinkError) {
+    var press = DragPress()
+    for await moment in presses {
+      switch moment {
+      case .down:
+        press.down(count: await looking.count(), stops: gate.stops)
+      case .up:
+        press.up()
+      case .draggedOut:
+        var named = await looking.named()
+        for _ in 1..<dragLooks where DragGate.mayYetBegin(named, pressed: press.pressed(stops: gate.stops)) {
+          try? await pause(dragLookAgain)
+          named = await looking.named()
+        }
+        let pressed = press.pressed(stops: gate.stops)
+        guard let files = DragGate.offered(named, pressed: pressed, mayControl: gate.isAllowed, locked: gate.isLocked)
+        else {
+          continue
+        }
+        press.offered()
+        if let message = await offers.stand(drag: files) {
+          try await link.control.send(.dragOffered(message))
+        }
       }
     }
   }
@@ -323,14 +398,16 @@ enum HostSession {
       guard let copy = await posting.copied(OfferGate.offers(mayControl: gate.isAllowed, locked: gate.isLocked)) else {
         continue
       }
-      await offers.withdraw()
+      // Only a copy that goes withdraws the offer standing: one macOS won't let this Mac read is still unseen.
       switch copy {
       case .text(let text):
+        await offers.withdraw()
         try await link.control.send(.clipboard(text))
       case .notAllowed where !saidNotAllowed:
         saidNotAllowed = true
         try await say(.clipboardNotAllowed, on: link, told: told)
       case .files, .picture:
+        await offers.withdraw()
         switch Offered.look(at: copy, files: files) {
         case .offered(let offered):
           if let message = await offers.stand(offered) {
