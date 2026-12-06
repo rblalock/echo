@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #endif
     approval = ApprovalController(echo: container.echo)
     banner = BannerController(handler: handler)
-    let note = GuardNoteController(name: container.echo.name)
+    let note = GuardNoteController { [echo = container.echo] in echo.name }
     self.note = note
     let posted = PostedInputGuard(opening: container.echo.opening) { note.show(at: $0) }
     self.posted = posted

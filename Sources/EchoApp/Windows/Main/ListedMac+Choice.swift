@@ -1,8 +1,8 @@
 import EchoLink
 
 extension ListedMac {
-  /// What the main window keeps the Mac chosen by, and when it was last opened: the key it was paired with, the same
-  /// wherever a look finds it, else its address.
+  /// What the main window keeps the Mac chosen by, when it was last opened, and the name and icon chosen for it: the
+  /// key it was paired with, the same wherever a look finds it, else its address.
   var choiceID: String {
     Self.choiceID(key: pairedKey, address: id)
   }
@@ -14,6 +14,14 @@ extension ListedMac {
   ///   - address: Where it was found.
   /// - Returns: The id.
   static func choiceID(key: KeyHash?, address: String) -> String {
-    key.map { "key " + $0.bytes.base64EncodedString() } ?? address
+    key.map(choiceID(key:)) ?? address
+  }
+
+  /// The id of a Mac paired with `key`, wherever it is found.
+  ///
+  /// - Parameter key: The key it was paired with.
+  /// - Returns: The id.
+  static func choiceID(key: KeyHash) -> String {
+    "key " + key.bytes.base64EncodedString()
   }
 }

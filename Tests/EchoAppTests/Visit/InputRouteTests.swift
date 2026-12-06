@@ -14,8 +14,7 @@ struct InputRouteTests {
 
   private func chrome(_ phase: ViewerPhase, mode: ViewerMode) -> ViewerChromeState {
     ViewerPresenter.chrome(
-      name: "a",
-      thisMac: "b",
+      macs: .plain("a", thisMac: "b"),
       phase: phase,
       mode: mode,
       scale: .fit,

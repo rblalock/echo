@@ -16,17 +16,21 @@ enum BannerPresenter {
   ///   - permissions: Where each permission stands.
   ///   - asked: The permissions the person asked to allow.
   ///   - reopening: Whether Echo is reopening.
+  ///   - looks: The names the person chose, which name the Mac by its key over its own.
   /// - Returns: What the banner draws, or nil while no Mac is connected.
   static func banner(
     _ host: HostState,
     since: Date,
     permissions: [Permission: Bool] = [:],
     asked: Set<Permission> = [],
-    reopening: Bool = false
+    reopening: Bool = false,
+    looks: MacLooks = MacLooks()
   ) -> BannerState? {
-    guard let viewer = host.viewer else {
+    guard let own = host.viewer else {
       return nil
     }
+    let look = host.viewerKey.map(looks.look(ofKey:)) ?? MacLook()
+    let viewer = look.shownName(own: own)
     let time = since.formatted(date: .omitted, time: .shortened)
     func fix(_ permission: Permission, line: String) -> BannerState.Fix {
       let status = SettingsPresenter.status(

@@ -39,7 +39,8 @@ public actor HostService {
   private static let stopHolds = Duration.seconds(120)
 
   private let identity: Identity
-  private let name: String
+  // The name the next Mac to connect is welcomed with.
+  private var name: String
   private let store: PairedMacsStore
   private let advert: Advert?
   private let pause: @Sendable (Duration) async throws -> Void
@@ -180,6 +181,14 @@ public actor HostService {
     }
   }
 
+  /// This Mac's name changed: the next Mac to connect is welcomed with it. The local network's advert keeps the name it
+  /// was registered with until sharing starts again.
+  ///
+  /// - Parameter name: This Mac's name, as viewers show it.
+  public func rename(_ name: String) {
+    self.name = name
+  }
+
   /// The person's answer to the request showing `code`; an answer to any other request is ignored.
   ///
   /// - Parameters:
@@ -294,6 +303,11 @@ public actor HostService {
       stopped[link.peer] = nil
     }
     let control = known?.mayControl ?? choices.removeValue(forKey: number)?.control ?? false
+    // A Mac renamed in Echo there is listed here by its new name, so what names it here, as "on …, forget …" there,
+    // finds its row. A name that can't be saved leaves the old one listed; the Mac still gets in.
+    if let known, known.name != viewer {
+      try? await store.rename(known.key, to: viewer)
+    }
     // Made before the checks below, so nothing waits between them and the session being registered.
     var posting = await posting()
     // Sharing turned off, or the Mac forgotten, while it was being let in.
@@ -340,6 +354,7 @@ public actor HostService {
       done: done
     )
     state.viewer = viewer
+    state.viewerKey = link.peer
     state.viewerMayControl = control
     if let previous {
       await HostSession.within(Self.keptWait, pause: pause) {
@@ -463,6 +478,7 @@ public actor HostService {
 
   private func clearViewer() {
     state.viewer = nil
+    state.viewerKey = nil
     state.viewerMayControl = false
     state.pictureBlocked = false
     state.controlBlocked = false

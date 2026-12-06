@@ -34,7 +34,8 @@ final class BannerController {
         since: echo.personSince ?? .now,
         permissions: permissions.states,
         asked: preferences.asked,
-        reopening: echo.reopening
+        reopening: echo.reopening,
+        looks: echo.looks
       )
     } apply: { [weak self] state in
       self?.show(state)

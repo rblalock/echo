@@ -85,7 +85,8 @@ final class ViewerController {
   @ObservationIgnored private var files: VisitFiles?
   // The visit just disconnected, for the moment its last copy may still arrive, if control was taken in it.
   @ObservationIgnored private var leaving: Int?
-  // A visit says the control shortcut and routes keys by it, so a new one is drawn and routed at once.
+  // A visit says the control shortcut and routes keys by it, and names both Macs as the person named them, so a new
+  // shortcut or name is drawn and routed at once.
   @ObservationIgnored private var shortcutFollowing: Following?
   #if DEBUG
     /// Where a debug build dials every visit instead, if anywhere.
@@ -136,7 +137,7 @@ final class ViewerController {
       }
     )
     shortcutFollowing = follow { [preferences] in
-      preferences.controlShortcut
+      (preferences.controlShortcut, preferences.looks)
     } apply: { [weak self] _ in
       self?.redraw()
     }
@@ -543,7 +544,7 @@ final class ViewerController {
     let (updates, report) = AsyncStream<Update>.makeStream()
     let session = ViewerSession(
       identity: thisMac.identity,
-      name: thisMac.name,
+      name: macs.thisMac,
       store: thisMac.store,
       copied: { report.yield(.copied($0)) },
       offered: { report.yield(.offered($0, $1)) },
@@ -637,10 +638,10 @@ final class ViewerController {
         show(ask)
       }
       if notes.clipboard {
-        showNote(ViewerWords.clipboardNotAllowed(visit.name))
+        showNote(ViewerWords.clipboardNotAllowed(macs.name))
       }
       if notes.files {
-        showNote(ViewerWords.filesUnreadable(visit.name))
+        showNote(ViewerWords.filesUnreadable(macs.name))
       }
     }
     redraw()
@@ -777,7 +778,7 @@ final class ViewerController {
   // What the visit shows now, its files drawn in.
   private var current: ViewerChromeState {
     ViewerPresenter.files(
-      shown(visit?.name ?? ""),
+      shown(macs),
       dragging: files?.dragging ?? false,
       getting: files?.getting,
       transfer: files?.transfer,
@@ -787,10 +788,14 @@ final class ViewerController {
     )
   }
 
-  private func shown(_ name: String) -> ViewerChromeState {
+  // The visit's two Macs as the person named them, the other by what stays the same wherever a look finds it.
+  private var macs: VisitMacs {
+    VisitMacs(own: visit?.name ?? "", id: visit?.choiceID ?? "", thisMac: thisMac.name, looks: preferences.looks)
+  }
+
+  private func shown(_ macs: VisitMacs) -> ViewerChromeState {
     ViewerPresenter.chrome(
-      name: name,
-      thisMac: thisMac.name,
+      macs: macs,
       phase: ViewerPresenter.shown(state.phase, paused: state.paused?.picture),
       mode: state.chosen,
       scale: state.scale,

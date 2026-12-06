@@ -37,7 +37,7 @@ extension MainPresenter {
       return (HeaderState(name: "", status: "", dot: nil, controls: nil, leave: nil, pulse: 0), .empty(empty))
     }
     let header = HeaderState(
-      name: mac.name,
+      name: row.name,
       status: row.detail,
       dot: row.dot.map(dot),
       controls: nil,
@@ -60,19 +60,20 @@ extension MainPresenter {
     let opened = facts.lastOpened[mac.choiceID] ?? facts.lastOpened[mac.id]
     let note =
       facts.unpaired.contains(mac.id)
-      ? MainWords.asksToAllow(mac.name) : LastOpenedWords.note(opened, now: facts.now, calendar: facts.calendar)
+      ? MainWords.asksToAllow(row.name) : LastOpenedWords.note(opened, now: facts.now, calendar: facts.calendar)
     let route = facts.routes[mac.id].map(Self.route)
     var page = MacPageState(
       id: mac.id,
       symbol: row.symbol,
       badge: nil,
-      name: mac.name,
+      name: row.name,
       line: nil,
       // While another Mac is open here, opening this one leaves it, as the panel's row says.
-      open: visiting == nil ? MainWords.open(mac.name) : row.open,
+      open: visiting == nil ? MainWords.open(row.name) : row.open,
       canOpen: row.canOpen,
       isDimmed: row.isDimmed,
-      note: note
+      note: note,
+      edit: NamingWords.editLook
     )
     let ready = ViewerBadge(symbol: ViewerFigure.ready, tone: .ready)
     let away = ViewerBadge(symbol: ViewerFigure.away, tone: .ended)
@@ -80,7 +81,7 @@ extension MainPresenter {
     if opening == mac.id {
       (page.badge, page.line, page.canOpen) = (ready, route, false)
     } else if visiting == mac.id {
-      (page.badge, page.line, page.open) = (ready, route, MainWords.show(mac.name))
+      (page.badge, page.line, page.open) = (ready, route, MainWords.show(row.name))
     } else if mac.otherKey {
       (page.badge, page.line, page.open, page.note) = (caution, row.detail, row.open, nil)
     } else if mac.online == false {

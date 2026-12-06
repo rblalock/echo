@@ -6,6 +6,8 @@ public struct HostState: Equatable, Sendable {
   public var request: PairingRequest?
   /// The name of the Mac connected now.
   public var viewer: String?
+  /// The key of the Mac connected now, which the names chosen for it here are kept by.
+  public var viewerKey: KeyHash?
   /// Whether the Mac connected now may control this one, or only watch.
   public var viewerMayControl = false
   /// Whether Screen Recording is off for Echo here, so the Mac connected sees no picture. It holds for the session:

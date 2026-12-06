@@ -55,6 +55,9 @@ struct SettingsHandler {
       NSWorkspace.shared.openApplication(at: configuration.tailscaleApp, configuration: NSWorkspace.OpenConfiguration())
     case .showInFinder:
       NSWorkspace.shared.activateFileViewerSelecting([configuration.app])
+    case .editThisMac, .editor:
+      // The window's own: Settings keeps the draft of this Mac's name and icon.
+      break
     }
   }
 

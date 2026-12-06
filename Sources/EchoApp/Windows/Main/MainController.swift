@@ -70,11 +70,15 @@ final class MainController {
 
   /// What the window draws.
   var state: MainState {
-    MainPresenter.state(
-      panel: echo.panel,
+    // While a name or icon is being changed, everything here shows the draft.
+    let looks = session.editing?.shown(over: echo.looks) ?? echo.looks
+    return MainPresenter.state(
+      panel: echo.panel(looks: looks),
       macs: echo.directory.listed,
       facts: facts,
-      name: echo.name,
+      name: looks.thisMac.shownName(own: echo.ownName),
+      icon: looks.thisMac.shownIcon(own: echo.ownName),
+      looks: looks,
       canLook: echo.canLook,
       looking: echo.isLooking,
       permissions: permissions.states,
@@ -101,7 +105,7 @@ final class MainController {
 
   /// Whether the window asks before leaving the Mac open for another.
   var prompting: Bool {
-    MainPresenter.prompt(session.switching, visit: visit, macs: echo.directory.listed) != nil
+    MainPresenter.prompt(session.switching, visit: visit, macs: echo.directory.listed, looks: echo.looks) != nil
   }
 
   /// The visit open, as it shows, if any.
@@ -123,6 +127,11 @@ final class MainController {
   ///
   /// - Parameter event: What they did.
   func send(_ event: MainEvent) {
+    // Anything else done in the window, as a click on another row or a new edit, keeps the name being changed, as a
+    // click away from the editor does.
+    if !event.changesLook {
+      keepLook()
+    }
     switch event {
     case .select(let item):
       choose(item)
@@ -150,6 +159,10 @@ final class MainController {
       session.switching = nil
     case .confirmSwitch:
       confirmSwitch()
+    case .edit(let target, let place):
+      edit(target, at: place)
+    case .editor(let event):
+      changeLook(event)
     }
   }
 
@@ -192,6 +205,39 @@ final class MainController {
     session = next
   }
 
+  // Starts changing a Mac's look, keeping any other change still open. A name isn't changed in place under the switch
+  // prompt, or in a sidebar no longer showing, as when a double-click's first click put it away.
+  private func edit(_ target: EditTarget, at place: EditPlace) {
+    keepLook()
+    guard place != .inPlace || (session.switching == nil && sidebarShown) else {
+      return
+    }
+    let looks = echo.looks
+    switch target {
+    case .thisMac:
+      session.editing = MacEdit(.thisMac, place: place, own: echo.ownName, look: looks.thisMac)
+    case .mac(let id):
+      guard let mac = echo.directory.listed.first(where: { $0.id == id }) else {
+        return
+      }
+      session.editing = MacEdit(.other(id: mac.choiceID), place: place, own: mac.name, look: looks.look(of: mac))
+    }
+  }
+
+  // Keeps the name being changed as it shows, if one is.
+  func keepLook() {
+    changeLook(.save)
+  }
+
+  private func changeLook(_ event: MacEditorEvent) {
+    var editing = session.editing
+    let keeping = MacEdit.answer(event, to: &editing)
+    session.editing = editing
+    if let keeping {
+      echo.send(keeping)
+    }
+  }
+
   // Switch opens the Mac picked, while the question is still over the visit it was asked during.
   private func confirmSwitch() {
     guard let ask = session.switching, ask.visit == visit?.serial,
@@ -218,6 +264,9 @@ final class MainController {
     var next = session
     if onStage != (seen?.onStage == true) {
       next.sidebar = next.sidebar.dismissed()
+      // What the edit was shown from may go with the sidebar: what it shows is kept.
+      next.editing = nil
+      keepLook()
     }
     if let ask = next.switching, !onStage || ask.visit != visit?.serial || visit?.ended != false {
       next.switching = nil

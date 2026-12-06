@@ -1,3 +1,4 @@
+import EchoUI
 import Foundation
 import Testing
 
@@ -5,7 +6,7 @@ import Testing
 
 @MainActor
 struct PreferencesTests {
-  @Test("choices are kept, and the first launch starts with control and system shortcuts on and stats off")
+  @Test("choices and the names chosen are kept, and a first launch starts with control and shortcuts on, stats off")
   func preferencesKept() throws {
     // One fixed domain, emptied before and after: macOS keeps an empty file per domain, so a name per run would
     // leave one behind each time.
@@ -27,7 +28,9 @@ struct PreferencesTests {
     first.showStats = true
     first.pairAgain = true
     first.noteAsked(.accessibility)
+    first.looks.thisMac = MacLook(name: "Desk", icon: .iMac)
     let again = Preferences(defaults)
+    #expect(again.looks.thisMac == MacLook(name: "Desk", icon: .iMac))
     #expect(again.showStats)
     #expect(again.pairAgain)
     #expect(again.asked == [.accessibility])
@@ -76,5 +79,15 @@ struct PreferencesTests {
     #expect(Preferences(defaults).controlShortcut == chosen)
     first.controlShortcut = ControlShortcut(keyCode: 48, character: "\t", modifiers: .command)
     #expect(Preferences(defaults).controlShortcut == .standard)
+  }
+
+  @Test("names and icons kept by another version that no longer read are dropped, and each Mac shows its own")
+  func unreadableLooks() throws {
+    let suite = "echo-tests-looks"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(Data("[1, 2]".utf8), forKey: "macLooks")
+    #expect(Preferences(defaults).looks == MacLooks())
   }
 }

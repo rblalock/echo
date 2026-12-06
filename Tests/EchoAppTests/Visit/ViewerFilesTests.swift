@@ -25,8 +25,7 @@ struct ViewerFilesTests {
       watching.note(control)
     }
     return ViewerPresenter.chrome(
-      name: "work",
-      thisMac: "home iMac",
+      macs: .plain("work", thisMac: "home iMac"),
       phase: .connected(watching),
       mode: mode,
       scale: .fit,

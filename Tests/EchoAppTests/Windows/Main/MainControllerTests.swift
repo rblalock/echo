@@ -51,4 +51,43 @@ struct MainControllerTests {
     #expect(narrow.session.sidebar.overlay)
     #expect(Preferences(defaults).sidebarHidden)
   }
+
+  @Test("a name typed shows at once; Esc puts it back, Save keeps it, and nothing after either counts")
+  func editingThisMac() throws {
+    let suite = "echo-tests-editing"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = Preferences(defaults)
+    let main = controller(preferences)
+    main.send(.edit(.thisMac, .onRow))
+    main.send(.editor(.name("Desk")))
+    #expect(main.state.sidebar.thisMac.name == "Desk")
+    main.send(.editor(.cancel))
+    main.send(.editor(.save))
+    #expect(preferences.looks.thisMac == MacLook())
+    #expect(main.state.sidebar.editor == nil)
+    main.send(.edit(.thisMac, .inPlace))
+    main.send(.editor(.name("Desk")))
+    main.send(.editor(.save))
+    main.send(.editor(.cancel))
+    #expect(preferences.looks.thisMac == MacLook(name: "Desk"))
+  }
+
+  @Test("anything else done in the window keeps the name being changed, and none is changed in place under a question")
+  func editingEnds() throws {
+    let suite = "echo-tests-editing-ends"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let preferences = Preferences(defaults)
+    let main = controller(preferences)
+    main.send(.edit(.thisMac, .onRow))
+    main.send(.editor(.name("Desk")))
+    main.send(.stay)
+    #expect(preferences.looks.thisMac == MacLook(name: "Desk"))
+    main.session.switching = SwitchAsk(choiceID: "Studio", visit: 1)
+    main.send(.edit(.thisMac, .inPlace))
+    #expect(main.session.editing == nil)
+  }
 }

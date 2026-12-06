@@ -17,6 +17,7 @@ enum PanelPresenter {
   ///   - problem: What went wrong, if anything.
   ///   - looking: Whether a look is under way, so an empty list says so rather than that nothing was found.
   ///   - visiting: The address of the Mac open here, until its visit ends.
+  ///   - looks: The names and icons the person chose, which the rows show over the Macs' own.
   ///   - now: The time now, for when the Mac using this one came in if not known.
   /// - Returns: What the panel draws.
   static func state(
@@ -28,6 +29,7 @@ enum PanelPresenter {
     problem: Problem?,
     looking: Bool = false,
     visiting: String? = nil,
+    looks: MacLooks = MacLooks(),
     now: Date
   ) -> PanelState {
     PanelState(
@@ -36,9 +38,9 @@ enum PanelPresenter {
       isSharing: sharing,
       callout: problem.flatMap(callout),
       problemLine: problem.flatMap(line),
-      person: person(host, since: since ?? now),
+      person: person(host, since: since ?? now, looks: looks),
       section: MenuWords.yourMacs,
-      macs: macs.map { row($0, opening: connection.opening, visiting: visiting) },
+      macs: macs.map { row($0, look: looks.look(of: $0), opening: connection.opening, visiting: visiting) },
       isLooking: looking && macs.isEmpty,
       lookingTitle: MenuWords.lookingForMacs,
       emptyTitle: MenuWords.noMacsTitle,
@@ -64,10 +66,11 @@ enum PanelPresenter {
     return sharing ? .sharing : .idle
   }
 
-  private static func person(_ host: HostState, since: Date) -> PanelPerson? {
-    guard let viewer = host.viewer else {
+  private static func person(_ host: HostState, since: Date, looks: MacLooks) -> PanelPerson? {
+    guard let own = host.viewer else {
       return nil
     }
+    let look = host.viewerKey.map(looks.look(ofKey:)) ?? MacLook()
     let time = since.formatted(date: .omitted, time: .shortened)
     // What this Mac can't give, as the banner says it.
     let (detail, fix): (String, String?) =
@@ -78,7 +81,13 @@ enum PanelPresenter {
       } else {
         (host.viewerMayControl ? MenuWords.controlling(since: time) : MenuWords.watching(since: time), nil)
       }
-    return PanelPerson(name: viewer, symbol: MacSymbol.guess(viewer), detail: detail, stop: MenuWords.stop, fix: fix)
+    return PanelPerson(
+      name: look.shownName(own: own),
+      symbol: look.shownIcon(own: own).symbol,
+      detail: detail,
+      stop: MenuWords.stop,
+      fix: fix
+    )
   }
 
   // A problem the panel can offer a way past is a callout; one whose fix is a restart or free space stays a line.
@@ -114,12 +123,13 @@ enum PanelPresenter {
     callout(problem) == nil ? problem.description : nil
   }
 
-  private static func row(_ mac: ListedMac, opening: String?, visiting: String?) -> PanelMac {
+  private static func row(_ mac: ListedMac, look: MacLook, opening: String?, visiting: String?) -> PanelMac {
+    let name = look.shownName(own: mac.name)
     var row = PanelMac(
       id: mac.id,
-      name: mac.name,
+      name: name,
       detail: MenuWords.looking,
-      symbol: MacSymbol.guess(mac.name),
+      symbol: look.shownIcon(own: mac.name).symbol,
       dot: nil,
       hint: nil,
       isDimmed: mac.online == false,
@@ -136,7 +146,7 @@ enum PanelPresenter {
     } else if mac.online == false {
       (row.detail, row.hint, row.reach) = (MenuWords.offline, MenuWords.offlineHint, .closed)
     } else if mac.sharing == false {
-      (row.detail, row.hint, row.reach) = (MenuWords.notSharing, MenuWords.turnOnSharing(mac.name), .closed)
+      (row.detail, row.hint, row.reach) = (MenuWords.notSharing, MenuWords.turnOnSharing(name), .closed)
     } else if mac.sharing == true {
       (row.detail, row.dot) = (MenuWords.sharing, .live)
     }

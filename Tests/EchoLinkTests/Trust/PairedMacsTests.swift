@@ -23,6 +23,17 @@ struct PairedMacsTests {
     #expect(macs.macs == [renamed])
   }
 
+  @Test("a Mac renamed there keeps everything else, and renaming a Mac no longer paired pairs nothing")
+  func renamed() {
+    var macs = PairedMacs([work])
+    macs.rename(work.key, to: "Desk")
+    #expect(macs.macs.map(\.name) == ["Desk"])
+    #expect(macs.macs.first?.address == work.address)
+    var none = PairedMacs()
+    none.rename(work.key, to: "Desk")
+    #expect(none.macs.isEmpty)
+  }
+
   @Test("pairing the other way keeps what was known: the address this Mac reaches it at, and leave to connect here")
   func keepsWhatWasKnown() {
     var macs = PairedMacs([work])

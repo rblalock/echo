@@ -11,8 +11,7 @@ struct SwitchChoiceTests {
       choiceID: "isswork",
       serial: 1,
       chrome: ViewerPresenter.chrome(
-        name: "isswork",
-        thisMac: "MacBook Pro",
+        macs: .plain("isswork", thisMac: "MacBook Pro"),
         phase: .connecting,
         mode: .watching,
         scale: .fit,

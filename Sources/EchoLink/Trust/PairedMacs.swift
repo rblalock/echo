@@ -59,6 +59,15 @@ public struct PairedMacs: Equatable, Sendable, Codable {
     change(key) { $0.address = nil }
   }
 
+  /// The Mac with this key now goes by `name`; nothing changes for a key not paired.
+  ///
+  /// - Parameters:
+  ///   - key: Its key's hash.
+  ///   - name: Its name now.
+  public mutating func rename(_ key: KeyHash, to name: String) {
+    change(key) { $0.name = name }
+  }
+
   private mutating func change(_ key: KeyHash, _ apply: (inout PairedMac) -> Void) {
     guard let index = macs.firstIndex(where: { $0.key == key }) else {
       return

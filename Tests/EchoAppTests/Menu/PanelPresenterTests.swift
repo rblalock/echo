@@ -146,6 +146,50 @@ struct PanelPresenterTests {
     #expect(controlling.person?.detail == MenuWords.controlling(since: time))
   }
 
+  @Test("a Mac's row shows the name and icon chosen for it, and says what to turn on by that name")
+  func chosenLook() {
+    var looks = MacLooks()
+    let mac = listed("isswork", at: "isswork.local", sharing: false)
+    looks.keep(MacLook(name: "Desk", icon: .iMac), for: mac.choiceID)
+    let row = PanelPresenter.state(
+      sharing: true,
+      host: HostState(),
+      since: nil,
+      macs: [mac],
+      connection: .idle,
+      problem: nil,
+      looks: looks,
+      now: .now
+    )
+    .macs[0]
+    #expect(row.name == "Desk")
+    #expect(row.symbol == MacIcon.iMac.symbol)
+    #expect(row.hint == MenuWords.turnOnSharing("Desk"))
+  }
+
+  @Test("the Mac using this one is named and drawn as chosen for its key")
+  func personLook() {
+    let key = KeyHash(bytes: Data("work".utf8))
+    var looks = MacLooks()
+    looks.keep(MacLook(name: "Desk", icon: .macMini), for: ListedMac.choiceID(key: key))
+    var host = HostState()
+    host.viewer = "work"
+    host.viewerKey = key
+    let person = PanelPresenter.state(
+      sharing: true,
+      host: host,
+      since: nil,
+      macs: [],
+      connection: .idle,
+      problem: nil,
+      looks: looks,
+      now: .now
+    )
+    .person
+    #expect(person?.name == "Desk")
+    #expect(person?.symbol == MacIcon.macMini.symbol)
+  }
+
   @Test("the person row carries the banner's fix line")
   func personFix() {
     let since = Date(timeIntervalSinceReferenceDate: 0)
@@ -177,19 +221,6 @@ struct PanelPresenterTests {
     host.viewerMayControl = false
     #expect(person()?.detail == MenuWords.watching(since: time))
     #expect(person()?.fix == nil)
-  }
-
-  @Test("a Mac's icon comes from the whole words of its name: an iMac, a Studio, a mini, else a laptop")
-  func symbols() {
-    let macs = [
-      listed("Maya's iMac", at: "maya.ts.net"),
-      listed("Mac Studio", at: "studio.ts.net"),
-      listed("Office Mac mini", at: "office.ts.net"),
-      listed("Dominik's MacBook", at: "dominik.ts.net"),
-    ]
-    let symbols = panel(macs: macs).macs
-      .map(\.symbol)
-    #expect(symbols == ["display", "macstudio", "macmini", "laptopcomputer"])
   }
 
   @Test("the glyph is in use while a Mac is on this one, breathing while one asks or opens, else sharing or idle")

@@ -12,12 +12,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
   // The pane last asked for, and how many times one was, so the window turns to it even when it is asked for again.
   private var asked: SettingsPane?
   private var turn = 0
+  // This Mac's name and icon while the person changes them here.
+  private var editing: MacEdit?
   // Where the window's place is kept between launches: a fixed name, not the title, which a language changes.
   private static let placeName = "Settings"
 
   init(handler: SettingsHandler) {
     self.handler = handler
-    hosting = NSHostingView(rootView: SettingsView(state: Self.state(handler), pane: nil, turn: 0) { _ in })
+    let first = Self.state(handler, editing: nil)
+    hosting = NSHostingView(rootView: SettingsView(state: first, pane: nil, turn: 0) { _ in })
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: SettingsLayout.width, height: SettingsLayout.height),
       styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -49,8 +52,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
       turn += 1
     }
     if following == nil {
-      following = follow { [handler] in
-        Self.state(handler)
+      following = follow { [weak self, handler] in
+        Self.state(handler, editing: self?.editing)
       } apply: { [weak self] in
         self?.draw($0)
       }
@@ -65,15 +68,44 @@ final class SettingsController: NSObject, NSWindowDelegate {
         MainActor.assumeIsolated { loginItem.refresh() }
       }
     } else {
-      draw(Self.state(handler))
+      redraw()
     }
     NSApplication.shared.activate()
     window.makeKeyAndOrderFront(nil)
   }
 
   private func draw(_ state: SettingsState) {
-    hosting.rootView = SettingsView(state: state, pane: asked, turn: turn) { [handler] in
-      handler.handle($0, from: .settings)
+    hosting.rootView = SettingsView(state: state, pane: asked, turn: turn) { [weak self] in
+      self?.send($0)
+    }
+  }
+
+  // Keeps the name being changed as it shows, if one is, as a click away from the editor does.
+  private func keepLook() {
+    if let keeping = MacEdit.answer(.save, to: &editing) {
+      handler.echo.send(keeping)
+    }
+  }
+
+  private func redraw() {
+    draw(Self.state(handler, editing: editing))
+  }
+
+  // This Mac's name and icon are changed in this window's own draft; the rest is the handler's.
+  private func send(_ event: SettingsEvent) {
+    switch event {
+    case .editThisMac:
+      let echo = handler.echo
+      keepLook()
+      editing = MacEdit(.thisMac, place: .onRow, own: echo.ownName, look: echo.looks.thisMac)
+      redraw()
+    case .editor(let change):
+      if let keeping = MacEdit.answer(change, to: &editing) {
+        handler.echo.send(keeping)
+      }
+      redraw()
+    default:
+      handler.handle(event, from: .settings)
     }
   }
 
@@ -83,6 +115,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    keepLook()
     following?.stop()
     following = nil
     if let activation {
@@ -92,12 +125,14 @@ final class SettingsController: NSObject, NSWindowDelegate {
     handler.permissions.end()
   }
 
-  private static func state(_ handler: SettingsHandler) -> SettingsState {
+  private static func state(_ handler: SettingsHandler, editing: MacEdit?) -> SettingsState {
     SettingsPresenter.state(
       sharing: handler.echo.sharing,
-      name: handler.echo.name,
+      name: handler.echo.ownName,
       macs: handler.echo.macs,
       others: handler.echo.otherMacs,
+      looks: editing?.shown(over: handler.echo.looks) ?? handler.echo.looks,
+      editing: editing,
       preferences: handler.preferences.values,
       recording: handler.shortcut.isRecording,
       typed: handler.shortcut.last,

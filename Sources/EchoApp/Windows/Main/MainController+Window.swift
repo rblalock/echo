@@ -15,12 +15,13 @@ extension MainController {
   }
 
   /// The window closed: a visit on it ends, its let go first, without asking; the permissions are no longer followed
-  /// for it, and the sidebar over the card goes.
+  /// for it, a name being changed is kept as it shows, and the sidebar over the card goes.
   func closed() {
     if visit != nil {
       echo.viewer?.disconnect()
     }
     permissions.end()
+    keepLook()
     var next = session
     next.sidebar = next.sidebar.dismissed()
     next.switching = nil

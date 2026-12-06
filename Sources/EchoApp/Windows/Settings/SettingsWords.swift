@@ -14,7 +14,6 @@ enum SettingsWords {
     localized: "Your approved Macs can see and use it.",
     comment: "Settings: what sharing does"
   )
-  static let nameTitle = String(localized: "Shown to your other Macs as", comment: "Settings: this Mac's name")
   static let newMacs = String(localized: "New Macs can", comment: "Settings: what a new Mac may do")
   static let newMacsDetail = String(
     localized: "Each new Mac still asks you first.",

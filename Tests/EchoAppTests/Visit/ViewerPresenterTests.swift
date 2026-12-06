@@ -19,7 +19,7 @@ struct ViewerPresenterTests {
 
   // The Macs drawn: "work" is a laptop by its name, and this Mac, "home iMac", a display.
   private let there = "laptopcomputer"
-  private let here = "display"
+  private let here = MacIcon.iMac.symbol
 
   private func watching(_ notice: Notice? = nil, display: Bool = true, drawn: Bool = true) -> Watching {
     var watching = Watching(name: "work")
@@ -42,8 +42,7 @@ struct ViewerPresenterTests {
     shortcut: ControlShortcut = .standard
   ) -> ViewerChromeState {
     ViewerPresenter.chrome(
-      name: "work",
-      thisMac: "home iMac",
+      macs: .plain("work", thisMac: "home iMac"),
       phase: phase,
       mode: mode,
       scale: .fit,
@@ -98,6 +97,27 @@ struct ViewerPresenterTests {
     #expect(message?.action == ViewerAction(title: ViewerWords.codesMatch, event: .codesMatch, isDefault: true))
     #expect(state.dot == .waiting)
     #expect(state.trailing == ViewerWords.cancel)
+  }
+
+  @Test("pairing names the other Mac as it names itself, while the header keeps the name chosen here")
+  func pairingNamesTheMacsOwn() {
+    var macs = VisitMacs.plain("work", thisMac: "home iMac")
+    macs.name = "Desk"
+    let state = ViewerPresenter.chrome(
+      macs: macs,
+      phase: .waiting(SampleCode.code, matched: false),
+      mode: .watching,
+      scale: .fit,
+      showsStats: false,
+      connectingShown: true,
+      reconnectingShown: true,
+      stillWaiting: false,
+      passingNote: nil,
+      pairAgainFailed: nil,
+      shortcut: .standard
+    )
+    #expect(state.name == "Desk")
+    #expect(state.message?.title == ViewerWords.checkCode("work"))
   }
 
   @Test("once the codes match the window waits for Allow with the code on its waiting line")

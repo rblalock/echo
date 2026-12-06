@@ -20,6 +20,8 @@ struct MainSession: Equatable {
   var windowButtons = MainLayout.windowButtons
   /// The Mac picked while the window asks whether to leave the Mac open for it.
   var switching: SwitchAsk?
+  /// A Mac's name and icon while the person changes them here.
+  var editing: MacEdit?
 
   /// Whether something is over the picture or the window is moving under it, when nothing goes to the other Mac: the
   /// sidebar shown over the card, the question before switching, or the window on its way into full screen or out of

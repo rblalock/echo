@@ -89,8 +89,7 @@ struct ViewerFetchesTests {
     watching.display = DisplayInfo(id: 1, name: "", pixelWidth: 1, pixelHeight: 1, pointWidth: 1, pointHeight: 1)
     watching.pictureShown = true
     let chrome = ViewerPresenter.chrome(
-      name: "work",
-      thisMac: "home",
+      macs: .plain("work", thisMac: "home"),
       phase: .connected(watching),
       mode: .controlling,
       scale: .fit,

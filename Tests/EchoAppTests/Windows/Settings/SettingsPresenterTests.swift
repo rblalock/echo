@@ -46,6 +46,32 @@ struct SettingsPresenterTests {
     )
   }
 
+  @Test("the Macs' lists, their Forget questions and this Mac's name row use the names and icons chosen")
+  func chosenLooks() {
+    let key = KeyHash(bytes: Data("work".utf8))
+    let work = PairedMac(name: "work", address: "work.local", key: key, mayConnectHere: true)
+    var looks = MacLooks()
+    looks.keep(MacLook(name: "Desk", icon: .iMac), for: ListedMac.choiceID(key: work.key))
+    looks.thisMac = MacLook(name: "Studio")
+    let state = SettingsPresenter.state(
+      sharing: true,
+      name: "Home",
+      macs: [work],
+      looks: looks,
+      preferences: preferences,
+      permissions: [:],
+      openAtLogin: false,
+      problem: nil,
+      version: ("1", "1"),
+      macOS: macOS
+    )
+    #expect(state.remembered.map(\.name) == ["Desk"])
+    #expect(state.opened.map(\.symbol) == [MacIcon.iMac.symbol])
+    #expect(state.remembered.first?.forgetQuestion == SettingsWords.forgetQuestion("Desk"))
+    #expect(state.name == "Studio")
+    #expect(state.nameSymbol == MacIcon.macStudio.symbol)
+  }
+
   private func row(_ permission: Permission, on: Bool, asked: Bool, reopening: Bool = false) -> PermissionRowState {
     SettingsPresenter.row(permission, on: on, asked: asked, reopening: reopening, macOS: macOS)
   }

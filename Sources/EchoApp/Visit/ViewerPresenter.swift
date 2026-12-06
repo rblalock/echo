@@ -9,8 +9,7 @@ enum ViewerPresenter {
   /// The chrome.
   ///
   /// - Parameters:
-  ///   - name: The other Mac's name.
-  ///   - thisMac: This Mac's name, for a fix the person at the other Mac makes.
+  ///   - macs: The two Macs' names and icons; this Mac's name is for a fix the person at the other Mac makes.
   ///   - phase: Where the visit has got to.
   ///   - mode: Watching or controlling, as the person chose; while the picture is paused, what comes back with it.
   ///   - scale: Fit or 100%.
@@ -23,8 +22,7 @@ enum ViewerPresenter {
   ///   - shortcut: The shortcut that takes control and gives it back.
   /// - Returns: What the window draws around and over the picture.
   static func chrome(
-    name: String,
-    thisMac: String,
+    macs: VisitMacs,
     phase: ViewerPhase,
     mode: ViewerMode,
     scale: ViewerScale,
@@ -36,6 +34,7 @@ enum ViewerPresenter {
     pairAgainFailed: String?,
     shortcut: ControlShortcut
   ) -> ViewerChromeState {
+    let name = macs.name
     var state = ViewerChromeState(
       name: name,
       status: "",
@@ -70,7 +69,7 @@ enum ViewerPresenter {
       ),
       statsLines: []
     )
-    let macs = (other: MacSymbol.guess(name), here: MacSymbol.guess(thisMac))
+    let figures = (other: macs.icon.symbol, here: macs.thisMacIcon.symbol)
     switch phase {
     case .connecting:
       // Cancel is under the words once connecting shows; until then the Mac's page stays, with nothing to cancel.
@@ -82,13 +81,15 @@ enum ViewerPresenter {
       state.status = ViewerWords.waitingState
       state.dot = .waiting
       state.trailing = ViewerWords.cancel
-      state.message = matched ? allowThere(name, device: macs.other, code: code) : compare(name, code: code)
+      // Pairing names the other Mac as it names itself, as its own screen does.
+      state.message =
+        matched ? allowThere(macs.ownName, device: figures.other, code: code) : compare(macs.ownName, code: code)
     case .connected(let watching):
       picture(
         &state,
         watching,
         name: name,
-        macs: macs,
+        macs: figures,
         mode: mode,
         passingNote: passingNote,
         connectingShown: connectingShown,
@@ -103,7 +104,7 @@ enum ViewerPresenter {
       state.status = ViewerWords.reconnectingState
       state.dot = .waiting
       state.message = ViewerMessage(
-        device: macs.other,
+        device: figures.other,
         badge: orange(ViewerFigure.reopening),
         title: ViewerWords.reopening(name),
         body: ViewerWords.reopeningBody,
@@ -114,7 +115,7 @@ enum ViewerPresenter {
         &state,
         watching,
         name: name,
-        macs: macs,
+        macs: figures,
         mode: .watching,
         passingNote: nil,
         connectingShown: connectingShown,
@@ -124,7 +125,14 @@ enum ViewerPresenter {
     case .ended(let ending):
       // The message has its own Close, which Esc presses.
       state.trailing = nil
-      state.message = ended(ending, name: name, thisMac: thisMac, macs: macs, pairAgainFailed: pairAgainFailed, &state)
+      state.message = ended(
+        ending,
+        name: name,
+        thisMac: macs.thisMac,
+        macs: figures,
+        pairAgainFailed: pairAgainFailed,
+        &state
+      )
       state.message?.escape = .close
     }
     // The shortcut is named only while it does something; greyed out, Control says why, as the note does.

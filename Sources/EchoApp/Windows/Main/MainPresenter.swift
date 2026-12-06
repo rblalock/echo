@@ -11,7 +11,9 @@ enum MainPresenter {
   ///   - panel: What the menu bar panel draws, whose rows the sidebar lists.
   ///   - macs: The Macs the panel lists, as found, in the same order.
   ///   - facts: What the Macs' pages say beyond their rows.
-  ///   - name: This Mac's name.
+  ///   - name: This Mac's name, as other Macs see it.
+  ///   - icon: This Mac's icon.
+  ///   - looks: The names and icons shown for the other Macs, which the switch prompt names them by.
   ///   - canLook: Whether a look for the other Macs can help: not without this Mac's key.
   ///   - looking: Whether a look is under way.
   ///   - permissions: Whether each permission is on.
@@ -25,6 +27,8 @@ enum MainPresenter {
     macs: [ListedMac],
     facts: PageFacts,
     name: String,
+    icon: MacIcon,
+    looks: MacLooks,
     canLook: Bool,
     looking: Bool,
     permissions: [Permission: Bool],
@@ -34,6 +38,7 @@ enum MainPresenter {
     session: MainSession
   ) -> MainState {
     let onStage = visit?.onStage == true
+    let editor = session.editing.flatMap { editorState($0, in: macs) }
     // The visit's Mac by its row, found by what stays the same as a look finds it at another address.
     let visitRow = visit.map { visit in macs.first(where: visit.visits)?.id ?? visit.address }
     // A visit whose picture has the card keeps its Mac chosen until it is left.
@@ -47,7 +52,7 @@ enum MainPresenter {
     listed.macs = rows(panel.macs, visiting: visiting, visit: visit)
     // Before connecting shows, a visit keeps its Mac's page, being opened, whatever the link has got to.
     let opening = row(opening) ?? (shown == nil && chosenVisit != nil ? visitRow : nil)
-    let (pageHeader, stage) =
+    let (pageHeader, pageStage) =
       shown
       ?? page(
         selected,
@@ -58,6 +63,7 @@ enum MainPresenter {
         opening: opening,
         visiting: visiting
       )
+    let stage = onPage(editor, pageStage)
     let layout = WindowLayout(isFullScreen: session.fullScreen.isFullScreen, isOnStage: onStage, stage: stage)
     let chromeShare = session.fullScreen.chromeShare(window: session.size)
     var header = pageHeader
@@ -70,7 +76,7 @@ enum MainPresenter {
         mode: session.sidebar.mode(onStage: onStage),
         overlay: session.sidebar.overlayShown(onStage: onStage),
         topBand: layout.headerRidesInBar ? session.fullScreen.barHeight : WindowChrome.titleBand,
-        thisMac: thisMac(panel, name: name, permissions: permissions),
+        thisMac: thisMac(panel, name: name, icon: icon, permissions: permissions),
         macsHeading: panel.section,
         macs: listed.macs,
         selected: selected,
@@ -78,6 +84,9 @@ enum MainPresenter {
         lookingTitle: panel.lookingTitle,
         add: MainWords.addMac,
         settings: MainWords.settings,
+        editor: editor,
+        rename: NamingWords.rename,
+        editLook: NamingWords.editLook,
         showSidebar: MainWords.showSidebar,
         hideSidebar: MainWords.hideSidebar,
         sidebarKeys: MenuKeys.sidebar.shown
@@ -96,7 +105,7 @@ enum MainPresenter {
         band: session.fullScreen.band,
         chromeShare: chromeShare
       ),
-      prompt: prompt(session.switching, visit: visit, macs: macs),
+      prompt: prompt(session.switching, visit: visit, macs: macs, looks: looks),
       hint: hint(onStage ? visit : nil, plays: session.hintPlays)
     )
   }
@@ -108,20 +117,42 @@ enum MainPresenter {
   ///   - ask: The Mac picked, if any.
   ///   - visit: The visit open, if any.
   ///   - macs: The Macs listed.
+  ///   - looks: The names shown for them.
   /// - Returns: The question, if it stands.
-  static func prompt(_ ask: SwitchAsk?, visit: VisitShown?, macs: [ListedMac]) -> SwitchPromptState? {
+  static func prompt(_ ask: SwitchAsk?, visit: VisitShown?, macs: [ListedMac], looks: MacLooks) -> SwitchPromptState? {
     guard let ask, let visit, ask.visit == visit.serial, visit.letIn, !visit.ended,
       let other = macs.first(where: { $0.choiceID == ask.choiceID })
     else {
       return nil
     }
     let open = visit.chrome.name
+    let look = looks.look(of: other)
     return SwitchPromptState(
-      title: MainWords.leave(open, for: other.name),
+      title: MainWords.leave(open, for: look.shownName(own: other.name)),
       line: MainWords.oneAtATime(open),
       stay: MainWords.stay,
       confirm: MainWords.switchMacs
     )
+  }
+
+  // The editor for the Mac being changed, at its row as the window lists it now; none once it is no longer listed.
+  private static func editorState(_ edit: MacEdit, in macs: [ListedMac]) -> MacEditorState? {
+    switch edit.mac {
+    case .thisMac:
+      return MacEditorPresenter.state(edit, target: .thisMac)
+    case .other(let id):
+      return macs.first { $0.choiceID == id }
+        .map { MacEditorPresenter.state(edit, target: .mac($0.id)) }
+    }
+  }
+
+  // A Mac's page carries the editor while it is changed from there.
+  private static func onPage(_ editor: MacEditorState?, _ stage: StageState) -> StageState {
+    guard case .mac(var page) = stage, let editor, editor.shows(.mac(page.id), at: .onPage) else {
+      return stage
+    }
+    page.editor = editor
+    return .mac(page)
   }
 
   // The control shortcut takes control, said as a visit's picture first arrives, when the Mac lets this one control
@@ -197,7 +228,12 @@ enum MainPresenter {
 
   // This Mac: shared or not, or, while shared, what it still needs, which a click opens Settings for; then the person
   // using it and any problem, as the panel has them.
-  private static func thisMac(_ panel: PanelState, name: String, permissions: [Permission: Bool]) -> ThisMacState {
+  private static func thisMac(
+    _ panel: PanelState,
+    name: String,
+    icon: MacIcon,
+    permissions: [Permission: Bool]
+  ) -> ThisMacState {
     let needs: String? =
       if !panel.isSharing {
         nil
@@ -211,7 +247,7 @@ enum MainPresenter {
     return ThisMacState(
       heading: MainWords.thisMac,
       name: name,
-      symbol: MacSymbol.guess(name),
+      symbol: icon.symbol,
       line: needs ?? (panel.isSharing ? MainWords.thisMacShared : MainWords.thisMacNotShared),
       needsFix: needs != nil,
       isSharing: panel.isSharing,

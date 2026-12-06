@@ -48,6 +48,7 @@ struct MainPresenterTests {
     opening: String? = nil,
     visiting: String? = nil,
     visit: VisitShown? = nil,
+    looks: MacLooks = MacLooks(),
     session: MainSession = MainSession(sidebar: SidebarFit(hidden: false))
   ) -> MainState {
     let panel = PanelPresenter.state(
@@ -59,13 +60,16 @@ struct MainPresenterTests {
       problem: nil,
       looking: looking,
       visiting: visiting,
+      looks: looks,
       now: .now
     )
     return MainPresenter.state(
       panel: panel,
       macs: macs,
       facts: PageFacts(unpaired: unpaired, routes: routes),
-      name: "MacBook Pro",
+      name: looks.thisMac.shownName(own: "MacBook Pro"),
+      icon: looks.thisMac.shownIcon(own: "MacBook Pro"),
+      looks: looks,
       canLook: true,
       looking: looking,
       permissions: permissions,
@@ -78,8 +82,7 @@ struct MainPresenterTests {
 
   private func chrome(_ phase: ViewerPhase, mode: ViewerMode = .watching) -> ViewerChromeState {
     ViewerPresenter.chrome(
-      name: "isswork",
-      thisMac: "MacBook Pro",
+      macs: .plain("isswork", thisMac: "MacBook Pro"),
       phase: phase,
       mode: mode,
       scale: .fit,
@@ -350,6 +353,35 @@ struct MainPresenterTests {
     #expect(asked.prompt?.title == MainWords.leave("isswork", for: "Studio"))
     let ended = state(macs: macs, visit: shown(.ended(.stopped), onStage: false), session: session)
     #expect(ended.prompt == nil)
+  }
+
+  @Test("a Mac's page, its header and its Open button, and the switch prompt, use the name chosen for it")
+  func chosenName() {
+    var looks = MacLooks()
+    looks.keep(MacLook(name: "Desk"), for: "Studio")
+    var session = MainSession(sidebar: SidebarFit(hidden: false))
+    session.chosen = .mac(choiceID: "Studio")
+    let page = state(macs: [listed("isswork"), listed("Studio")], looks: looks, session: session)
+    #expect(page.header.name == "Desk")
+    guard case .mac(let macPage) = page.stage else {
+      Issue.record("no Mac's page")
+      return
+    }
+    #expect(macPage.name == "Desk")
+    #expect(macPage.open == MainWords.open("Desk"))
+    session.switching = SwitchAsk(choiceID: "Studio", visit: 1)
+    let macs = [listed("isswork"), listed("Studio")]
+    let asked = state(macs: macs, visiting: "isswork", visit: shown(onStage: true), looks: looks, session: session)
+    #expect(asked.prompt?.title == MainWords.leave("isswork", for: "Desk"))
+  }
+
+  @Test("this Mac's row shows the name and icon chosen for it")
+  func thisMacLook() {
+    var looks = MacLooks()
+    looks.thisMac = MacLook(name: "Desk", icon: .iMac)
+    let thisMac = state(looks: looks).sidebar.thisMac
+    #expect(thisMac.name == "Desk")
+    #expect(thisMac.symbol == MacIcon.iMac.symbol)
   }
 
   @Test("a question never answered stays with its visit and never comes back over a later one")

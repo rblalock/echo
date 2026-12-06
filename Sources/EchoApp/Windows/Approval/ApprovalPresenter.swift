@@ -131,8 +131,9 @@ enum ApprovalPresenter {
     countdown: ""
   )
 
-  // A name the asking Mac chose, cut to what a prompt can show, so it can't push the code or the choices away.
-  private static let longestName = 40
+  // A name the asking Mac chose, cut to what a prompt can show, so it can't push the code or the choices away: as long
+  // as a name chosen in Echo may be, so one never shows cut.
+  private static let longestName = MacName.longest
 
   static func shown(_ name: String) -> String {
     name.count > longestName ? String(name.prefix(longestName)) + "…" : name

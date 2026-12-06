@@ -105,7 +105,7 @@ struct ViewerAndSharedMacTests {
   }
 
   @Test(
-    "a new Mac pairs through the code both people check, is remembered, gets in, and its window's size starts the picture"
+    "a new Mac pairs through the code both people check, is remembered, gets in under the name the shared Mac took last, and its window's size starts the picture"
   )
   func pairsIntoSession() async throws {
     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
@@ -163,11 +163,13 @@ struct ViewerAndSharedMacTests {
       posting: { posting },
       report: { states.record($0) }
     )
+    await service.rename("Desk")
     async let served: Void = service.serve(host)
+    let viewerStore = PairedMacsStore(file: Self.file(), seal: seal)
     let session = ViewerSession(
       identity: viewerIdentity,
       name: "Home",
-      store: PairedMacsStore(file: Self.file(), seal: seal),
+      store: viewerStore,
       clock: ManualClock(),
       copied: { _ in },
       report: { _ in },
@@ -182,6 +184,7 @@ struct ViewerAndSharedMacTests {
     session.resize(viewport)
     await eventually { started.withLock { $0 } == [viewport] }
     #expect(await hostStore.mac(with: viewerIdentity.keyHash)?.mayConnectHere == true)
+    #expect(await viewerStore.mac(with: hostIdentity.keyHash)?.name == "Desk")
     close()
     await served
     _ = await visit

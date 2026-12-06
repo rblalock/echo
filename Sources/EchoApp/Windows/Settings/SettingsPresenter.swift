@@ -10,6 +10,8 @@ enum SettingsPresenter {
     name: String,
     macs: [PairedMac],
     others: [ListedMac] = [],
+    looks: MacLooks = MacLooks(),
+    editing: MacEdit? = nil,
     preferences: PreferenceValues,
     recording: Bool = false,
     typed: ShortcutRecorder.Outcome? = nil,
@@ -33,8 +35,12 @@ enum SettingsPresenter {
       ],
       share: SwitchRowState(title: SettingsWords.share, detail: SettingsWords.shareDetail, isOn: sharing),
       shareProblem: shareProblem(problem),
-      nameTitle: SettingsWords.nameTitle,
-      name: name,
+      name: looks.thisMac.shownName(own: name),
+      nameSymbol: looks.thisMac.shownIcon(own: name)
+        .symbol,
+      nameDetail: NamingWords.othersSee,
+      editName: NamingWords.edit,
+      editor: editing.map { MacEditorPresenter.state($0, target: .thisMac) },
       newMacsTitle: SettingsWords.newMacs,
       newMacsDetail: SettingsWords.newMacsDetail,
       watchAndControl: SettingsWords.watchAndControl,
@@ -63,12 +69,13 @@ enum SettingsPresenter {
         : nil,
       // A Mac paired both ways is in both lists, each row with an identity of its own, as one Form holds them all.
       remembered: remembered.map { mac in
-        RememberedMac(
+        let look = looks.look(of: mac)
+        return RememberedMac(
           id: "allowed " + mac.rowID,
-          name: mac.name,
+          name: look.shownName(own: mac.name),
           detail: mac.mayControl ? SettingsWords.canControl : SettingsWords.canWatch,
-          symbol: MacSymbol.guess(mac.name),
-          forgetQuestion: SettingsWords.forgetQuestion(mac.name),
+          symbol: look.shownIcon(own: mac.name).symbol,
+          forgetQuestion: SettingsWords.forgetQuestion(look.shownName(own: mac.name)),
           forgetDetail: SettingsWords.forgetDetail,
           forgetEvent: .forget(mac.rowID)
         )
@@ -77,12 +84,13 @@ enum SettingsPresenter {
       rememberedFootnote: SettingsWords.rememberedFootnote,
       forget: SettingsWords.forget,
       opened: opened.map { mac in
-        RememberedMac(
+        let look = looks.look(of: mac)
+        return RememberedMac(
           id: "opened " + mac.rowID,
-          name: mac.name,
+          name: look.shownName(own: mac.name),
           detail: mac.address ?? "",
-          symbol: MacSymbol.guess(mac.name),
-          forgetQuestion: SettingsWords.forgetQuestion(mac.name),
+          symbol: look.shownIcon(own: mac.name).symbol,
+          forgetQuestion: SettingsWords.forgetQuestion(look.shownName(own: mac.name)),
           forgetDetail: SettingsWords.forgetOpenedDetail,
           forgetEvent: .forgetOpened(mac.rowID)
         )
@@ -91,7 +99,13 @@ enum SettingsPresenter {
       openedEmpty: SettingsWords.noOpened,
       openedFootnote: SettingsWords.openedFootnote,
       others: others.map { mac in
-        RememberedMac(id: mac.id, name: mac.name, detail: SettingsWords.otherSharing, symbol: MacSymbol.guess(mac.name))
+        let look = looks.look(of: mac)
+        return RememberedMac(
+          id: mac.id,
+          name: look.shownName(own: mac.name),
+          detail: SettingsWords.otherSharing,
+          symbol: look.shownIcon(own: mac.name).symbol
+        )
       },
       othersTitle: SettingsWords.othersTitle,
       rememberedTitle: SettingsWords.rememberedTitle,

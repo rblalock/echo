@@ -64,9 +64,19 @@ final class EchoController {
   @ObservationIgnored private var sharingTask: Task<Void, Never>?
   @ObservationIgnored private(set) var viewer: ViewerController?
 
-  /// This Mac's name, as other Macs see it.
+  /// This Mac's name, as other Macs see it: the one the person chose, else its own.
   var name: String {
+    preferences.looks.thisMac.shownName(own: ownName)
+  }
+
+  /// This Mac's own name, which the person's choice takes the place of.
+  var ownName: String {
     thisMac?.name ?? ""
+  }
+
+  /// The names and icons the person chose.
+  var looks: MacLooks {
+    preferences.looks
   }
 
   /// Whether a look for the other Macs can find any: not without this Mac's key.
@@ -86,6 +96,14 @@ final class EchoController {
 
   /// What the menu bar panel draws.
   var panel: PanelState {
+    panel(looks: preferences.looks)
+  }
+
+  /// What the menu bar panel draws, with the names and icons given, as while the main window shows a name being typed.
+  ///
+  /// - Parameter looks: The names and icons to show.
+  /// - Returns: The panel.
+  func panel(looks: MacLooks) -> PanelState {
     PanelPresenter.state(
       sharing: sharing,
       host: host,
@@ -95,6 +113,7 @@ final class EchoController {
       problem: problem,
       looking: isLooking,
       visiting: viewer?.visiting,
+      looks: looks,
       now: .now
     )
   }
@@ -188,6 +207,15 @@ final class EchoController {
     case .forgetOpened(let id):
       failure = nil
       forgetOpened(id)
+    case .keepLook(let look, let id):
+      preferences.looks.keep(look, for: id)
+    case .keepThisMacLook(let look):
+      let was = name
+      preferences.looks.thisMac = look
+      if name != was {
+        // The name read as the call is made, so of two quick renames the last always wins.
+        tell { await $0.rename(self.name) }
+      }
     case .pairAgainSeen:
       preferences.pairAgain = false
     }
@@ -200,9 +228,9 @@ final class EchoController {
     let (states, report) = AsyncStream<HostState>.makeStream()
     let service = HostService(
       identity: thisMac.identity,
-      name: thisMac.name,
+      name: name,
       store: thisMac.store,
-      advert: thisMac.advert,
+      advert: thisMac.advert(as: name),
       hidden: hidden,
       opening: opening,
       arrivals: arrivals,
@@ -234,7 +262,7 @@ final class EchoController {
             prompt = PromptChoice(control: preferences.newMacsControl)
             requestSince = state.request == nil ? nil : .now
           }
-          if state.viewer != host.viewer {
+          if state.viewerKey != host.viewerKey {
             personSince = state.viewer == nil ? nil : .now
           }
           host = state
@@ -344,6 +372,7 @@ final class EchoController {
         failure = .link(error)
       }
       await refreshMacs()
+      forgetLook(of: mac)
     }
   }
 
@@ -359,7 +388,16 @@ final class EchoController {
         failure = .link(error)
       }
       await refreshMacs()
+      forgetLook(of: mac)
     }
+  }
+
+  // A Mac no longer paired either way is forgotten, and so is the name and icon chosen for it.
+  private func forgetLook(of mac: PairedMac) {
+    guard !macs.contains(where: { $0.key == mac.key }) else {
+      return
+    }
+    preferences.looks.forget(ListedMac.choiceID(key: mac.key), at: mac.address)
   }
 
   /// Looks for the other Macs once: the tailnet's list and the local network's, then whether each answers as sharing.
@@ -430,6 +468,12 @@ final class EchoController {
       return
     }
     directory.paired = await thisMac.store.macs
+    var looks = preferences.looks
+    looks.adopt(directory.paired)
+    // Set only when it changes: each set writes the user defaults.
+    if looks != preferences.looks {
+      preferences.looks = looks
+    }
     let owed = PairAgain.stays(preferences.pairAgain, paired: macs.count)
     // Set only when it changes: each set writes the user defaults.
     if owed != preferences.pairAgain {

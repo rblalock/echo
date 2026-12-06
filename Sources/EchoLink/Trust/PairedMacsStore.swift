@@ -96,6 +96,17 @@ public actor PairedMacsStore {
     try change { $0.stopOpening(key) }
   }
 
+  /// The Mac with this key now goes by `name`, as one renamed in Echo there says when it comes back; saves the list.
+  /// A Mac no longer paired stays unpaired.
+  ///
+  /// - Parameters:
+  ///   - key: Its key's hash.
+  ///   - name: Its name now.
+  /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved; nothing changes then.
+  public func rename(_ key: KeyHash, to name: String) throws(LinkError) {
+    try change { $0.rename(key, to: name) }
+  }
+
   private func change(_ apply: (inout PairedMacs) -> Void) throws(LinkError) {
     guard refresh() else {
       throw .pairedMacsUnsaved

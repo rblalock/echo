@@ -1,4 +1,4 @@
-/// What the menu bar, Setup, Settings, the prompt and the banner ask of the app.
+/// What the menu bar, Setup, Settings, the main window, the prompt and the banner ask of the app.
 enum EchoAction: Equatable {
   /// Turns sharing on or off.
   case share(Bool)
@@ -16,6 +16,10 @@ enum EchoAction: Equatable {
   case forget(id: String)
   /// This Mac no longer opens a Mac as paired, by its row's id.
   case forgetOpened(id: String)
+  /// Keeps the name and icon chosen for one of the other Macs, by its ``ListedMac/choiceID``.
+  case keepLook(MacLook, id: String)
+  /// Keeps the name and icon chosen for this Mac, which the other Macs are told from their next connection.
+  case keepThisMacLook(MacLook)
   /// The person read that the Macs paired before must pair again, and put it away.
   case pairAgainSeen
 }

@@ -11,12 +11,14 @@ final class GuardNoteController {
   private let fade: CardFade
   private var shownAt: ContinuousClock.Instant?
   private var hold: Task<Void, Never>?
+  private let name: () -> String
 
   /// Creates the note, hidden.
   ///
-  /// - Parameter name: This Mac's name, as other Macs see it.
-  init(name: String) {
-    hosting = CardHostingView(rootView: GuardNoteView(state: GuardNotePresenter.note(thisMac: name)))
+  /// - Parameter name: This Mac's name, as other Macs see it, read as the note shows, as the person may rename it.
+  init(name: @escaping () -> String) {
+    self.name = name
+    hosting = CardHostingView(rootView: GuardNoteView(state: GuardNotePresenter.note(thisMac: name())))
     hosting.sizingOptions = [.intrinsicContentSize]
     window = CardWindow(content: hosting, keyboard: .never)
     window.ignoresMouseEvents = true
@@ -35,6 +37,7 @@ final class GuardNoteController {
     else {
       return
     }
+    hosting.rootView = GuardNoteView(state: GuardNotePresenter.note(thisMac: name()))
     let point = GuardNotePresenter.screenPoint(location, mainHeight: main.frame.height)
     // The note lets clicks through, so the window clicked can be the one under it.
     var number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)

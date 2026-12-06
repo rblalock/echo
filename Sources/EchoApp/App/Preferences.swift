@@ -16,6 +16,7 @@ final class Preferences {
     static let guideMark = "guideMark"
     static let sidebarHidden = "sidebarHidden"
     static let lastOpened = "lastOpened"
+    static let looks = "macLooks"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
@@ -72,6 +73,17 @@ final class Preferences {
     didSet { defaults.set(lastOpened.mapValues(\.timeIntervalSinceReferenceDate), forKey: Key.lastOpened) }
   }
 
+  /// The names and icons the person chose for this Mac and the others.
+  var looks: MacLooks {
+    didSet {
+      // Looks that can't be written leave the ones last kept for the next launch; those chosen show meanwhile.
+      let encoder = JSONEncoder()
+      if let written = try? encoder.encode(looks) {
+        defaults.set(written, forKey: Key.looks)
+      }
+    }
+  }
+
   /// Where the permission guide was, so it is picked up after Echo reopens; nil when no guide runs.
   var guideMark: GuideMark? {
     didSet {
@@ -105,6 +117,10 @@ final class Preferences {
     sidebarHidden = defaults.bool(forKey: Key.sidebarHidden)
     let opened = defaults.dictionary(forKey: Key.lastOpened) as? [String: Double] ?? [:]
     lastOpened = opened.mapValues(Date.init(timeIntervalSinceReferenceDate:))
+    // Looks from another version that no longer read are dropped: each Mac shows its own name and icon again.
+    let looksRead = defaults.data(forKey: Key.looks)
+      .flatMap { try? decoder.decode(MacLooks.self, from: $0) }
+    looks = looksRead ?? MacLooks()
     asked = Set(Permission.allCases.filter { defaults.bool(forKey: Key.asked + $0.rawValue) })
     // A mark from another version that no longer reads is dropped, as an old one is.
     guideMark = defaults.data(forKey: Key.guideMark)

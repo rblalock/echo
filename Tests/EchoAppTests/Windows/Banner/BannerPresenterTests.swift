@@ -1,4 +1,5 @@
 import EchoHost
+import EchoLink
 import EchoUI
 import Foundation
 import Testing
@@ -20,6 +21,17 @@ struct BannerPresenterTests {
     #expect(controls?.detail == BannerWords.controlling(since: time))
     host.viewerMayControl = false
     #expect(BannerPresenter.banner(host, since: since)?.detail == BannerWords.watching(since: time))
+  }
+
+  @Test("the banner names the Mac as chosen for its key")
+  func chosenName() {
+    let key = KeyHash(bytes: Data("work".utf8))
+    var looks = MacLooks()
+    looks.keep(MacLook(name: "Desk"), for: ListedMac.choiceID(key: key))
+    var host = HostState()
+    host.viewer = "work"
+    host.viewerKey = key
+    #expect(BannerPresenter.banner(host, since: .now, looks: looks)?.title == BannerWords.connected("Desk"))
   }
 
   @Test("the banner names what arrived or was sent, one then a count, and shows again for each transfer")
