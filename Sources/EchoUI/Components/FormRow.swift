@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One row of a ``FormGroup``: a tile, a name with one line under it, and a control at the end.
+/// One row of a ``FormGroup``: a tile, a name with one line under it, and a control at the end, in the group's look.
 struct FormRow<Trailing: View>: View {
   var symbol: String?
   let title: String
@@ -10,24 +10,25 @@ struct FormRow<Trailing: View>: View {
   /// A rarer fix, quieter still, under the line.
   var hint: String?
   @ViewBuilder let trailing: Trailing
+  @Environment(\.formLook) private var look
 
   var body: some View {
-    HStack(spacing: Spacing.m) {
+    HStack(spacing: FormLook.rowGap) {
       if let symbol {
-        Tile(symbol: symbol, side: ControlLayout.tile, iconSize: ControlLayout.formTileIcon, shape: .square)
+        Tile(symbol: symbol, side: look.tile, iconSize: ControlLayout.formTileIcon, shape: look.tileShape)
       }
-      VStack(alignment: .leading, spacing: Typography.lineGap) {
+      VStack(alignment: .leading, spacing: look.detailGap) {
         Text(title)
           .font(Typography.name)
         if let detail {
           Text(detail)
-            .font(Typography.caption)
+            .font(look.detail)
             .foregroundStyle(detailIsWarning ? HierarchicalShapeStyle.primary : .secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
         if let hint {
           Text(hint)
-            .font(Typography.caption)
+            .font(look.detail)
             .foregroundStyle(.tertiary)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -35,23 +36,28 @@ struct FormRow<Trailing: View>: View {
       Spacer(minLength: Spacing.s)
       trailing
     }
-    .padding(.horizontal, Spacing.l)
-    .padding(.vertical, Spacing.m)
-    .frame(minHeight: ControlLayout.rowHeight)
+    .padding(look.rowInset)
+    .frame(minHeight: look.rowHeight)
     .accessibilityElement(children: .contain)
   }
 }
 
 #if DEBUG
-  #Preview("With a tile and a switch") {
+  #Preview("With a tile and a switch, on the window and on the card") {
     @Previewable @State var on = true
     let share = PreviewStates.setup.share
-    FormRow(symbol: PreviewStates.setup.shareSymbol, title: share.title, detail: share.detail) {
-      Toggle(share.title, isOn: $on)
-        .labelsHidden()
-        .toggleStyle(.switch)
+    VStack(spacing: 0) {
+      ForEach([FormLook.window, .card], id: \.self) { look in
+        FormRow(symbol: PreviewStates.setup.shareSymbol, title: share.title, detail: share.detail) {
+          Toggle(share.title, isOn: $on)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+        }
+        .environment(\.formLook, look)
+        .frame(width: SettingsLayout.setupWidth)
+      }
     }
-    .frame(width: SettingsLayout.setupWidth)
   }
 
   #Preview("Off, with a hint") {

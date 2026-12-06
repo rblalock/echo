@@ -31,12 +31,8 @@ public struct SidebarState: Equatable, Sendable {
   public var rename: String
   /// "Edit Name and Icon…", in a row's menu.
   public var editLook: String
-  /// "Show Sidebar".
-  public var showSidebar: String
-  /// "Hide Sidebar".
-  public var hideSidebar: String
-  /// The toggle's shortcut, as written: "⌃⌘S".
-  public var sidebarKeys: String
+  /// The toggle's words.
+  public var toggle: SidebarToggleState
 
   /// Creates the state.
   public init(
@@ -54,9 +50,7 @@ public struct SidebarState: Equatable, Sendable {
     editor: MacEditorState?,
     rename: String,
     editLook: String,
-    showSidebar: String,
-    hideSidebar: String,
-    sidebarKeys: String
+    toggle: SidebarToggleState
   ) {
     self.mode = mode
     self.overlay = overlay
@@ -72,9 +66,7 @@ public struct SidebarState: Equatable, Sendable {
     self.editor = editor
     self.rename = rename
     self.editLook = editLook
-    self.showSidebar = showSidebar
-    self.hideSidebar = hideSidebar
-    self.sidebarKeys = sidebarKeys
+    self.toggle = toggle
   }
 
   /// The sidebar as it stands beside the card: while it shows over the card the editor is that copy's alone, so a Mac's
@@ -85,21 +77,5 @@ public struct SidebarState: Equatable, Sendable {
       beside.editor = nil
     }
     return beside
-  }
-
-  /// What the toggle says it does: show the sidebar while it is away, else hide it.
-  ///
-  /// - Parameter shown: Whether the sidebar shows now, beside the card or over it.
-  /// - Returns: The toggle's name.
-  public func toggleName(shown: Bool) -> String {
-    shown ? hideSidebar : showSidebar
-  }
-
-  /// The toggle's name with its shortcut, as the pointer resting on it shows.
-  ///
-  /// - Parameter shown: Whether the sidebar shows now.
-  /// - Returns: The help.
-  public func toggleHelp(shown: Bool) -> String {
-    "\(toggleName(shown: shown)) (\(sidebarKeys))"
   }
 }

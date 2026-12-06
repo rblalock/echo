@@ -22,12 +22,18 @@ public struct MainView<Picture: View>: View {
   /// The view's content.
   public var body: some View {
     SidebarSplit(
-      sidebar: state.sidebar,
+      mode: state.sidebar.mode,
+      overlay: state.sidebar.overlay,
       layout: state.layout,
       chromeShare: state.chromeShare,
       windowButtons: state.windowButtons,
-      send: send
-    ) { slide in
+      toggleWords: state.sidebar.toggle,
+      toggle: { send(.toggleSidebar) },
+      dismissOverlay: { send(.dismissSidebarOverlay) }
+    ) { overCard in
+      // Shown over the card, the editor is that copy's alone (``SidebarState/besideCard``).
+      Sidebar(state: overCard ? state.sidebar : state.sidebar.besideCard, send: send)
+    } card: { slide in
       Card(state: state, slide: slide, send: send, picture: picture)
     }
     .background(Palette.groundRecessed)

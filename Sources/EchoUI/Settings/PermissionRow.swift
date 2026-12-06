@@ -20,7 +20,7 @@ struct PermissionRow: View {
 
 #if DEBUG
   #Preview("Each state") {
-    FormGroup(separator: SettingsLayout.setupSeparator) {
+    FormGroup {
       PermissionRow(row: PreviewStates.screenRecording) { _ in }
       PermissionRow(row: PreviewStates.accessibility) { _ in }
       PermissionRow(row: PreviewStates.permission(.reopen("Reopen", allow: "Allow…"))) { _ in }
@@ -30,14 +30,14 @@ struct PermissionRow: View {
     .frame(width: SettingsLayout.setupWidth)
   }
 
-  #Preview("Turned down, with the hint, dark") {
-    FormGroup(separator: SettingsLayout.setupSeparator) {
+  #Preview("Turned down, with the hint, on the card, dark") {
+    FormGroup(look: .card) {
       PermissionRow(row: PreviewStates.screenRecordingTurnedDown) { _ in }
       PermissionRow(row: PreviewStates.accessibilityTurnedDown) { _ in }
     }
     .padding()
     .frame(width: SettingsLayout.setupWidth)
-    .background(Palette.window)
+    .background(Palette.card)
     .preferredColorScheme(.dark)
   }
 #endif

@@ -59,20 +59,11 @@ struct Card<Picture: View>: View {
           .transition(PageEntrance.arriving(reduceMotion: reduceMotion, leaving: Motion.strong(Motion.cardOut)))
       }
     }
-    .background {
-      shape
-        .fill(state.isOnStage ? Palette.cardOnStage : Palette.card)
-        .animation(reduceMotion ? Motion.reduced : Motion.cardGround, value: state.isOnStage)
-    }
-    .overlay {
-      shape
-        .strokeBorder(
-          state.isOnStage ? Palette.cardStrokeOnStage : Palette.cardStroke,
-          lineWidth: ControlLayout.hairline
-        )
-        .opacity(takesScreen ? 0 : state.chromeShare)
-        .allowsHitTesting(false)
-    }
+    .cardFace(
+      isOnStage: state.isOnStage,
+      radius: chrome(WindowChrome.cardRadius),
+      edge: takesScreen ? 0 : state.chromeShare
+    )
   }
 
   // The picture, framed at its room; it fades in as the sidebar slides away, never zooming, and goes as a message

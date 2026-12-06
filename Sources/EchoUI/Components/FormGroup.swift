@@ -1,19 +1,20 @@
 import SwiftUI
 
-/// Rows on a rounded card with thin lines between them, as in Setup and Settings.
+/// Rows on a rounded group with thin lines between them, as in Setup and Settings, drawn in its look (``FormLook``).
 struct FormGroup<Content: View>: View {
   var title: String?
   var footnote: String?
-  /// Where the lines between rows start and end: under the text, past the tile, as in System Settings.
-  var separator = EdgeInsets(top: 0, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
+  var look = FormLook.window
   @ViewBuilder let content: Content
 
   var body: some View {
     VStack(alignment: .leading, spacing: Spacing.s) {
       if let title {
         Text(title)
-          .font(Typography.headline)
+          .font(look.title)
+          .foregroundStyle(look.titleStyle)
           .padding(.leading, Spacing.xs)
+          .accessibilityAddTraits(.isHeader)
       }
       VStack(spacing: 0) {
         Group(subviews: content) { rows in
@@ -22,14 +23,15 @@ struct FormGroup<Content: View>: View {
           ForEach(rows) { row in
             if row.id != rows.first?.id {
               Divider()
-                .padding(.leading, separator.leading)
-                .padding(.trailing, separator.trailing)
+                .padding(.leading, look.separator.leading)
+                .padding(.trailing, look.separator.trailing)
             }
             row
           }
         }
       }
-      .background(Palette.group, in: RoundedRectangle(cornerRadius: Radius.group))
+      .environment(\.formLook, look)
+      .background(look.ground, in: RoundedRectangle(cornerRadius: Radius.group))
       .overlay {
         RoundedRectangle(cornerRadius: Radius.group)
           .strokeBorder(Palette.groupStroke, lineWidth: ControlLayout.hairline)
@@ -39,6 +41,7 @@ struct FormGroup<Content: View>: View {
           .font(Typography.caption)
           .lineSpacing(Typography.captionLeading)
           .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
           .padding(.horizontal, Spacing.xs)
       }
     }
@@ -46,13 +49,22 @@ struct FormGroup<Content: View>: View {
 }
 
 #if DEBUG
-  #Preview("Two rows, with a title and a footnote") {
-    let settings = PreviewStates.settings
-    FormGroup(title: settings.newMacsTitle, footnote: settings.rememberedFootnote) {
-      FormRow(title: settings.share.title, detail: settings.share.detail) {}
-      FormRow(title: settings.openAtLogin.title, detail: settings.openAtLogin.detail) {}
+  #Preview("On the window and on the card, with a title and a footnote") {
+    let sharing = PreviewStates.settingsSharing
+    HStack(spacing: 0) {
+      ForEach([FormLook.window, .card], id: \.self) { look in
+        FormGroup(title: sharing.sharingTitle, footnote: PreviewStates.settingsMacs.allowed.footnote, look: look) {
+          FormRow(symbol: sharing.share.symbol, title: sharing.share.title, detail: sharing.share.detail) {}
+          FormRow(
+            symbol: sharing.openAtLogin.symbol,
+            title: sharing.openAtLogin.title,
+            detail: sharing.openAtLogin.detail
+          ) {}
+        }
+        .padding()
+        .frame(width: SettingsLayout.setupWidth)
+        .background(look == .window ? Palette.window : Palette.card)
+      }
     }
-    .padding()
-    .frame(width: SettingsLayout.setupWidth)
   }
 #endif

@@ -51,5 +51,5 @@ enum Typography {
   /// The gap between a name and the line under it.
   static let lineGap: CGFloat = 1
   /// The app's name in About.
-  static let aboutTitle = Font.system(size: 20, weight: .semibold)
+  static let aboutTitle = Font.system(size: 20, weight: .bold)
 }

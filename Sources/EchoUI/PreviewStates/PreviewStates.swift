@@ -322,81 +322,6 @@
       done: "Done"
     )
 
-    static let settings = SettingsState(
-      paneTitles: [.sharing: "Sharing", .macs: "Macs", .picture: "Picture", .keyboard: "Keyboard", .about: "About"],
-      share: SwitchRowState(title: "Share this Mac", detail: "Your approved Macs can see and use it.", isOn: true),
-      shareProblem: nil,
-      name: "MacBook Pro",
-      nameSymbol: "laptopcomputer",
-      nameDetail: "Other Macs see this name.",
-      editName: "Edit…",
-      editor: nil,
-      newMacsTitle: "New Macs can",
-      newMacsDetail: "Each new Mac still asks you first.",
-      watchAndControl: "Watch and control",
-      onlyWatch: "Only watch",
-      newMacsControl: true,
-      permissions: [screenRecording, accessibility],
-      openAtLogin: SwitchRowState(title: "Open at login", detail: "Keeps Echo ready in the menu bar.", isOn: true),
-      openAtLoginProblem: nil,
-      remembered: [
-        RememberedMac(
-          id: "a",
-          name: "Maya's iMac",
-          detail: "Can control",
-          symbol: "display",
-          forgetQuestion: "Forget Maya's iMac?",
-          forgetDetail: "It has to ask again, and be allowed here, before it opens this Mac.",
-          forgetEvent: .forget("a")
-        )
-      ],
-      rememberedEmpty: "None yet. A Mac you allow from the prompt is listed here.",
-      rememberedFootnote: "These Macs open this one without asking. Forget one and it has to ask again.",
-      forget: "Forget",
-      opened: [
-        RememberedMac(
-          id: "c",
-          name: "Studio",
-          detail: "studio.tail1234.ts.net",
-          symbol: "macstudio",
-          forgetQuestion: "Forget Studio?",
-          forgetDetail:
-            "If Echo was installed again there, opening it pairs again with a code. Otherwise forget this Mac there too.",
-          forgetEvent: .forgetOpened("c")
-        )
-      ],
-      openedTitle: "Opened from this Mac",
-      openedEmpty: "None yet.",
-      openedFootnote:
-        "This Mac opens these as paired. Forget one whose Echo was installed again, then open it to pair again.",
-      others: [RememberedMac(id: "b", name: "Work MacBook", detail: "Sharing", symbol: "laptopcomputer")],
-      othersTitle: "Other Macs",
-      rememberedTitle: "Allowed to open this Mac",
-      othersEmpty: "None found. Echo looks on Tailscale and your local network.",
-      showStats: SwitchRowState(
-        title: "Show stats",
-        detail: "Delay, frames, size and data over the picture.",
-        isOn: false
-      ),
-      systemShortcuts: SwitchRowState(
-        title: "Send system shortcuts",
-        detail: "⌘Space, ⌘Tab and Mission Control go to the other Mac.",
-        isOn: true
-      ),
-      takeControl: ShortcutRowState(
-        title: "Take or give back control",
-        detail: nil,
-        keys: "⌘ Esc",
-        isRecording: false,
-        recordLabel: "Change the control shortcut",
-        reset: nil
-      ),
-      keyboardFootnote: "Sending system shortcuts needs Accessibility on this Mac. It is on.",
-      appName: "Echo",
-      version: "Version 1.0 (1)",
-      aboutNote: "Your screen goes straight from Mac to Mac.\nEcho has no account and no servers."
-    )
-
     static let approval = ApprovalState(
       title: "Maya's iMac wants to use this Mac",
       message: "Allow it only if you are expecting it.",
@@ -567,40 +492,6 @@
       state.shareProblem = cantListen
       state.permissions = [screenRecordingTurnedDown, accessibilityTurnedDown]
       state.status = "Left to do: allow Screen & System Audio Recording and Accessibility."
-      return state
-    }()
-
-    /// Settings with both permissions turned down.
-    /// Settings recording another control shortcut, after one macOS keeps was typed.
-    static let settingsRecording: SettingsState = {
-      var state = settings
-      state.takeControl.detail = "macOS keeps ⌘Tab for itself."
-      state.takeControl.keys = "Type a shortcut"
-      state.takeControl.isRecording = true
-      return state
-    }()
-
-    /// Settings with another control shortcut chosen.
-    static let settingsOwnShortcut: SettingsState = {
-      var state = settings
-      state.takeControl.keys = "⌃⌥ C"
-      state.takeControl.reset = "Use ⌘Esc"
-      return state
-    }()
-
-    static let settingsTurnedDown: SettingsState = {
-      var state = settings
-      state.permissions = [screenRecordingTurnedDown, accessibilityTurnedDown]
-      return state
-    }()
-
-    /// Settings when sharing couldn't start and Open at login didn't change.
-    static let settingsWarnings: SettingsState = {
-      var state = settings
-      state.share.isOn = false
-      state.shareProblem = cantListen
-      state.openAtLogin.isOn = false
-      state.openAtLoginProblem = openAtLoginProblem
       return state
     }()
 

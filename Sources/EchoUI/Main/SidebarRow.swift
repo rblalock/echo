@@ -1,14 +1,26 @@
 import SwiftUI
 
-/// One of the sidebar's rows as a button on its capsule, selected while its page shows. VoiceOver reads its words as
-/// the button's, and says whether it is selected.
+/// One of a sidebar's rows as a button on its capsule, selected while its page shows: the main window's, or Settings'
+/// at a height and inset of their own. VoiceOver reads its words as the button's, and says whether it is selected.
 struct SidebarRow<Content: View>: View {
   let isSelected: Bool
+  /// The row's height.
+  let height: CGFloat
+  /// Its content's inset inside the capsule.
+  let inset: CGFloat
   let choose: () -> Void
   let content: Content
 
-  init(isSelected: Bool, choose: @escaping () -> Void, @ViewBuilder content: () -> Content) {
+  init(
+    isSelected: Bool,
+    height: CGFloat = MainLayout.rowHeight,
+    inset: CGFloat = MainLayout.rowInset,
+    choose: @escaping () -> Void,
+    @ViewBuilder content: () -> Content
+  ) {
     self.isSelected = isSelected
+    self.height = height
+    self.inset = inset
     self.choose = choose
     self.content = content()
   }
@@ -17,8 +29,8 @@ struct SidebarRow<Content: View>: View {
     Button(action: choose) {
       content
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, MainLayout.rowInset)
-        .frame(height: MainLayout.rowHeight)
+        .padding(.horizontal, inset)
+        .frame(height: height)
     }
     .buttonStyle(PillRowStyle(isSelected: isSelected))
     .accessibilityAddTraits(isSelected ? .isSelected : [])

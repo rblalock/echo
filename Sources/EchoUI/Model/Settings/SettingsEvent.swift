@@ -1,5 +1,9 @@
 /// What the person does in Setup or Settings.
 public enum SettingsEvent: Equatable, Sendable {
+  /// Turns Settings to a section.
+  case choose(SettingsSection)
+  /// Hides or shows Settings' sidebar.
+  case toggleSidebar
   /// Turns Share this Mac on or off.
   case share(Bool)
   /// Whether a new Mac may control this one, as the prompt starts.

@@ -20,13 +20,6 @@
       return editor
     }
 
-    /// Settings with the editor of this Mac's name and icon open.
-    static var settingsEditingThisMac: SettingsState {
-      var state = settings
-      state.editor = editorOwnName
-      return state
-    }
-
     private static let otherNote = "Only this Mac uses this name."
     private static let thisMacNote = "Other Macs see this name."
 

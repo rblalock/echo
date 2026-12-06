@@ -69,7 +69,7 @@ public struct SetupView: View {
         EdgeInsets(top: SettingsLayout.heroTop, leading: Spacing.xxxl, bottom: Spacing.xxl, trailing: Spacing.xxxl)
       )
       VStack(alignment: .leading, spacing: Spacing.xl) {
-        FormGroup(title: state.thisMacTitle, separator: SettingsLayout.setupSeparator) {
+        FormGroup(title: state.thisMacTitle) {
           FormRow(symbol: state.shareSymbol, title: state.share.title, detail: state.share.detail) {
             Toggle(state.share.title, isOn: Binding(get: { state.share.isOn }, set: { send(.share($0)) }))
               .toggleStyle(.switch)
@@ -77,7 +77,7 @@ public struct SetupView: View {
               .labelsHidden()
           }
           if let problem = state.shareProblem {
-            WarningRow(row: problem, send: send, tiled: true)
+            WarningRow(row: problem, send: send)
               .transition(.opacity)
           }
           ForEach(state.permissions) { permission in
@@ -88,8 +88,7 @@ public struct SetupView: View {
         // Rows come and go with sharing in one soft step, as the window grows to them.
         .animation(Motion.strong(Motion.crossFade), value: state.permissions)
         .animation(Motion.strong(Motion.crossFade), value: state.shareProblem)
-        FormGroup(title: state.findingTitle, footnote: state.findingFootnote, separator: SettingsLayout.setupSeparator)
-        {
+        FormGroup(title: state.findingTitle, footnote: state.findingFootnote) {
           finder(state.tailscale)
           finder(state.network)
         }

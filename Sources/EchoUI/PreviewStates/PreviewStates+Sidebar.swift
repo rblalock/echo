@@ -84,6 +84,8 @@
       macs[3],
     ]
 
+    static let sidebarToggle = SidebarToggleState(show: "Show Sidebar", hide: "Hide Sidebar", keys: "⌃⌘S")
+
     static let sidebarHome = SidebarState(
       mode: .shown,
       overlay: false,
@@ -99,9 +101,7 @@
       editor: nil,
       rename: "Rename",
       editLook: "Edit Name and Icon…",
-      showSidebar: "Show Sidebar",
-      hideSidebar: "Hide Sidebar",
-      sidebarKeys: "⌃⌘S"
+      toggle: sidebarToggle
     )
 
     /// isswork renamed in place in its row.

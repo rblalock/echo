@@ -22,7 +22,9 @@ public struct FullScreenBar: View {
   /// The view's content.
   public var body: some View {
     HStack(spacing: .zero) {
-      SidebarToggle(state: state.sidebar, shown: state.sidebar.overlay, onStage: true, send: send)
+      SidebarToggle(words: state.sidebar.toggle, shown: state.sidebar.overlay, onStage: true) {
+        send(.toggleSidebar)
+      }
       CardHeader(header: state.header, leading: MainLayout.toggleClearance, hold: .zero, onStage: true, send: send)
     }
     .frame(maxHeight: .infinity, alignment: .top)
