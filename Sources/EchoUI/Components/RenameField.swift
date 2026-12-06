@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// A name changed where it shows, as Finder renames: it takes the keys as it appears, with the name selected; Return
-/// keeps it, Esc puts it back, and clicking elsewhere keeps it. Its faint ground says the name is being changed,
-/// without moving the name. Its owner ignores a keep or a put-back after the first: the field going away also loses the
-/// keys.
+/// keeps it, Esc puts it back, and clicking elsewhere keeps it. The words stay where the name was, in the same font,
+/// in a small field that hugs them and grows as they do, up to the row's room. Its owner ignores a keep or a put-back
+/// after the first: the field going away also loses the keys.
 struct RenameField: View {
   let text: String
   /// The Mac's own name, shown while the field is empty.
@@ -16,21 +16,33 @@ struct RenameField: View {
   @FocusState private var focused: Bool
 
   var body: some View {
-    TextField(label, text: Binding(get: { text }, set: { change($0) }), prompt: Text(placeholder))
-      .textFieldStyle(.plain)
+    // The words, unseen, give the field its width, cut to the row's room as a name in it would be.
+    Text(shown)
       .font(Typography.name)
-      .padding(.horizontal, EditorLayout.renameInset)
-      .background(Palette.fill, in: RoundedRectangle(cornerRadius: Radius.tile))
-      .padding(.horizontal, -EditorLayout.renameInset)
-      .focused($focused)
-      .onSubmit(save)
-      .onExitCommand(perform: cancel)
+      .lineLimit(1)
+      .hidden()
+      .overlay(alignment: .leading) {
+        TextField(label, text: Binding(get: { text }, set: { change($0) }), prompt: Text(placeholder))
+          .textFieldStyle(.plain)
+          .font(Typography.name)
+          .focused($focused)
+          .onSubmit(save)
+          .onExitCommand(perform: cancel)
+      }
+      .padding(EditorLayout.renameInset)
+      .background(FieldGround())
+      .padding(-EditorLayout.renameInset)
       .onAppear { focused = true }
       .onChange(of: focused) {
         if !focused {
           save()
         }
       }
+  }
+
+  // What the field holds, or the Mac's own name while it is empty.
+  private var shown: String {
+    text.isEmpty ? placeholder : text
   }
 }
 

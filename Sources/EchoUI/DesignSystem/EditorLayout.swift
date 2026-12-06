@@ -16,8 +16,9 @@ enum EditorLayout {
   /// Every icon and the gaps between them in one row, with the popover's padding on both sides.
   static let width = choice * icons + choiceGap * (icons - 1) + padding * 2
   private static let icons = CGFloat(MacIcon.allCases.count)
-  /// How far a name changed in place has its ground beyond its words.
-  static let renameInset = Spacing.xs
+  /// How far a name changed in place has its field beyond its words, across and up and down: drawn out from the words,
+  /// so they stay where the name was.
+  static let renameInset = EdgeInsets(top: Spacing.xxs, leading: Spacing.xs, bottom: Spacing.xxs, trailing: Spacing.xs)
   /// Above the buttons, so they stand apart from the icons.
   static let buttonsGap = Spacing.xs
 }

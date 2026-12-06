@@ -7,7 +7,7 @@ enum Palette {
   static let fill = adaptive(light: .black.withAlphaComponent(0.065), dark: .white.withAlphaComponent(0.09))
   /// A row or button while pressed.
   static let fillPressed = adaptive(light: .black.withAlphaComponent(0.1), dark: .white.withAlphaComponent(0.13))
-  /// A plain button's outline, strong enough to show on a white group.
+  /// A plain button's outline, and a name's field's, strong enough to show on a white group.
   static let controlStroke = adaptive(
     light: .black.withAlphaComponent(0.11),
     dark: .white.withAlphaComponent(0.08)
@@ -21,7 +21,7 @@ enum Palette {
     light: .black.withAlphaComponent(0.065),
     dark: .white.withAlphaComponent(0.06)
   )
-  /// A selected segment.
+  /// A selected segment, and a name's field.
   static let segment = adaptive(light: .white, dark: .white.withAlphaComponent(0.17))
   /// The person using this Mac, in the panel; and the one thing to do on glass.
   static let accentSoft = adaptive(

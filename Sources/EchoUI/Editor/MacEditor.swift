@@ -30,7 +30,7 @@ struct MacEditor: View {
         .font(Typography.name)
         .padding(.horizontal, Spacing.s)
         .frame(height: ControlLayout.largeButton)
-        .background(Palette.fill, in: RoundedRectangle(cornerRadius: Radius.tile))
+        .background(FieldGround())
         .multilineTextAlignment(.center)
         .focused($nameFocused)
         .accessibilityHint(editor.placeholder)
