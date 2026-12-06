@@ -153,9 +153,9 @@ enum MainPresenter {
     }
   }
 
-  // A visit on the card: connecting with its rings, a message, or the picture with its controls and Disconnect in
-  // the header, whose full-screen button leaves full screen in it. For its first moments, before connecting shows, the
-  // Mac's page stays: nil.
+  // A visit on the card: connecting with its rings, a message, or the picture with its controls in the header, and
+  // Disconnect there once the Mac let this one in; its full-screen button leaves full screen in it. For its first
+  // moments, before connecting shows, the Mac's page stays: nil.
   private static func visitPage(_ visit: VisitShown, isFullScreen: Bool) -> (HeaderState, StageState)? {
     var chrome = visit.chrome
     ViewerPresenter.labelFullScreenButton(&chrome, isFullScreen: isFullScreen)

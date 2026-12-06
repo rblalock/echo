@@ -200,38 +200,55 @@ enum HostSession {
     }
   }
 
-  // The displays go first, and again whenever they change. A first listing that fails for a reason other than Screen
-  // Recording, which needs Echo reopened, is tried again every `recheck`, so the viewer gets them once it works.
+  // The displays go first, and again whenever they change. A listing with no display, or one that fails for a reason
+  // other than Screen Recording, which needs Echo reopened, is tried again every `recheck` until the viewer has a
+  // display to show, and the viewer is told again only when what it finds differs. macOS 26.2 lists no display while it
+  // sleeps, as with the lid closed, and a session begun then saw no change as it woke, so it never got its picture.
   private static func describe(
     _ capturing: Capturing,
     on link: Link,
     pause: @escaping @Sendable (Duration) async throws -> Void,
     told: @Sendable (Notice) async -> Void
   ) async throws(LinkError) {
-    while try await describeOnce(capturing, on: link, told: told) == .pictureFailed {
-      guard (try? await pause(recheck)) != nil else {
-        return
+    var changes = capturing.displayChanges.makeAsyncIterator()
+    repeat {
+      var said: Result<Displays, HostError>?
+      while true {
+        let listing = await Result(catching: capturing.displays)
+        if listing != said {
+          try await tell(listing, on: link, told: told)
+          said = listing
+        }
+        guard !settles(listing) else {
+          break
+        }
+        guard (try? await pause(recheck)) != nil else {
+          return
+        }
       }
-    }
-    for await _ in capturing.displayChanges {
-      _ = try await describeOnce(capturing, on: link, told: told)
+    } while await changes.next() != nil
+  }
+
+  // Sends the displays, or the notice of why they couldn't be listed.
+  private static func tell(
+    _ listing: Result<Displays, HostError>,
+    on link: Link,
+    told: @Sendable (Notice) async -> Void
+  ) async throws(LinkError) {
+    switch listing {
+    case .success(let displays):
+      try await link.control.send(.displays(displays))
+    case .failure(let error):
+      try await say(notice(for: error), on: link, told: told)
     }
   }
 
-  // Sends the displays, or the notice of why they couldn't be listed, which it returns.
-  private static func describeOnce(
-    _ capturing: Capturing,
-    on link: Link,
-    told: @Sendable (Notice) async -> Void
-  ) async throws(LinkError) -> Notice? {
-    switch await Result(catching: capturing.displays) {
-    case .success(let displays):
-      try await link.control.send(.displays(displays))
-      return nil
-    case .failure(let error):
-      let notice = notice(for: error)
-      try await say(notice, on: link, told: told)
-      return notice
+  // Whether a listing needs no other: a display to show, or Screen Recording off, which only the person here can
+  // change.
+  private static func settles(_ listing: Result<Displays, HostError>) -> Bool {
+    switch listing {
+    case .success(let displays): !displays.list.isEmpty
+    case .failure(let error): error == .screenRecordingOff
     }
   }
 

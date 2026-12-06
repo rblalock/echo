@@ -73,7 +73,18 @@ struct ViewerPresenterTests {
     let firstFrame = chrome(.connected(watching(drawn: false)), still: true)
     #expect(firstFrame.message?.title == ViewerWords.stillConnecting("work"))
     #expect(firstFrame.dot == .waiting)
-    #expect(firstFrame.trailing == nil)
+  }
+
+  @Test("once the Mac let this one in, Disconnect in the header is the way out while its picture is still to come")
+  func disconnectWhileInWithoutPicture() {
+    let paused = ViewerPresenter.shown(.connected(watching(display: false)), paused: watching(display: false))
+    for phase in [.connected(watching(display: false)), paused] {
+      let state = chrome(phase)
+      #expect(!state.hasPicture)
+      #expect(state.trailing == ViewerWords.disconnect)
+      #expect(state.message?.isBusy == true)
+      #expect(state.message?.secondary == nil)
+    }
   }
 
   @Test("the code check shows the code grouped, under This Mac shows, with They Don't Match beside They Match")

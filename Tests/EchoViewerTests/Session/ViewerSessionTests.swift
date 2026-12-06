@@ -353,6 +353,42 @@ struct ViewerSessionTests {
     closeStandby()
   }
 
+  @Test("cancelled once in, the session ends as closed here and lets its link go rather than keeping it")
+  func cancelledOnceIn() async throws {
+    let quieted = Mutex(0)
+    let (viewer, host, close) = Link.memoryPair(
+      viewer: viewerKey,
+      host: hostKey,
+      quiet: { quieted.withLock { $0 += 1 } }
+    )
+    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    try await store.remember(PairedMac(name: "work", address: "work", key: hostKey, mayConnectHere: false))
+    let isIn = Mutex(false)
+    let session = try makeSession(
+      store: store,
+      dial: { _, _, _, _, _ in viewer },
+      report: { state in
+        if case .connected = state {
+          isIn.withLock { $0 = true }
+        }
+      }
+    )
+    let visit = Task { await session.connect(to: "work", called: "work", expecting: hostKey) { _ in true } }
+    guard case .hello = try await host.control.receive() else {
+      Issue.record("no hello")
+      return
+    }
+    try await host.control.send(.welcome(Welcome(name: "work", paired: true)))
+    await eventually { isIn.withLock { $0 } }
+    visit.cancel()
+    guard case .ended(.closed, inFor: .some) = await visit.value else {
+      Issue.record("not ended as closed")
+      return
+    }
+    #expect(quieted.withLock { $0 } == 0)
+    close()
+  }
+
   private func makeSession(
     clock: ManualClock = ManualClock(),
     store: PairedMacsStore? = nil,

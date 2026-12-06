@@ -77,7 +77,7 @@ enum ViewerPresenter {
       state.status = ViewerWords.connectingState
       state.dot = .waiting
       state.trailing = nil
-      state.message = connectingShown ? connecting(name, still: stillWaiting) : nil
+      state.message = connectingShown ? connecting(name, still: stillWaiting, cancel: true) : nil
     case .waiting(let code, let matched):
       state.status = ViewerWords.waitingState
       state.dot = .waiting
@@ -365,12 +365,13 @@ enum ViewerPresenter {
       return
     }
     // Until a frame is drawn, the stage stays as it was: the Mac's page for a quick connect, Connecting once it has
-    // taken a moment, so nothing flashes between the two or fades in before there is a picture to show.
+    // taken a moment, so nothing flashes between the two or fades in before there is a picture to show. The Mac let
+    // this one in, so Disconnect keeps its place in the header, the one way out: the picture may wait on that Mac
+    // until the person disconnects, as while its display sleeps.
     guard watching.display != nil, watching.pictureShown, !watching.retrying else {
       state.status = ViewerWords.connectingState
       state.dot = .waiting
-      state.trailing = nil
-      state.message = connectingShown || watching.retrying ? connecting(name, still: stillWaiting) : nil
+      state.message = connectingShown || watching.retrying ? connecting(name, still: stillWaiting, cancel: false) : nil
       return
     }
     state.hasPicture = true
@@ -392,12 +393,14 @@ enum ViewerPresenter {
     }
   }
 
-  private static func connecting(_ name: String, still: Bool) -> ViewerMessage {
+  // Connecting, with Cancel under its words only until the Mac lets this one in, when Disconnect in the header takes
+  // its place.
+  private static func connecting(_ name: String, still: Bool, cancel: Bool) -> ViewerMessage {
     ViewerMessage(
       isBusy: true,
       title: still ? ViewerWords.stillConnecting(name) : ViewerWords.connecting(name),
       body: still ? ViewerWords.awakeAndOnline(name) : ViewerWords.connectingBody,
-      secondary: ViewerAction(title: ViewerWords.cancel, event: .leave)
+      secondary: cancel ? ViewerAction(title: ViewerWords.cancel, event: .leave) : nil
     )
   }
 

@@ -29,6 +29,26 @@ struct DeadlineTests {
     held.withLock { $0?.resume() }
   }
 
+  @Test("cancelled, work that never stops fails at once as closed")
+  func cancelled() async {
+    // The work's wait, kept so it can end after the check: work that never stops, until the test lets it.
+    let held = Mutex<CheckedContinuation<Void, Never>?>(nil)
+    let dialling = Task { () -> Result<Int, LinkError> in
+      await Result { () async throws(LinkError) -> Int in
+        try await withDeadline(.seconds(5), failure: .unreachable("work"), pause: ManualClock.never) {
+          () async throws(LinkError) in
+          await withCheckedContinuation { wait in held.withLock { $0 = wait } }
+          return 1
+        }
+      }
+    }
+    await eventually { held.withLock { $0 != nil } }
+    dialling.cancel()
+    let outcome = await dialling.value
+    #expect(throws: LinkError.closed) { try outcome.get() }
+    held.withLock { $0?.resume() }
+  }
+
   @Test("work done in time returns its value")
   func inTime() async throws {
     let value = try await withDeadline(.seconds(5), failure: .closed, pause: ManualClock.never) {

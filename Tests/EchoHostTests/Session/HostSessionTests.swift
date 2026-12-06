@@ -718,4 +718,50 @@ struct HostSessionTests {
     _ = await session
     #expect(listed)
   }
+
+  @Test("a listing with no display, as while the display sleeps, is tried again until the viewer has one to show")
+  func listedUntilShown() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let screen = FakeScreen()
+    screen.emptyListings.withLock { $0 = 2 }
+    let clock = ManualClock()
+    async let session: Void? = try? HostSession.run(
+      host,
+      capturing: screen.capturing,
+      posting: FakeHands().posting,
+      mayControl: true,
+      pause: { try await clock.sleep(for: $0) },
+      ended: AsyncStream { _ in },
+      told: { _ in }
+    )
+    // Asleep at the start for two listings, then again after a change, as when the lid closes during a session: each
+    // time the display comes once the listing is tried again, a second on, and a try that finds the same says nothing.
+    // Its wait joins the probes' and Accessibility's.
+    var listings = [try await Self.listing(on: viewer)]
+    for _ in 0..<2 {
+      await eventually { clock.sleeping == 3 }
+      try #require(clock.sleeping == 3)
+      clock.advance(by: .seconds(1))
+    }
+    listings.append(try await Self.listing(on: viewer))
+    screen.emptyListings.withLock { $0 = 1 }
+    screen.displaysChanged()
+    listings.append(try await Self.listing(on: viewer))
+    await eventually { clock.sleeping == 3 }
+    try #require(clock.sleeping == 3)
+    clock.advance(by: .seconds(1))
+    listings.append(try await Self.listing(on: viewer))
+    #expect(listings == [0, 1, 0, 1])
+    close()
+    _ = await session
+  }
+
+  // The number of displays in the next listing the viewer gets.
+  private static func listing(on viewer: Link) async throws -> Int {
+    while true {
+      if case .displays(let displays) = try await viewer.control.receive() {
+        return displays.list.count
+      }
+    }
+  }
 }

@@ -20,6 +20,8 @@ final class FakeScreen: Sendable {
   private let keeps: Bool
   /// How many listings of the displays fail, as a busy capture service may, before they work.
   let failedListings = Mutex(0)
+  /// How many listings find no display, as while the display sleeps, before they find one.
+  let emptyListings = Mutex(0)
   private let output: AsyncStream<EncodedFrame>.Continuation
   private let frames: AsyncStream<EncodedFrame>
   private let notify: AsyncStream<Notice>.Continuation
@@ -44,12 +46,11 @@ final class FakeScreen: Sendable {
   var capturing: Capturing {
     Capturing(
       displays: { () throws(HostError) in
-        let fails = self.failedListings.withLock { left in
-          defer { left = max(0, left - 1) }
-          return left > 0
-        }
-        if fails {
+        if Self.spend(self.failedListings) {
           throw .captureFailed
+        }
+        if Self.spend(self.emptyListings) {
+          return Displays(firstOf: [])
         }
         return Displays(firstOf: [
           DisplayInfo(id: 1, name: "", pixelWidth: 3456, pixelHeight: 2234, pointWidth: 1728, pointHeight: 1117)
@@ -76,6 +77,14 @@ final class FakeScreen: Sendable {
       displayChanges: changes,
       keep: keeps ? keep : nil
     )
+  }
+
+  // Takes one of the listings a count holds back, if any are left.
+  private static func spend(_ left: borrowing Mutex<Int>) -> Bool {
+    left.withLock { left in
+      defer { left = max(0, left - 1) }
+      return left > 0
+    }
   }
 
   // The same screen kept for the next session, counted.
