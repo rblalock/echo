@@ -2,13 +2,54 @@ import Foundation
 
 /// Settings' and Setup's words.
 enum SettingsWords {
-  static let title = String(localized: "Settings", comment: "The Settings window's title")
-  static let sharing = String(localized: "Sharing", comment: "Settings pane")
-  static let macs = String(localized: "Macs", comment: "Settings pane")
+  static let title = String(localized: "Settings", comment: "The Settings window's title, first in its title band")
+  static let sections = String(localized: "Settings sections", comment: "Settings: VoiceOver's name for the sidebar")
+  static let sharing = String(localized: "Sharing", comment: "Settings section, and the group of its switches")
+  static let macs = String(localized: "Macs", comment: "Settings section")
   static let otherSharing = String(localized: "Sharing", comment: "Settings: another Mac found that is shared")
-  static let picture = String(localized: "Picture", comment: "Settings pane")
-  static let keyboard = String(localized: "Keyboard", comment: "Settings pane")
-  static let about = String(localized: "About", comment: "Settings pane")
+  static let picture = String(localized: "Picture", comment: "Settings section")
+  static let keyboard = String(localized: "Keyboard", comment: "Settings section")
+  static let about = String(localized: "About", comment: "Settings section")
+  static let sharingLead = String(
+    localized: "Who can see and use this Mac, and what Echo needs from macOS.",
+    comment: "Settings: under Sharing's title"
+  )
+  static let macsLead = String(
+    localized: "The Macs that open this one, and the ones it opens.",
+    comment: "Settings: under Macs' title"
+  )
+  static let pictureLead = String(
+    localized: "How the other Mac’s screen is shown here.",
+    comment: "Settings: under Picture's title"
+  )
+  static let keyboardLead = String(
+    localized: "Your shortcut for control, and which keys go across.",
+    comment: "Settings: under Keyboard's title"
+  )
+  static let thisMacSharing = String(localized: "Sharing", comment: "Settings sidebar: this Mac is shared")
+  static let thisMacNotShared = String(localized: "Not shared", comment: "Settings sidebar: this Mac is not shared")
+  static let nameDetail = String(
+    localized: "Your other Macs see this name and icon.",
+    comment: "Settings › Sharing: under this Mac's name"
+  )
+  static let permissions = String(localized: "Permissions", comment: "Settings › Sharing: the group of permissions")
+  static let whileWatching = String(localized: "While you watch", comment: "Settings › Picture: the group of rows")
+  static let whileControlling = String(
+    localized: "While you control",
+    comment: "Settings › Keyboard: the group of rows"
+  )
+  static let changeShortcut = String(
+    localized: "Change Shortcut…",
+    comment: "Settings › Keyboard: records another control shortcut"
+  )
+  static let cancel = String(
+    localized: "Cancel",
+    comment: "Settings › Keyboard: stops recording the control shortcut, keeping it as it was"
+  )
+
+  static func appVersion(_ version: String) -> String {
+    String(localized: "Echo \(version)", comment: "Settings: the app and its version, at the sidebar's foot")
+  }
   static let share = String(localized: "Share this Mac", comment: "Settings: the sharing switch")
   static let shareDetail = String(
     localized: "Your approved Macs can see and use it.",
@@ -127,18 +168,17 @@ enum SettingsWords {
     comment: "Settings: under Send system shortcuts"
   )
   static let takeControl = String(localized: "Take or give back control", comment: "Settings: the control shortcut")
-  static let recordShortcut = String(
-    localized: "Change the control shortcut",
-    comment: "Settings: VoiceOver's name for the control shortcut, which records another when clicked"
+  static let typeShortcut = String(
+    localized: "Type a shortcut",
+    comment: "Settings: in place of the control shortcut's keys while it records"
   )
-  static let typeShortcut = String(localized: "Type a shortcut", comment: "Settings: the control shortcut, recording")
   static let typesNothing = String(
     localized: "That key types nothing here. Try another.",
     comment: "Settings: under the control shortcut, after a key that types no character, as a dead key"
   )
   static let typeShortcutDetail = String(
     localized: "With ⌘, ⌃ or ⌥. Esc stops.",
-    comment: "Settings: under the control shortcut while it records"
+    comment: "Settings: under the control shortcut's keys while it records"
   )
 
   static func useShortcut(_ keys: String) -> String {

@@ -102,6 +102,11 @@ nonisolated struct ControlShortcut: Equatable, Sendable {
   var capped: String {
     KeyCharacters.symbols(modifiers) + " " + KeyCharacters.name(character, keyCode: keyCode)
   }
+
+  /// The shortcut as keys on a keyboard, one for each modifier and one for the key: "⌘", "Esc".
+  var keys: [String] {
+    KeyCharacters.symbolList(modifiers) + [KeyCharacters.name(character, keyCode: keyCode)]
+  }
 }
 
 // Kept in the app's user defaults: the modifiers by their bits.

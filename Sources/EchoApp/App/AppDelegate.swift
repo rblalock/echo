@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       permissions: container.permissions,
       pane: container.pane
     ) {
-      settings.show(pane: $0)
+      settings.show(section: $0)
     } openSetup: {
       setup.show()
     } toggleFullScreen: { [weak self] in
@@ -83,8 +83,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       control: { container.echo.viewer?.toggleControl() },
       stats: { container.echo.viewer?.toggleStats() },
       scale: { container.echo.viewer?.show(scale: $0) },
-      sidebarShown: { [weak self] in self?.main?.isKeyWindow == true ? controller.sidebarShown : nil },
-      toggleSidebar: { controller.toggleSidebar() },
+      // For Settings or the main window, whichever is key.
+      sidebarShown: { [weak self] in
+        settings.sidebarShown ?? (self?.main?.isKeyWindow == true ? controller.sidebarShown : nil)
+      },
+      toggleSidebar: {
+        if settings.sidebarShown != nil {
+          settings.toggleSidebar()
+        } else {
+          controller.toggleSidebar()
+        }
+      },
       showWindow: { [weak self] in self?.presentMain() }
     )
     #if DEBUG
@@ -107,7 +116,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menuBar = MenuBarController(echo: container.echo) {
       controller.open($0)
     } openSettings: {
-      settings.show(pane: $0)
+      settings.show(section: $0)
     } openSetup: {
       setup.show()
     }
@@ -167,7 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func show(_ origin: GuideMark.Origin) {
     switch origin {
     case .setup: setup?.show()
-    case .settings: settings?.show(pane: .sharing)
+    case .settings: settings?.show(section: .sharing)
     }
   }
 }

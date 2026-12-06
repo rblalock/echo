@@ -26,7 +26,7 @@ enum NamingWords {
   )
   static let edit = String(
     localized: "Edit…",
-    comment: "Settings › Sharing, the name row: open the name and icon editor"
+    comment: "Settings › Sharing, this Mac's panel: opens the name and icon editor"
   )
 
   /// What VoiceOver and the pointer's help call an icon.

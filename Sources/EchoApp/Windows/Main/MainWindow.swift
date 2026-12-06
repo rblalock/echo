@@ -215,14 +215,11 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     fullScreenBar.show(state, landed: controller.session.fullScreen.hasLanded, send: send)
   }
 
-  /// Where the window buttons end, measured, as their size and place differ between macOS versions and with the
-  /// toolbar's style: the toggle stands a gap after them, level with them.
+  /// Where the window buttons end, measured (``NSWindow/buttonsEnd``): the toggle stands a gap after them.
   func measureButtons() {
-    guard let zoom = standardWindowButton(.zoomButton) else {
-      return
+    if let buttons = buttonsEnd {
+      controller.setWindowButtons(buttons)
     }
-    let place = zoom.convert(zoom.bounds, to: nil)
-    controller.setWindowButtons(CGPoint(x: place.maxX, y: frame.height - place.midY))
   }
 
   /// The content's size in the window's frame now.

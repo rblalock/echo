@@ -5,6 +5,9 @@ nonisolated enum KeyCode {
   /// shortcut Echo starts with.
   static let escape: UInt16 = 53
   static let tab: UInt16 = 48
+  /// ↑ and ↓: in Settings, the section before or after.
+  static let up: UInt16 = 126
+  static let down: UInt16 = 125
   static let space: UInt16 = 49
   /// The key left of 1, ` on an ANSI keyboard.
   static let grave: UInt16 = 50

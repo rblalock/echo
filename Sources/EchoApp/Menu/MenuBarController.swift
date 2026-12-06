@@ -28,12 +28,12 @@ final class MenuBarController: NSObject {
   /// - Parameters:
   ///   - echo: The app's state.
   ///   - open: Opens a Mac on the main window's card, by its row's address.
-  ///   - openSettings: Opens Settings, at a pane if one is given.
+  ///   - openSettings: Opens Settings, at a section if one is given.
   ///   - openSetup: Opens Setup.
   init(
     echo: EchoController,
     open: @escaping (String) -> Void,
-    openSettings: @escaping (SettingsPane?) -> Void,
+    openSettings: @escaping (SettingsSection?) -> Void,
     openSetup: @escaping () -> Void
   ) {
     self.echo = echo

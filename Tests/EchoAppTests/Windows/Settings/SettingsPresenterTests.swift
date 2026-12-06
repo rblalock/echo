@@ -18,58 +18,101 @@ struct SettingsPresenterTests {
   private let macOS = OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 0)
 
   private func state(
-    problem: Problem? = nil,
-    accessibility: Bool = false,
-    openAtLoginFailed: Bool = false,
-    macOS: OperatingSystemVersion? = nil,
-    shortcut: ControlShortcut = .standard,
-    recording: Bool = false,
-    typed: ShortcutRecorder.Outcome? = nil
+    _ section: SettingsSection,
+    sharing: Bool = true,
+    macs: [PairedMac] = [],
+    looks: MacLooks = MacLooks()
   ) -> SettingsState {
-    var preferences = preferences
-    preferences.controlShortcut = shortcut
-    return SettingsPresenter.state(
+    SettingsPresenter.state(
+      session: SettingsSession(section: section),
+      sharing: sharing,
+      name: "Home",
+      macs: macs,
+      looks: looks,
+      preferences: preferences,
+      permissions: [:],
+      openAtLogin: false,
+      problem: nil,
+      version: ("1.0", "1"),
+      macOS: macOS
+    )
+  }
+
+  private func sharing(problem: Problem? = nil, openAtLoginFailed: Bool = false) -> SharingPageState {
+    SettingsPresenter.sharingPage(
       sharing: true,
       name: "Home",
-      macs: [],
-      others: [],
+      looks: MacLooks(),
+      editing: nil,
       preferences: preferences,
-      recording: recording,
-      typed: typed,
-      permissions: [.accessibility: accessibility],
+      permissions: [:],
       openAtLogin: false,
       openAtLoginFailed: openAtLoginFailed,
       problem: problem,
       reopening: false,
-      version: ("1", "1"),
+      macOS: macOS
+    )
+  }
+
+  private func keyboard(
+    accessibility: Bool = false,
+    macOS: OperatingSystemVersion? = nil,
+    shortcut: ControlShortcut = .standard,
+    recording: Bool = false,
+    typed: ShortcutRecorder.Outcome? = nil
+  ) -> KeyboardPageState {
+    var preferences = preferences
+    preferences.controlShortcut = shortcut
+    return SettingsPresenter.keyboardPage(
+      preferences,
+      recording: recording,
+      typed: typed,
+      accessibility: accessibility,
       macOS: macOS ?? self.macOS
     )
   }
 
-  @Test("the Macs' lists, their Forget questions and this Mac's name row use the names and icons chosen")
+  @Test("every section's page is made, in the sidebar's order, and the chosen one is named in the title band")
+  func pages() {
+    let macs = state(.macs)
+    #expect(macs.pages.map(\.section) == SettingsSection.allCases)
+    #expect(macs.sidebar.sections.map(\.section) == SettingsSection.allCases)
+    #expect(macs.sidebar.selected == .macs)
+    #expect(macs.sectionTitle == SettingsWords.macs)
+    #expect(macs.pages.first { $0.section == .about }?.lead == nil)
+  }
+
+  @Test("the sidebar says whether this Mac is shared, under the name and icon chosen for it")
+  func thisMacSummary() {
+    var looks = MacLooks()
+    looks.thisMac = MacLook(name: "Studio")
+    let shared = state(.about, looks: looks).sidebar.thisMac
+    #expect(shared.name == "Studio")
+    #expect(shared.symbol == MacIcon.macStudio.symbol)
+    #expect(shared.status == SettingsWords.thisMacSharing)
+    #expect(shared.isSharing)
+    let alone = state(.about, sharing: false).sidebar.thisMac
+    #expect(alone.status == SettingsWords.thisMacNotShared)
+    #expect(!alone.isSharing)
+  }
+
+  @Test("the Macs' lists, their Forget questions and this Mac's panel use the names and icons chosen")
   func chosenLooks() {
     let key = KeyHash(bytes: Data("work".utf8))
     let work = PairedMac(name: "work", address: "work.local", key: key, mayConnectHere: true)
     var looks = MacLooks()
     looks.keep(MacLook(name: "Desk", icon: .iMac), for: ListedMac.choiceID(key: work.key))
     looks.thisMac = MacLook(name: "Studio")
-    let state = SettingsPresenter.state(
-      sharing: true,
-      name: "Home",
-      macs: [work],
-      looks: looks,
-      preferences: preferences,
-      permissions: [:],
-      openAtLogin: false,
-      problem: nil,
-      version: ("1", "1"),
-      macOS: macOS
-    )
-    #expect(state.remembered.map(\.name) == ["Desk"])
-    #expect(state.opened.map(\.symbol) == [MacIcon.iMac.symbol])
-    #expect(state.remembered.first?.forgetQuestion == SettingsWords.forgetQuestion("Desk"))
-    #expect(state.name == "Studio")
-    #expect(state.nameSymbol == MacIcon.macStudio.symbol)
+    let macs = SettingsPresenter.macsPage(macs: [work], others: [], looks: looks)
+    #expect(macs.allowed.macs.map(\.name) == ["Desk"])
+    #expect(macs.opened.macs.map(\.symbol) == [MacIcon.iMac.symbol])
+    #expect(macs.allowed.macs.first?.forgetQuestion == SettingsWords.forgetQuestion("Desk"))
+    guard case .sharing(let page) = state(.sharing, looks: looks).pages.first?.content else {
+      Issue.record("Sharing shows another section's page")
+      return
+    }
+    #expect(page.name == "Studio")
+    #expect(page.symbol == MacIcon.macStudio.symbol)
   }
 
   private func row(_ permission: Permission, on: Bool, asked: Bool, reopening: Bool = false) -> PermissionRowState {
@@ -106,8 +149,8 @@ struct SettingsPresenterTests {
 
   @Test("sharing that couldn't start is its own row under the switch, with Try Again; another problem has no action")
   func shareProblem() {
-    #expect(state().shareProblem == nil)
-    let cantListen = state(problem: .link(.cantListen))
+    #expect(sharing().shareProblem == nil)
+    let cantListen = sharing(problem: .link(.cantListen))
     #expect(cantListen.share.detail == SettingsWords.shareDetail)
     #expect(
       cantListen.shareProblem
@@ -116,14 +159,14 @@ struct SettingsPresenterTests {
           action: RowAction(title: SettingsWords.tryAgain, event: .share(true))
         )
     )
-    let unsaved = state(problem: .link(.pairedMacsUnsaved))
+    let unsaved = sharing(problem: .link(.pairedMacsUnsaved))
     #expect(unsaved.shareProblem == WarningRowState(text: Problem.link(.pairedMacsUnsaved).description, action: nil))
   }
 
   @Test("Open at login that failed says Echo needs to be in Applications, with Show in Finder")
   func openAtLoginFailed() {
-    #expect(state().openAtLoginProblem == nil)
-    let failed = state(openAtLoginFailed: true)
+    #expect(sharing().openAtLoginProblem == nil)
+    let failed = sharing(openAtLoginFailed: true)
     #expect(failed.openAtLogin.detail == SettingsWords.openAtLoginDetail)
     #expect(
       failed.openAtLoginProblem
@@ -137,30 +180,32 @@ struct SettingsPresenterTests {
   @Test("the keyboard's footnote says whether Accessibility here lets system shortcuts go, in System Settings' name")
   func keyboardFootnote() {
     let next = OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
-    #expect(state(accessibility: true).keyboardFootnote == SettingsWords.shortcutsOn(SettingsWords.accessibility))
+    #expect(keyboard(accessibility: true).footnote == SettingsWords.shortcutsOn(SettingsWords.accessibility))
     #expect(
-      state(accessibility: false, macOS: next).keyboardFootnote
-        == SettingsWords.shortcutsOff(SettingsWords.deviceControl)
+      keyboard(accessibility: false, macOS: next).footnote == SettingsWords.shortcutsOff(SettingsWords.deviceControl)
     )
   }
 
   @Test(
-    "the control shortcut shows as a key cap, offers ⌘Esc back once another is chosen, and says why a key did nothing"
+    "the control shortcut shows a key for each modifier and its key, offers ⌘Esc back, and says why a key did nothing"
   )
-  func shortcutRow() {
+  func shortcutCard() {
     let chosen = ControlShortcut(keyCode: 8, character: "c", modifiers: [.control, .option])
-    #expect(state().takeControl.keys == "⌘ Esc")
-    #expect(state().takeControl.reset == nil)
-    #expect(state(shortcut: chosen).takeControl.keys == "⌃⌥ C")
-    #expect(state(shortcut: chosen).takeControl.reset == SettingsWords.useShortcut("⌘Esc"))
-    let waiting = state(shortcut: chosen, recording: true).takeControl
-    #expect(waiting.keys == SettingsWords.typeShortcut)
+    #expect(keyboard().shortcut.keys == ["⌘", "Esc"])
+    #expect(keyboard().shortcut.spoken == "⌘Esc")
+    #expect(keyboard().shortcut.reset == nil)
+    #expect(keyboard().shortcut.change == SettingsWords.changeShortcut)
+    #expect(keyboard(shortcut: chosen).shortcut.keys == ["⌃", "⌥", "C"])
+    #expect(keyboard(shortcut: chosen).shortcut.reset == SettingsWords.useShortcut("⌘Esc"))
+    let waiting = keyboard(shortcut: chosen, recording: true).shortcut
+    #expect(waiting.keys == [SettingsWords.typeShortcut])
     #expect(waiting.detail == SettingsWords.typeShortcutDetail)
+    #expect(waiting.change == SettingsWords.cancel)
     #expect(waiting.reset == nil)
     let tab = ControlShortcut(keyCode: KeyCode.tab, character: "\t", modifiers: .command)
-    let refused = state(recording: true, typed: .refused(tab, .macOSKeeps)).takeControl
+    let refused = keyboard(recording: true, typed: .refused(tab, .macOSKeeps)).shortcut
     #expect(refused.detail == SettingsWords.shortcutRefused(.macOSKeeps, keys: "⌘⇥"))
-    #expect(state(recording: true, typed: .typesNothing).takeControl.detail == SettingsWords.typesNothing)
+    #expect(keyboard(recording: true, typed: .typesNothing).shortcut.detail == SettingsWords.typesNothing)
   }
 
   @Test("Macs that may open this one and Macs this one opens are listed apart, each with its own Forget")
@@ -170,48 +215,26 @@ struct SettingsPresenterTests {
       PairedMac(name: "work", address: nil, key: key, mayConnectHere: true, mayControl: false),
       PairedMac(name: "studio", address: "studio", key: key, mayConnectHere: false),
     ]
-    let state = SettingsPresenter.state(
-      sharing: true,
-      name: "Home",
-      macs: macs,
-      preferences: preferences,
-      permissions: [:],
-      openAtLogin: false,
-      problem: nil,
-      version: ("1.0", "1"),
-      macOS: macOS
-    )
-    #expect(state.remembered.map(\.name) == ["work"])
-    #expect(state.remembered.first?.detail == SettingsWords.canWatch)
-    #expect(state.remembered.first?.forgetEvent == .forget(macs[0].rowID))
-    #expect(state.opened.map(\.name) == ["studio"])
-    #expect(state.opened.first?.forgetEvent == .forgetOpened(macs[1].rowID))
+    let page = SettingsPresenter.macsPage(macs: macs, others: [], looks: MacLooks())
+    #expect(page.allowed.macs.map(\.name) == ["work"])
+    #expect(page.allowed.macs.first?.detail == SettingsWords.canWatch)
+    #expect(page.allowed.macs.first?.forgetEvent == .forget(macs[0].rowID))
+    #expect(page.opened.macs.map(\.name) == ["studio"])
+    #expect(page.opened.macs.first?.forgetEvent == .forgetOpened(macs[1].rowID))
   }
 
   @Test("a Mac paired both ways is in both lists, under a different row identity in each")
   func bothWays() {
     let key = KeyHash(bytes: Data(repeating: 2, count: 32))
     let mac = PairedMac(name: "Home", address: "home.ts.net", key: key, mayConnectHere: true)
-    let state = SettingsPresenter.state(
-      sharing: true,
-      name: "work",
-      macs: [mac],
-      preferences: preferences,
-      permissions: [:],
-      openAtLogin: false,
-      problem: nil,
-      version: ("1", "1"),
-      macOS: macOS
-    )
-    #expect(state.remembered.first?.id != state.opened.first?.id)
-    #expect(state.remembered.first?.forgetEvent == .forget(mac.rowID))
-    #expect(state.opened.first?.forgetEvent == .forgetOpened(mac.rowID))
+    let page = SettingsPresenter.macsPage(macs: [mac], others: [], looks: MacLooks())
+    #expect(page.allowed.macs.first?.id != page.opened.macs.first?.id)
+    #expect(page.allowed.macs.first?.forgetEvent == .forget(mac.rowID))
+    #expect(page.opened.macs.first?.forgetEvent == .forgetOpened(mac.rowID))
   }
 
-  @Test("Other Macs lists the Macs found that are shared, in Settings' own words, beside the Macs allowed here")
+  @Test("Other Macs lists the Macs found that are shared, in Settings' own words, with nothing to forget")
   func others() {
-    let key = KeyHash(bytes: Data(repeating: 2, count: 32))
-    let allowed = PairedMac(name: "work", address: "work.local", key: key, mayConnectHere: true)
     let found = [
       ListedMac(
         id: "studio.tail1234.ts.net",
@@ -222,21 +245,10 @@ struct SettingsPresenterTests {
         otherKey: false
       )
     ]
-    let state = SettingsPresenter.state(
-      sharing: true,
-      name: "Home",
-      macs: [allowed],
-      others: found,
-      preferences: preferences,
-      permissions: [:],
-      openAtLogin: false,
-      problem: nil,
-      version: ("1", "1"),
-      macOS: macOS
-    )
-    #expect(state.remembered.map(\.name) == ["work"])
-    #expect(state.others.map(\.id) == ["studio.tail1234.ts.net"])
-    #expect(state.others.map(\.detail) == [SettingsWords.otherSharing])
-    #expect(state.others.map(\.symbol) == ["macstudio"])
+    let page = SettingsPresenter.macsPage(macs: [], others: found, looks: MacLooks())
+    #expect(page.others.macs.map(\.id) == ["studio.tail1234.ts.net"])
+    #expect(page.others.macs.map(\.detail) == [SettingsWords.otherSharing])
+    #expect(page.others.macs.map(\.symbol) == ["macstudio"])
+    #expect(page.others.macs.allSatisfy { $0.forgetEvent == nil })
   }
 }

@@ -87,9 +87,11 @@ enum MainPresenter {
         editor: editor,
         rename: NamingWords.rename,
         editLook: NamingWords.editLook,
-        showSidebar: MainWords.showSidebar,
-        hideSidebar: MainWords.hideSidebar,
-        sidebarKeys: MenuKeys.sidebar.shown
+        toggle: SidebarToggleState(
+          show: MainWords.showSidebar,
+          hide: MainWords.hideSidebar,
+          keys: MenuKeys.sidebar.shown
+        )
       ),
       header: header,
       stage: stage,

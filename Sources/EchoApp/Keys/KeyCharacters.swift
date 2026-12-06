@@ -22,12 +22,20 @@ nonisolated enum KeyCharacters {
   /// - Parameter modifiers: The modifiers.
   /// - Returns: Their symbols.
   static func symbols(_ modifiers: Modifiers) -> String {
+    symbolList(modifiers)
+      .joined()
+  }
+
+  /// Each modifier's symbol, in the order macOS writes them: "fn", "⌃", "⌥", "⇧", "⌘".
+  ///
+  /// - Parameter modifiers: The modifiers.
+  /// - Returns: Their symbols, one each.
+  static func symbolList(_ modifiers: Modifiers) -> [String] {
     let order: [(modifier: Modifiers, symbol: String)] = [
       (.function, "fn"), (.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"),
     ]
     return order.filter { modifiers.contains($0.modifier) }
       .map(\.symbol)
-      .joined()
   }
 
   /// A key as macOS writes it: a name or symbol for a key that types nothing to read, F and its number for a function

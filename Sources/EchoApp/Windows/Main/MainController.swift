@@ -19,7 +19,7 @@ final class MainController {
   /// The picture a visit shows on the card, which the window's own changes reach directly.
   @ObservationIgnored let pane: PicturePane
   @ObservationIgnored private let router: PanelRouter
-  @ObservationIgnored private let openSettings: (SettingsPane?) -> Void
+  @ObservationIgnored private let openSettings: (SettingsSection?) -> Void
   @ObservationIgnored private let toggleFullScreen: () -> Void
   // The visit as last seen, as the sidebar and the control hint saw it, and the following that sees it change.
   @ObservationIgnored private var lastSeen: VisitShown?
@@ -36,7 +36,7 @@ final class MainController {
   ///   - preferences: What the person chose.
   ///   - permissions: Whether each permission is on, watched while the window is open.
   ///   - pane: The picture a visit shows on the card.
-  ///   - openSettings: Opens Settings, at a pane if one is given.
+  ///   - openSettings: Opens Settings, at a section if one is given.
   ///   - openSetup: Opens Setup.
   ///   - toggleFullScreen: Enters or leaves full screen, which is the window's own.
   init(
@@ -44,7 +44,7 @@ final class MainController {
     preferences: Preferences,
     permissions: PermissionWatch,
     pane: PicturePane,
-    openSettings: @escaping (SettingsPane?) -> Void,
+    openSettings: @escaping (SettingsSection?) -> Void,
     openSetup: @escaping () -> Void,
     toggleFullScreen: @escaping () -> Void
   ) {

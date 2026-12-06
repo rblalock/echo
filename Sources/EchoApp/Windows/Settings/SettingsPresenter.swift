@@ -2,16 +2,37 @@ import EchoLink
 import EchoUI
 import Foundation
 
-/// Settings' state, and the permission rows Setup shares.
+/// Settings' state, and the permission rows Setup shares. Every section's page is made each time, from values already
+/// read, so turning to a section changes only which page shows.
 enum SettingsPresenter {
   /// Settings.
+  ///
+  /// - Parameters:
+  ///   - session: The window's own state: the section, the sidebar, the window buttons and this Mac's name and icon
+  ///     while they are changed here.
+  ///   - sharing: Whether this Mac is shared.
+  ///   - name: This Mac's own name.
+  ///   - macs: The paired Macs.
+  ///   - others: The Macs found that are neither paired nor allowed here.
+  ///   - looks: The names and icons shown, with this Mac's as the editor shows them while it is open.
+  ///   - preferences: The person's choices.
+  ///   - recording: Whether the control shortcut is being recorded.
+  ///   - typed: What the last key typed while recording did.
+  ///   - permissions: Whether each permission is on.
+  ///   - openAtLogin: Whether Echo opens at login.
+  ///   - openAtLoginFailed: Whether the last change to it didn't take.
+  ///   - problem: What went wrong, if anything.
+  ///   - reopening: Whether Echo is reopening.
+  ///   - version: The app's version and build.
+  ///   - macOS: The version of macOS, which names the permissions.
+  /// - Returns: What Settings draws.
   static func state(
+    session: SettingsSession,
     sharing: Bool,
     name: String,
     macs: [PairedMac],
     others: [ListedMac] = [],
     looks: MacLooks = MacLooks(),
-    editing: MacEdit? = nil,
     preferences: PreferenceValues,
     recording: Bool = false,
     typed: ShortcutRecorder.Outcome? = nil,
@@ -23,192 +44,207 @@ enum SettingsPresenter {
     version: (number: String, build: String),
     macOS: OperatingSystemVersion
   ) -> SettingsState {
-    let remembered = macs.filter(\.mayConnectHere)
-    let opened = macs.filter { $0.address != nil }
+    let pages = SettingsSection.allCases.map { section in
+      let content: SettingsContent =
+        switch section {
+        case .sharing:
+          .sharing(
+            sharingPage(
+              sharing: sharing,
+              name: name,
+              looks: looks,
+              editing: session.editing,
+              preferences: preferences,
+              permissions: permissions,
+              openAtLogin: openAtLogin,
+              openAtLoginFailed: openAtLoginFailed,
+              problem: problem,
+              reopening: reopening,
+              macOS: macOS
+            )
+          )
+        case .macs:
+          .macs(macsPage(macs: macs, others: others, looks: looks))
+        case .picture:
+          .picture(picturePage(preferences))
+        case .keyboard:
+          .keyboard(
+            keyboardPage(
+              preferences,
+              recording: recording,
+              typed: typed,
+              accessibility: permissions[.accessibility] == true,
+              macOS: macOS
+            )
+          )
+        case .about:
+          .about(
+            AboutPageState(
+              name: MenuWords.title,
+              version: SettingsWords.version(version.number, version.build),
+              note: SettingsWords.aboutNote
+            )
+          )
+        }
+      return SettingsPage(section: section, title: title(section), lead: lead(section), content: content)
+    }
     return SettingsState(
-      paneTitles: [
-        .sharing: SettingsWords.sharing,
-        .macs: SettingsWords.macs,
-        .picture: SettingsWords.picture,
-        .keyboard: SettingsWords.keyboard,
-        .about: SettingsWords.about,
-      ],
-      share: SwitchRowState(title: SettingsWords.share, detail: SettingsWords.shareDetail, isOn: sharing),
-      shareProblem: shareProblem(problem),
-      name: looks.thisMac.shownName(own: name),
-      nameSymbol: looks.thisMac.shownIcon(own: name)
-        .symbol,
-      nameDetail: NamingWords.othersSee,
-      editName: NamingWords.edit,
-      editor: editing.map { MacEditorPresenter.state($0, target: .thisMac) },
-      newMacsTitle: SettingsWords.newMacs,
-      newMacsDetail: SettingsWords.newMacsDetail,
-      watchAndControl: SettingsWords.watchAndControl,
-      onlyWatch: SettingsWords.onlyWatch,
-      newMacsControl: preferences.newMacsControl,
-      permissions: Permission.allCases.map {
-        row(
-          $0,
-          on: permissions[$0] ?? false,
-          asked: preferences.asked.contains($0),
-          reopening: reopening,
-          macOS: macOS
-        )
-      },
-      openAtLogin: SwitchRowState(
-        title: SettingsWords.openAtLogin,
-        detail: SettingsWords.openAtLoginDetail,
-        isOn: openAtLogin
+      sidebar: SettingsSidebarState(
+        mode: session.sidebar,
+        toggle: SidebarToggleState(
+          show: MainWords.showSidebar,
+          hide: MainWords.hideSidebar,
+          keys: MenuKeys.sidebar.shown
+        ),
+        thisMac: ThisMacSummary(
+          name: looks.thisMac.shownName(own: name),
+          symbol: looks.thisMac.shownIcon(own: name)
+            .symbol,
+          status: sharing ? SettingsWords.thisMacSharing : SettingsWords.thisMacNotShared,
+          isSharing: sharing
+        ),
+        sections: SettingsSection.allCases.map { SettingsSectionRow(section: $0, title: title($0)) },
+        selected: session.section,
+        label: SettingsWords.sections,
+        version: SettingsWords.appVersion(version.number)
       ),
-      // macOS refuses a login item mostly for a copy run from outside Applications.
-      openAtLoginProblem: openAtLoginFailed
-        ? WarningRowState(
-          text: SettingsWords.needsApplications,
-          action: RowAction(title: SettingsWords.showInFinder, event: .showInFinder)
-        )
-        : nil,
-      // A Mac paired both ways is in both lists, each row with an identity of its own, as one Form holds them all.
-      remembered: remembered.map { mac in
+      title: SettingsWords.title,
+      sectionTitle: title(session.section),
+      pages: pages,
+      windowButtons: session.windowButtons
+    )
+  }
+
+  // A section's name, in the sidebar, the title band and at the top of its page.
+  private static func title(_ section: SettingsSection) -> String {
+    switch section {
+    case .sharing: SettingsWords.sharing
+    case .macs: SettingsWords.macs
+    case .picture: SettingsWords.picture
+    case .keyboard: SettingsWords.keyboard
+    case .about: SettingsWords.about
+    }
+  }
+
+  // What a section is for, under its title; About says nothing more than its page does.
+  private static func lead(_ section: SettingsSection) -> String? {
+    switch section {
+    case .sharing: SettingsWords.sharingLead
+    case .macs: SettingsWords.macsLead
+    case .picture: SettingsWords.pictureLead
+    case .keyboard: SettingsWords.keyboardLead
+    case .about: nil
+    }
+  }
+
+  /// Macs: the Macs allowed to open this one, those this one opens, and the others found, each in the names and
+  /// icons chosen. A Mac paired both ways is in both lists, under an identity of its own in each.
+  static func macsPage(macs: [PairedMac], others: [ListedMac], looks: MacLooks) -> MacsPageState {
+    let allowed = macs.filter(\.mayConnectHere)
+      .map { mac in
         let look = looks.look(of: mac)
+        let shown = look.shownName(own: mac.name)
         return RememberedMac(
           id: "allowed " + mac.rowID,
-          name: look.shownName(own: mac.name),
+          name: shown,
           detail: mac.mayControl ? SettingsWords.canControl : SettingsWords.canWatch,
-          symbol: look.shownIcon(own: mac.name).symbol,
-          forgetQuestion: SettingsWords.forgetQuestion(look.shownName(own: mac.name)),
+          symbol: look.shownIcon(own: mac.name)
+            .symbol,
+          forgetQuestion: SettingsWords.forgetQuestion(shown),
           forgetDetail: SettingsWords.forgetDetail,
           forgetEvent: .forget(mac.rowID)
         )
-      },
-      rememberedEmpty: SettingsWords.noRemembered,
-      rememberedFootnote: SettingsWords.rememberedFootnote,
-      forget: SettingsWords.forget,
-      opened: opened.map { mac in
+      }
+    let opened = macs.compactMap { mac in
+      mac.address.map { address in
         let look = looks.look(of: mac)
+        let shown = look.shownName(own: mac.name)
         return RememberedMac(
           id: "opened " + mac.rowID,
-          name: look.shownName(own: mac.name),
-          detail: mac.address ?? "",
-          symbol: look.shownIcon(own: mac.name).symbol,
-          forgetQuestion: SettingsWords.forgetQuestion(look.shownName(own: mac.name)),
+          name: shown,
+          detail: address,
+          symbol: look.shownIcon(own: mac.name)
+            .symbol,
+          forgetQuestion: SettingsWords.forgetQuestion(shown),
           forgetDetail: SettingsWords.forgetOpenedDetail,
           forgetEvent: .forgetOpened(mac.rowID)
         )
-      },
-      openedTitle: SettingsWords.openedTitle,
-      openedEmpty: SettingsWords.noOpened,
-      openedFootnote: SettingsWords.openedFootnote,
-      others: others.map { mac in
-        let look = looks.look(of: mac)
-        return RememberedMac(
-          id: mac.id,
-          name: look.shownName(own: mac.name),
-          detail: SettingsWords.otherSharing,
-          symbol: look.shownIcon(own: mac.name).symbol
-        )
-      },
-      othersTitle: SettingsWords.othersTitle,
-      rememberedTitle: SettingsWords.rememberedTitle,
-      othersEmpty: SettingsWords.noOthers,
+      }
+    }
+    let found = others.map { mac in
+      let look = looks.look(of: mac)
+      return RememberedMac(
+        id: mac.id,
+        name: look.shownName(own: mac.name),
+        detail: SettingsWords.otherSharing,
+        symbol: look.shownIcon(own: mac.name)
+          .symbol
+      )
+    }
+    return MacsPageState(
+      allowed: MacListState(
+        title: SettingsWords.rememberedTitle,
+        macs: allowed,
+        empty: SettingsWords.noRemembered,
+        footnote: SettingsWords.rememberedFootnote
+      ),
+      opened: MacListState(
+        title: SettingsWords.openedTitle,
+        macs: opened,
+        empty: SettingsWords.noOpened,
+        footnote: SettingsWords.openedFootnote
+      ),
+      others: MacListState(title: SettingsWords.othersTitle, macs: found, empty: SettingsWords.noOthers, footnote: nil),
+      forget: SettingsWords.forget
+    )
+  }
+
+  private static func picturePage(_ preferences: PreferenceValues) -> PicturePageState {
+    PicturePageState(
+      title: SettingsWords.whileWatching,
       showStats: SwitchRowState(
         title: SettingsWords.showStats,
         detail: SettingsWords.showStatsDetail,
-        isOn: preferences.showStats
+        isOn: preferences.showStats,
+        symbol: "waveform.path.ecg"
+      )
+    )
+  }
+
+  /// Keyboard: the control shortcut as keys, or while it records, what to type and why the last key typed did
+  /// nothing; and the switch for system shortcuts, with whether Accessibility here lets them go.
+  static func keyboardPage(
+    _ preferences: PreferenceValues,
+    recording: Bool,
+    typed: ShortcutRecorder.Outcome?,
+    accessibility: Bool,
+    macOS: OperatingSystemVersion
+  ) -> KeyboardPageState {
+    let shortcut = preferences.controlShortcut
+    let standard = ControlShortcut.standard
+    let permission = Permission.accessibility.title(on: macOS)
+    return KeyboardPageState(
+      shortcut: ShortcutCardState(
+        keys: recording ? [SettingsWords.typeShortcut] : shortcut.keys,
+        spoken: recording ? SettingsWords.typeShortcut : shortcut.shown,
+        isRecording: recording,
+        title: SettingsWords.takeControl,
+        detail: recording ? recordingDetail(typed) : nil,
+        change: recording ? SettingsWords.cancel : SettingsWords.changeShortcut,
+        reset: shortcut == standard || recording ? nil : SettingsWords.useShortcut(standard.shown)
       ),
+      title: SettingsWords.whileControlling,
       systemShortcuts: SwitchRowState(
         title: SettingsWords.systemShortcuts,
         detail: SettingsWords.systemShortcutsDetail,
-        isOn: preferences.systemShortcuts
+        isOn: preferences.systemShortcuts,
+        symbol: "keyboard"
       ),
-      takeControl: shortcutRow(preferences.controlShortcut, recording: recording, typed: typed),
-      keyboardFootnote: keyboardFootnote(on: permissions[.accessibility] == true, macOS: macOS),
-      appName: MenuWords.title,
-      version: SettingsWords.version(version.number, version.build),
-      aboutNote: SettingsWords.aboutNote
+      footnote: accessibility ? SettingsWords.shortcutsOn(permission) : SettingsWords.shortcutsOff(permission)
     )
   }
 
-  /// A permission's row, named as System Settings names it: On, or Allow…, with Reopen beside it for Screen
-  /// Recording once asked. Asked and still off, it says so in one line, with the rarer fix as a hint.
-  static func row(
-    _ permission: Permission,
-    on: Bool,
-    asked: Bool,
-    reopening: Bool = false,
-    macOS: OperatingSystemVersion
-  ) -> PermissionRowState {
-    let (symbol, detail, offDetail) =
-      switch permission {
-      case .screenRecording:
-        ("rectangle.dashed.badge.record", SettingsWords.screenRecordingDetail, SettingsWords.offReopen)
-      case .accessibility:
-        ("cursorarrow.click", SettingsWords.accessibilityDetail, SettingsWords.off)
-      }
-    let turnedDown = !on && asked
-    return PermissionRowState(
-      id: permission.rawValue,
-      symbol: symbol,
-      title: permission.title(on: macOS),
-      detail: turnedDown ? offDetail : detail,
-      hint: turnedDown ? SettingsWords.alreadyOn : nil,
-      isWarning: turnedDown,
-      status: status(permission, on: on, asked: asked, reopening: reopening)
-    )
-  }
-
-  /// Where a permission stands, with the words of its control: On, or Allow…, with Reopen beside it for Screen
-  /// Recording once asked, as macOS tells a running app about Screen Recording only after it reopens, so once asked it
-  /// may already be on.
-  static func status(
-    _ permission: Permission,
-    on: Bool,
-    asked: Bool,
-    reopening: Bool
-  ) -> PermissionRowState.Status {
-    if on {
-      .on(SettingsWords.on)
-    } else if permission == .screenRecording, asked {
-      reopening ? .reopening(SettingsWords.reopening) : .reopen(SettingsWords.reopen, allow: SettingsWords.allow)
-    } else {
-      .allow(SettingsWords.allow)
-    }
-  }
-
-  /// What went wrong, as its own row under the share switch: Try Again where sharing couldn't start, else the
-  /// problem's sentence alone.
-  static func shareProblem(_ problem: Problem?) -> WarningRowState? {
-    guard let problem else {
-      return nil
-    }
-    return switch problem {
-    case .link(.cantListen):
-      WarningRowState(
-        text: SettingsWords.sharingCouldntStart,
-        action: RowAction(title: SettingsWords.tryAgain, event: .share(true))
-      )
-    default:
-      WarningRowState(text: problem.description, action: nil)
-    }
-  }
-
-  // The control shortcut, or while it records, what to type, or why the last key typed did nothing.
-  private static func shortcutRow(
-    _ shortcut: ControlShortcut,
-    recording: Bool,
-    typed: ShortcutRecorder.Outcome?
-  ) -> ShortcutRowState {
-    let standard = ControlShortcut.standard
-    return ShortcutRowState(
-      title: SettingsWords.takeControl,
-      detail: recording ? recordingDetail(typed) : nil,
-      keys: recording ? SettingsWords.typeShortcut : shortcut.capped,
-      isRecording: recording,
-      recordLabel: SettingsWords.recordShortcut,
-      reset: shortcut == standard || recording ? nil : SettingsWords.useShortcut(standard.shown)
-    )
-  }
-
-  // Under the shortcut while it records: why the last key typed did nothing, else what to type.
+  // Under the keys while it records: why the last key typed did nothing, else what to type.
   private static func recordingDetail(_ typed: ShortcutRecorder.Outcome?) -> String {
     switch typed {
     case .refused(let shortcut, let refusal):
@@ -218,10 +254,5 @@ enum SettingsPresenter {
     case .stop, .kept, nil:
       SettingsWords.typeShortcutDetail
     }
-  }
-
-  private static func keyboardFootnote(on: Bool, macOS: OperatingSystemVersion) -> String {
-    let name = Permission.accessibility.title(on: macOS)
-    return on ? SettingsWords.shortcutsOn(name) : SettingsWords.shortcutsOff(name)
   }
 }

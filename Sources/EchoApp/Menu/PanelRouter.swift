@@ -7,8 +7,8 @@ struct PanelRouter {
   let echo: EchoController
   /// Opens a Mac on the main window's card, by its row's address.
   let open: (String) -> Void
-  /// Opens Settings, at a pane if one is given.
-  let openSettings: (SettingsPane?) -> Void
+  /// Opens Settings, at a section if one is given.
+  let openSettings: (SettingsSection?) -> Void
   /// Opens Setup.
   let openSetup: () -> Void
 
