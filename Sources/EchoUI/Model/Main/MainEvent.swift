@@ -23,4 +23,8 @@ public enum MainEvent: Equatable, Sendable {
   case stay
   /// Leaves the Mac shown for the one chosen.
   case confirmSwitch
+  /// Starts changing a Mac's name, in place, or its name and icon in the editor.
+  case edit(EditTarget, EditPlace)
+  /// Something the person does while changing a Mac's name and icon.
+  case editor(MacEditorEvent)
 }

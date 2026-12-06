@@ -59,6 +59,8 @@ public enum MainLayout {
   static let dimmed = 0.5
   /// The empty page's mark.
   static let pageMark: CGFloat = 64
+  /// Between a page's name and the pencil after it.
+  static let pencilGap = Spacing.xs
   /// Above the page's name, and above its button.
   static let pageTitleGap = Spacing.s
   static let openGap: CGFloat = 10

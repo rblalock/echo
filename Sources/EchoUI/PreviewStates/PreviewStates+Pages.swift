@@ -11,7 +11,8 @@
       open: "Open isswork",
       canOpen: true,
       isDimmed: false,
-      note: "Last opened today at 20:47"
+      note: "Last opened today at 20:47",
+      edit: "Edit Name and Icon…"
     )
 
     static var notAskedPage: MacPageState {
@@ -38,7 +39,8 @@
       open: "Offline",
       canOpen: false,
       isDimmed: true,
-      note: "Wake it, or check Tailscale."
+      note: "Wake it, or check Tailscale.",
+      edit: "Edit Name and Icon…"
     )
 
     static let notSharingPage = MacPageState(
@@ -50,7 +52,8 @@
       open: "Not Sharing",
       canOpen: false,
       isDimmed: false,
-      note: "Turn on sharing on Work MacBook to open it"
+      note: "Turn on sharing on Work MacBook to open it",
+      edit: "Edit Name and Icon…"
     )
 
     static let notPairedPage = MacPageState(
@@ -62,10 +65,24 @@
       open: "Check…",
       canOpen: true,
       isDimmed: false,
-      note: nil
+      note: nil,
+      edit: "Edit Name and Icon…"
     )
 
-    static let macPages = [sharingPage, notAskedPage, neverPairedPage, offlinePage, notSharingPage, notPairedPage]
+    /// isswork's page while its name and icon are being changed from it.
+    static var editingPage: MacPageState {
+      var page = sharingPage
+      page.name = editorNamed.name
+      page.symbol = editorNamed.icon.symbol
+      page.editor = editorNamed
+      page.editor?.place = .onPage
+      page.editor?.target = .mac("isswork")
+      return page
+    }
+
+    static let macPages = [
+      sharingPage, editingPage, notAskedPage, neverPairedPage, offlinePage, notSharingPage, notPairedPage,
+    ]
 
     static let noMacsPage = EmptyPageState(
       title: "No other Macs yet",

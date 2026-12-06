@@ -17,7 +17,11 @@ struct SettingsPaneView: View {
           if let problem = state.shareProblem {
             WarningRow(row: problem, send: send)
           }
-          LabeledContent(state.nameTitle, value: state.name)
+          tileRow(symbol: state.nameSymbol, title: state.name, detail: state.nameDetail) {
+            Button(state.editName) { send(.editThisMac) }
+              .buttonStyle(.capsule)
+              .macEditor(state.editor, for: .thisMac, at: .onRow, arrowEdge: .trailing) { send(.editor($0)) }
+          }
           Picker(selection: Binding(get: { state.newMacsControl }, set: { send(.newMacsControl($0)) })) {
             Text(state.watchAndControl)
               .tag(true)

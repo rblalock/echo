@@ -12,16 +12,27 @@ struct Sidebar: View {
       ScrollView {
         VStack(alignment: .leading, spacing: MainLayout.rowGap) {
           heading(state.thisMac.heading)
-          ThisMacRow(thisMac: state.thisMac, send: send)
+          ThisMacRow(
+            thisMac: state.thisMac,
+            editor: state.editor,
+            rename: state.rename,
+            editLook: state.editLook,
+            send: send
+          )
           heading(state.macsHeading)
             .padding(.top, MainLayout.sectionGap - MainLayout.headingInset.top)
           if state.isLooking {
             LookingRow(title: state.lookingTitle)
           }
           ForEach(state.macs) { mac in
-            SidebarMacRow(mac: mac, isSelected: state.selected == .mac(mac.id)) {
-              send(.select(.mac(mac.id)))
-            }
+            SidebarMacRow(
+              mac: mac,
+              isSelected: state.selected == .mac(mac.id),
+              editor: state.editor,
+              rename: state.rename,
+              editLook: state.editLook,
+              send: send
+            )
           }
           AddMacRow(title: state.add, isSelected: state.selected == .add) {
             send(.select(.add))

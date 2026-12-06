@@ -53,7 +53,7 @@ struct SidebarSplit<Card: View>: View {
 
   var body: some View {
     HStack(spacing: .zero) {
-      Sidebar(state: sidebar, send: send)
+      Sidebar(state: sidebar.besideCard, send: send)
         .opacity(showsContent ? 1 : 0)
         .frame(width: MainLayout.sidebarRoom(drawn), alignment: .leading)
         .clipped()

@@ -69,4 +69,8 @@ public struct SettingsView: View {
     SettingsView(state: PreviewStates.settings) { _ in }
       .preferredColorScheme(.dark)
   }
+
+  #Preview("This Mac's name and icon being changed") {
+    SettingsView(state: PreviewStates.settingsEditingThisMac) { _ in }
+  }
 #endif

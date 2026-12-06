@@ -25,6 +25,12 @@ public struct SidebarState: Equatable, Sendable {
   public var add: String
   /// "Settings".
   public var settings: String
+  /// A Mac's name and icon while they are being changed, if one is.
+  public var editor: MacEditorState?
+  /// "Rename", in a row's menu.
+  public var rename: String
+  /// "Edit Name and Icon…", in a row's menu.
+  public var editLook: String
   /// "Show Sidebar".
   public var showSidebar: String
   /// "Hide Sidebar".
@@ -45,6 +51,9 @@ public struct SidebarState: Equatable, Sendable {
     lookingTitle: String,
     add: String,
     settings: String,
+    editor: MacEditorState?,
+    rename: String,
+    editLook: String,
     showSidebar: String,
     hideSidebar: String,
     sidebarKeys: String
@@ -60,9 +69,22 @@ public struct SidebarState: Equatable, Sendable {
     self.lookingTitle = lookingTitle
     self.add = add
     self.settings = settings
+    self.editor = editor
+    self.rename = rename
+    self.editLook = editLook
     self.showSidebar = showSidebar
     self.hideSidebar = hideSidebar
     self.sidebarKeys = sidebarKeys
+  }
+
+  /// The sidebar as it stands beside the card: while it shows over the card the editor is that copy's alone, so a Mac's
+  /// name and icon are never changed from two places at once.
+  public var besideCard: SidebarState {
+    var beside = self
+    if overlay {
+      beside.editor = nil
+    }
+    return beside
   }
 
   /// What the toggle says it does: show the sidebar while it is away, else hide it.

@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// A Mac's page on the card: the Mac drawn large, thin and grey with its state on its corner, its name, how it is
-/// reached, the button that opens it, and a note under it. An offline Mac's page is faded.
+/// A Mac's page on the card: the Mac drawn large, thin and grey with its state on its corner, its name with the
+/// pencil that changes it and its icon, how it is reached, the button that opens it, and a note under it. An offline
+/// Mac's page is faded.
 struct MacPage: View {
   let page: MacPageState
   let send: (MainEvent) -> Void
@@ -11,8 +12,21 @@ struct MacPage: View {
       DeviceBadge(device: page.symbol, badge: page.badge, figure: .page, ground: Palette.card)
       Text(page.name)
         .font(Typography.pageTitle)
-        .padding(.top, MainLayout.pageTitleGap)
         .accessibilityAddTraits(.isHeader)
+        // Beside the name without moving it off the page's middle.
+        .overlay(alignment: .trailing) {
+          Button {
+            send(.edit(.mac(page.id), .onPage))
+          } label: {
+            Image(systemName: "pencil")
+          }
+          .buttonStyle(.circle(.quiet, .small))
+          .help(page.edit)
+          .accessibilityLabel(page.edit)
+          .macEditor(page.editor, for: .mac(page.id), at: .onPage, arrowEdge: .trailing) { send(.editor($0)) }
+          .offset(x: ControlLayout.smallButton + MainLayout.pencilGap)
+        }
+        .padding(.top, MainLayout.pageTitleGap)
       if let line = page.line {
         Text(line)
           .font(Typography.body)

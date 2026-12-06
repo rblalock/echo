@@ -28,4 +28,8 @@ public enum SettingsEvent: Equatable, Sendable {
   case openTailscale
   /// Shows Echo in Finder, so it can be moved to Applications.
   case showInFinder
+  /// Opens the editor of this Mac's name and icon.
+  case editThisMac
+  /// Something the person does in that editor.
+  case editor(MacEditorEvent)
 }

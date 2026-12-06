@@ -96,10 +96,29 @@
       lookingTitle: "Looking for your Macs…",
       add: "Add a Mac…",
       settings: "Settings",
+      editor: nil,
+      rename: "Rename",
+      editLook: "Edit Name and Icon…",
       showSidebar: "Show Sidebar",
       hideSidebar: "Hide Sidebar",
       sidebarKeys: "⌃⌘S"
     )
+
+    /// isswork renamed in place in its row.
+    static var sidebarRenaming: SidebarState {
+      var state = sidebarHome
+      state.editor = editorNamed
+      state.editor?.place = .inPlace
+      state.editor?.target = .mac("isswork")
+      return state
+    }
+
+    /// This Mac's name and icon being changed in the editor on its row.
+    static var sidebarEditingThisMac: SidebarState {
+      var state = sidebarHome
+      state.editor = editorOwnName
+      return state
+    }
 
     /// Studio open here and controlled.
     static var sidebarVisiting: SidebarState {
@@ -159,6 +178,8 @@
     static let sidebars = [
       PreviewSample(name: "Shared, isswork chosen", state: sidebarHome),
       PreviewSample(name: "Studio open here", state: sidebarVisiting),
+      PreviewSample(name: "isswork renamed in place", state: sidebarRenaming),
+      PreviewSample(name: "This Mac's name and icon", state: sidebarEditingThisMac),
       PreviewSample(name: "Someone using this Mac", state: sidebarInUse),
       PreviewSample(name: "Needs Screen Recording", state: sidebarNeedsRecording),
       PreviewSample(name: "Can't be controlled yet", state: sidebarCantControl),

@@ -6,10 +6,16 @@ public struct SettingsState: Equatable, Sendable {
   public var share: SwitchRowState
   /// Why sharing couldn't start, under its switch; nil while nothing is wrong.
   public var shareProblem: WarningRowState?
-  /// "Shown to your other Macs as".
-  public var nameTitle: String
-  /// Its name.
+  /// This Mac's name, as other Macs see it.
   public var name: String
+  /// The SF Symbol for this Mac's icon.
+  public var nameSymbol: String
+  /// "Other Macs see this name."
+  public var nameDetail: String
+  /// "Edit…", which opens the editor of its name and icon.
+  public var editName: String
+  /// This Mac's name and icon while they are being changed here, if they are.
+  public var editor: MacEditorState?
   /// "New Macs".
   public var newMacsTitle: String
   /// That each new Mac still asks.
@@ -70,8 +76,11 @@ public struct SettingsState: Equatable, Sendable {
     paneTitles: [SettingsPane: String],
     share: SwitchRowState,
     shareProblem: WarningRowState?,
-    nameTitle: String,
     name: String,
+    nameSymbol: String,
+    nameDetail: String,
+    editName: String,
+    editor: MacEditorState?,
     newMacsTitle: String,
     newMacsDetail: String,
     watchAndControl: String,
@@ -103,8 +112,11 @@ public struct SettingsState: Equatable, Sendable {
     self.paneTitles = paneTitles
     self.share = share
     self.shareProblem = shareProblem
-    self.nameTitle = nameTitle
     self.name = name
+    self.nameSymbol = nameSymbol
+    self.nameDetail = nameDetail
+    self.editName = editName
+    self.editor = editor
     self.newMacsTitle = newMacsTitle
     self.newMacsDetail = newMacsDetail
     self.watchAndControl = watchAndControl
