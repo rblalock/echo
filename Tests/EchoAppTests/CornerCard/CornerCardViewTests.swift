@@ -1,4 +1,6 @@
 import AppKit
+import EchoTestSupport
+import EchoUI
 import Testing
 
 @testable import EchoApp
@@ -15,5 +17,23 @@ struct CornerCardViewTests {
     }
     #expect(hosted.frame == card.bounds)
     #expect(card.hitTest(CGPoint(x: card.frame.midX, y: card.frame.midY)) == nil)
+  }
+
+  @Test("an empty corner hides once its card has faded, so nothing of it takes the pointer, and shows with a card")
+  func hidesWhenEmpty() async {
+    let (fades, fade) = AsyncStream<Void>.makeStream()
+    let corner = CornerCardView { _ in
+      for await _ in fades { return }
+    }
+    #expect(corner.isHidden)
+    corner.show(CornerCardState(line: "Echo 1.2.0", mark: .offered), primary: {}, cancel: {})
+    #expect(!corner.isHidden)
+    corner.show(nil, primary: {}, cancel: {})
+    #expect(!corner.isHidden)
+    fade.yield()
+    await eventually { corner.isHidden }
+    corner.show(CornerCardState(line: "Echo 1.2.0", mark: .offered), primary: {}, cancel: {})
+    #expect(!corner.isHidden)
+    fade.finish()
   }
 }
