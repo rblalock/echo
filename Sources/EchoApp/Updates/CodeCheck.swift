@@ -8,6 +8,8 @@ nonisolated struct CodeCheck: Sendable {
   // A team identifier: ten capital letters and digits.
   private static let teamLength = 10
 
+  /// The developer's team.
+  let team: String
   /// The requirement every copy of Echo meets, in the signing language.
   let requirement: String
 
@@ -18,6 +20,7 @@ nonisolated struct CodeCheck: Sendable {
     guard let team, team.count == Self.teamLength,
       team.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) })
     else { return nil }
+    self.team = team
     requirement = """
       anchor apple generic and identifier "\(Configuration.bundleID)" and certificate leaf[subject.OU] = "\(team)" \
       and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] \

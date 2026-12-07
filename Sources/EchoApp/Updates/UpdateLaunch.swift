@@ -63,6 +63,7 @@ enum UpdateLaunch {
   static func tidy(_ configuration: Configuration) async {
     guard configuration.updateSource != nil else { return }
     await UpdateLeftovers.sweep(beside: configuration.app)
+    await UpdateLeftovers.sweepImages(in: FileManager.default.temporaryDirectory)
   }
 
   /// A copy that finished an update, now started, says it is ready.

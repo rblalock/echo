@@ -29,7 +29,7 @@ enum UpdateHandoff {
     defer { lock.release() }
     do throws(UpdateFailure) {
       // The copy installed must still be the one this copy staged against, and the very code running here.
-      guard (try? AppVersion(at: staged.installed).build) == staged.previousBuild,
+      guard (try? AppVersion.read(at: staged.installed).build) == staged.previousBuild,
         await checks.isRunning(staged.installed)
       else {
         throw .changed

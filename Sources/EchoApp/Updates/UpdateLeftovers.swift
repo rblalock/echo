@@ -1,15 +1,16 @@
 import Foundation
 
-/// What updates left beside the installed app and no longer need, removed at launch under the folder lock: a finished
+/// What updates left and no longer need, removed at launch: beside the installed app, under the folder lock, a finished
 /// install whose removal was cut short, a staged copy no copy of Echo waits on any more, and a set-aside copy kept long
-/// enough to be found. Only this account's own folders are touched.
+/// enough to be found; in the temporary folder, a disk image no copy holds. Only this account's own folders are
+/// touched.
 nonisolated enum UpdateLeftovers {
   /// How old a staged copy is before it is a leftover: a copy waits for a session to end, which a day outlasts; a
   /// later Update stages afresh.
-  static let stagedFor: TimeInterval = 86_400
+  static let stagedFor = Duration.day
   /// How long a set-aside copy is kept, as it may be the only copy of the version it holds: a month is long enough
   /// for someone who needs it to look.
-  static let setAsideFor: TimeInterval = 30 * 86_400
+  static let setAsideFor = Duration.day * 30
 
   /// One folder beside the installed app.
   struct Entry: Equatable {
@@ -29,7 +30,7 @@ nonisolated enum UpdateLeftovers {
   /// - Returns: Whether to remove it.
   static func isLeftover(_ entry: Entry, now: Date) -> Bool {
     guard entry.isOwnFolder else { return false }
-    let age = now.timeIntervalSince(entry.modified)
+    let age = Duration.seconds(now.timeIntervalSince(entry.modified))
     if entry.name.hasPrefix(UpdateFiles.retiredPrefix) {
       return true
     }
@@ -58,8 +59,7 @@ nonisolated enum UpdateLeftovers {
       guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { continue }
       let entry = Entry(
         name: name,
-        isOwnFolder: attributes[.type] as? FileAttributeType == .typeDirectory
-          && (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid(),
+        isOwnFolder: isOwnFolder(attributes),
         modified: attributes[.modificationDate] as? Date ?? now
       )
       guard isLeftover(entry, now: now) else { continue }
@@ -69,5 +69,25 @@ nonisolated enum UpdateLeftovers {
         Log.updates.notice("An update's leftover couldn't be removed: \(String(describing: error), privacy: .public)")
       }
     }
+  }
+
+  /// Ejects and removes the disk images earlier updates left in `temporary`, the folder they are made in: each that no
+  /// copy of Echo holds (``DiskImage/sweep(_:)``).
+  ///
+  /// - Parameter temporary: This account's temporary folder.
+  @concurrent static func sweepImages(in temporary: URL) async {
+    let found = (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? []
+    for name in found where name.hasPrefix(UpdateFiles.imagePrefix) {
+      let folder = temporary.appending(path: name, directoryHint: .isDirectory)
+      guard let attributes = try? FileManager.default.attributesOfItem(atPath: folder.path), isOwnFolder(attributes)
+      else { continue }
+      await DiskImage.sweep(folder)
+    }
+  }
+
+  // A folder this account owns, as every folder the updater makes is.
+  private static func isOwnFolder(_ attributes: [FileAttributeKey: Any]) -> Bool {
+    attributes[.type] as? FileAttributeType == .typeDirectory
+      && (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == geteuid()
   }
 }

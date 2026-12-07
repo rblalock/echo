@@ -4,7 +4,7 @@ import Foundation
 nonisolated enum UpdateSchedule {
   /// How often: once a day is plenty for an app that changes every few weeks, and keeps the feed's small file the only
   /// thing Echo fetches unasked.
-  static let checkEvery = Duration.seconds(86_400)
+  static let checkEvery = Duration.day
 
   /// Whether a check is due: a day after the last, or at once if the clock went back past it.
   ///

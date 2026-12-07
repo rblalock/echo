@@ -117,7 +117,7 @@ nonisolated struct UpdateSource: Sendable {
   /// - Throws: ``UpdateFailure/invalid`` when it isn't.
   @concurrent func verify(app: URL, as release: UpdateRelease) async throws(UpdateFailure) {
     try await signer.verify(app)
-    let version = try AppVersion(at: app)
+    let version = try AppVersion.read(at: app)
     guard version.matches(release, from: self) else {
       throw .invalid
     }

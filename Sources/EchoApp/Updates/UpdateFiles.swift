@@ -20,11 +20,20 @@ nonisolated enum UpdateFiles {
   static let retiredPrefix = ".Echo-retired-update-"
   /// The start of a set-aside journal's folder.
   static let setAsidePrefix = ".Echo-previous-update-"
+  /// The start of a disk image's private folder, in the temporary folder.
+  static let imagePrefix = ".Echo-update-image-"
+  /// The mount point inside a disk image's folder.
+  static let mountPoint = "mount"
 
   /// A new folder beside `installed` for a staged copy.
   static func staging(beside installed: URL) -> URL {
     installed.deletingLastPathComponent()
       .appending(path: stagingPrefix + UUID().uuidString, directoryHint: .isDirectory)
+  }
+
+  /// A new folder in `temporary` for a disk image's mount point.
+  static func image(in temporary: URL) -> URL {
+    temporary.appending(path: imagePrefix + UUID().uuidString, directoryHint: .isDirectory)
   }
 
   /// The folder an install under way keeps its journal and the previous copy in.
