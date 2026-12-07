@@ -184,8 +184,11 @@ final class EchoController {
     }
   }
 
+  /// Does what the person asked. While Echo is closed, nothing that would let a session start goes through: sharing
+  /// switched on is kept as their choice, which applies once Echo opens again, and a Mac asking isn't let in.
+  ///
+  /// - Parameter action: What they asked.
   func send(_ action: EchoAction) {
-    guard !isClosed else { return }
     switch action {
     case .share(let on):
       // Without this Mac's key nothing can be shared, and saying so stays.
@@ -193,16 +196,17 @@ final class EchoController {
         failure = nil
       }
       preferences.shareThisMac = on
-      if on {
-        startSharing()
-      } else {
+      if !on {
         stopSharing()
+      } else if !isClosed {
+        startSharing()
       }
     case .letControl(let on):
       prompt.control = on
     case .remember(let on):
       prompt.remember = on
     case .allow(let code):
+      guard !isClosed else { return }
       let prompt = prompt
       tell { await $0.decide(true, code: code, control: prompt.control, remember: prompt.remember) }
     case .decline(let code):

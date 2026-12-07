@@ -17,13 +17,13 @@ final class EchoControllerTests {
   }
 
   // Echo without this Mac's key: nothing is shared or opened, so only its own state moves.
-  private func keyless() throws -> EchoController {
+  private func keyless(_ preferences: Preferences? = nil) throws -> EchoController {
     let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     return EchoController(
       thisMac: .failure(.identityUnavailable),
       tailnet: Tailnet { [] },
       nearby: Nearby { [] },
-      preferences: Preferences(try #require(UserDefaults(suiteName: Self.suite))),
+      preferences: try preferences ?? Preferences(try #require(UserDefaults(suiteName: Self.suite))),
       hidden: HiddenWindows(),
       makeViewer: { _, _ in preconditionFailure("No viewer is made without this Mac's key") },
       arrivals: folder.appending(path: "Arriving", directoryHint: .isDirectory),
@@ -94,13 +94,23 @@ final class EchoControllerTests {
     #expect(letGo)
   }
 
-  @Test("an update that opens Echo again leaves a permission Reopen under way as it was")
+  @Test("an update never closes Echo while a permission Reopen is under way, and leaves it under way")
   func updateLeavesReopen() async throws {
     let echo = try keyless()
     echo.beginReopen()
     #expect(await echo.closeIfIdle() == .retry(after: .zero))
-    echo.resumeAfterUpdate()
     #expect(echo.reopening)
-    #expect(!echo.isIdle)
+  }
+
+  @Test("sharing switched off while Echo is closed for an update stays off when Echo opens again")
+  func shareOffWhileClosed() async throws {
+    let preferences = Preferences(try #require(UserDefaults(suiteName: Self.suite)))
+    preferences.shareThisMac = true
+    let echo = try keyless(preferences)
+    #expect(await echo.closeIfIdle() == .closed)
+    echo.send(.share(false))
+    #expect(!preferences.shareThisMac)
+    echo.resumeAfterUpdate()
+    #expect(!echo.sharing)
   }
 }
