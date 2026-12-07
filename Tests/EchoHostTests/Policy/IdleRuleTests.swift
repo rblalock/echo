@@ -12,8 +12,8 @@ struct IdleRuleTests {
     #expect(IdleRule.answer(busy: false, holding: false, lastEnded: nil, now: now) == .closed)
     #expect(IdleRule.answer(busy: true, holding: false, lastEnded: nil, now: now) == .retry(after: IdleRule.busyRetry))
     #expect(IdleRule.answer(busy: false, holding: true, lastEnded: nil, now: now) == .retry(after: IdleRule.busyRetry))
-    let recently = now - IdleRule.comeBack + .seconds(1)
+    let recently = now - ComeBack.within + .seconds(1)
     #expect(IdleRule.answer(busy: false, holding: false, lastEnded: recently, now: now) == .retry(after: .seconds(1)))
-    #expect(IdleRule.answer(busy: false, holding: false, lastEnded: now - IdleRule.comeBack, now: now) == .closed)
+    #expect(IdleRule.answer(busy: false, holding: false, lastEnded: now - ComeBack.within, now: now) == .closed)
   }
 }

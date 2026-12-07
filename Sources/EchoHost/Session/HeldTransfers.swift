@@ -29,9 +29,8 @@ actor HeldTransfers<Held: Sendable> {
     var waiting: [Int: AsyncStream<Void>.Continuation] = [:]
   }
 
-  /// How long a transfer is kept: the viewer's two minutes of tries, plus the five seconds of silence after which it
-  /// gives a link up, as this Mac may see the session end that much sooner than the viewer starts trying.
-  static var holds: Duration { .seconds(125) }
+  /// How long a transfer is kept: as long as its viewer may come back for it (``ComeBack``).
+  static var holds: Duration { ComeBack.within }
   /// How long a resume waits for a session still ending to hand its transfer over: the session is ended only as the
   /// next is let in, and tells its viewer goodbye within half a second; five seconds, the patience a new stream is
   /// given, covers a slow stop. A drop that arrived is handed over once it is placed, so a placement slower than that

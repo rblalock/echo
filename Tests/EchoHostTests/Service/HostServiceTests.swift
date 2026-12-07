@@ -259,7 +259,7 @@ struct HostServiceTests {
     #expect(await service.closeIfIdle() == .retry(after: IdleRule.busyRetry))
     close()
     await served
-    clock.advance(by: IdleRule.comeBack - .seconds(1))
+    clock.advance(by: ComeBack.within - .seconds(1))
     #expect(await service.closeIfIdle() == .retry(after: .seconds(1)))
     clock.advance(by: .seconds(1))
     #expect(await service.closeIfIdle() == .closed)

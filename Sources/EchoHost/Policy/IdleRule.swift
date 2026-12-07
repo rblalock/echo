@@ -1,10 +1,7 @@
 /// When sharing is idle enough to close for an update without ending anything a Mac is doing or about to do again:
 /// no session runs or is being let in, no request waits, nothing is held for a viewer to take up, and the last
-/// session ended long enough ago that its viewer has stopped trying to come back. A viewer whose link was cut tries
-/// for as long as a cut transfer is held for it, so that is how long it is waited for.
+/// session ended long enough ago that its viewer has stopped trying to come back (``ComeBack``).
 enum IdleRule {
-  /// How long after a session ends its viewer may still come back.
-  static let comeBack = HeldTransfers<HeldDrop>.holds
   /// When to ask again while a Mac is being let in or a transfer is held, which shows nowhere the app can watch: a
   /// Mac let in becomes a session, or is turned away, within the few seconds admission takes.
   static let busyRetry = Duration.seconds(5)
@@ -21,8 +18,8 @@ enum IdleRule {
     guard !busy, !holding else {
       return .retry(after: busyRetry)
     }
-    if let lastEnded, now - lastEnded < comeBack {
-      return .retry(after: comeBack - (now - lastEnded))
+    if let lastEnded, now - lastEnded < ComeBack.within {
+      return .retry(after: ComeBack.within - (now - lastEnded))
     }
     return .closed
   }
