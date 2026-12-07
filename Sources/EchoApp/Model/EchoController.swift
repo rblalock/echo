@@ -199,8 +199,8 @@ final class EchoController {
       if !on {
         stopSharing()
       } else if isClosed {
-        // Shown as the person set it, and started once Echo opens again.
-        sharing = true
+        // Shown as the person set it, and started once Echo opens again; without this Mac's key nothing can be.
+        sharing = thisMac != nil
       } else {
         startSharing()
       }
