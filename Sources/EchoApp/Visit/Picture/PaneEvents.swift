@@ -7,7 +7,7 @@ import EchoWire
 struct PaneEvents {
   /// The picture's viewport, whenever its pixels change.
   var resized: (Viewport) -> Void
-  /// What the person does on the pane: the control shortcut, and the chip's Cancel.
+  /// What the person does on the pane: the control shortcut, and the card's Cancel.
   var event: (ViewerEvent) -> Void
   /// Files dragged over the picture, with whether they are over it; answers whether they would go there.
   var dragging: (Bool) -> Bool

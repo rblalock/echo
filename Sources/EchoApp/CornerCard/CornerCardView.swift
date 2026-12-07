@@ -8,6 +8,9 @@ import SwiftUI
 /// last has faded, so nothing of it is left over the picture to take the pointer. The card is measured by a
 /// controller, as only a controller measures SwiftUI in a given room.
 final class CornerCardView: NSView {
+  // How long after its card goes the empty corner hides: twice the fade, so its last frames are drawn first.
+  private static let faded = Duration.seconds(Motion.cardReshape * 2)
+
   private let card = NSHostingController(rootView: CornerCardCorner(state: nil, primary: {}, cancel: {}))
   // The card alone, measured apart: the corner on screen fills its room, so it can't say the card's size.
   private let measure = NSHostingController(
@@ -82,7 +85,7 @@ final class CornerCardView: NSView {
       let pause = pause
       // Unstructured: hides the empty corner once its card has faded, unless a card shows first, which cancels it.
       hiding = Task { [weak self] in
-        guard (try? await pause(.seconds(Motion.cardReshape))) != nil else { return }
+        guard (try? await pause(Self.faded)) != nil else { return }
         self?.isHidden = true
       }
     } else {
