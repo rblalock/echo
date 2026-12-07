@@ -41,6 +41,13 @@ final class EchoController {
   private(set) var prompt = PromptChoice()
   /// Whether Echo is opening a new copy of itself, so Reopen isn't asked twice.
   private(set) var reopening = false
+  // Whether Echo is closed to sessions for an update, until it opens again or quits.
+  private var closedForUpdate = false
+
+  /// Whether Echo is closed to sessions: reopening, or closed for an update.
+  var isClosed: Bool {
+    reopening || closedForUpdate
+  }
   /// Whether a look is under way.
   private(set) var isLooking = false
   /// When the Mac using this one came in.
@@ -178,7 +185,7 @@ final class EchoController {
   }
 
   func send(_ action: EchoAction) {
-    guard !reopening else { return }
+    guard !isClosed else { return }
     switch action {
     case .share(let on):
       // Without this Mac's key nothing can be shared, and saying so stays.
@@ -274,8 +281,8 @@ final class EchoController {
         }
       }
       if self.service === service {
-        // Reopening stops this copy listening but not the person's choice: the switch stays as they set it.
-        if reopening {
+        // Closing stops this copy listening but not the person's choice: the switch stays as they set it.
+        if isClosed {
           self.service = nil
           host = HostState()
         } else {
@@ -293,11 +300,35 @@ final class EchoController {
     _ = await (visit, shared)
   }
 
-  /// Whether no session is open here or from here, none is asked for or winding down, and Echo isn't reopening: what
-  /// an update waits for before it closes Echo to new sessions. Observable.
+  /// Whether no session is open here or from here, none is asked for or winding down, and Echo isn't closed: what an
+  /// update waits for before it closes Echo to new sessions. Observable.
   var isIdle: Bool {
-    !reopening && stopsUnderway == 0 && host.viewer == nil && host.request == nil && viewer?.visiting == nil
-      && viewer?.drainingVisits ?? 0 == 0
+    Self.isIdle(
+      closed: isClosed,
+      stopsUnderway: stopsUnderway,
+      host: host,
+      visiting: viewer?.visiting != nil,
+      drainingVisits: viewer?.drainingVisits ?? 0
+    )
+  }
+
+  /// Whether Echo is idle enough for an update to close it.
+  ///
+  /// - Parameters:
+  ///   - closed: Whether Echo is reopening, or already closed for an update.
+  ///   - stopsUnderway: Services switched off whose sessions may still post until they end.
+  ///   - host: The session this Mac shares, and the Mac asking for one.
+  ///   - visiting: Whether this Mac shows another.
+  ///   - drainingVisits: Visits that ended and still let go of their session.
+  /// - Returns: Whether it is idle.
+  static func isIdle(
+    closed: Bool,
+    stopsUnderway: Int,
+    host: HostState,
+    visiting: Bool,
+    drainingVisits: Int
+  ) -> Bool {
+    !closed && stopsUnderway == 0 && host.viewer == nil && host.request == nil && !visiting && drainingVisits == 0
   }
 
   /// Closes Echo to new sessions for an update, while it is idle: no Mac may open this one, nor this one another,
@@ -305,21 +336,46 @@ final class EchoController {
   ///
   /// - Returns: Whether it closed, or when to ask again.
   func closeIfIdle() async -> IdleAnswer {
-    guard isIdle else {
+    let service = service
+    return await Self.close(
+      idle: isIdle,
+      shut: { self.shutForUpdate($0) },
+      sharing: { await service?.closeIfIdle() ?? .closed },
+      letGo: letGoForReopen
+    )
+  }
+
+  /// Closes Echo for an update: shut before sharing is asked, so nothing starts while it answers; open again when
+  /// sharing isn't idle yet; and let go once it is.
+  ///
+  /// - Parameters:
+  ///   - idle: Whether Echo is idle (``isIdle``).
+  ///   - shut: Shuts Echo to sessions, or opens it again.
+  ///   - sharing: Closes sharing if it is idle, or says when to ask again.
+  ///   - letGo: Lets go of what this copy holds, so the new version can take it.
+  /// - Returns: Whether it closed, or when to ask again.
+  static func close(
+    idle: Bool,
+    shut: (Bool) -> Void,
+    sharing: () async -> IdleAnswer,
+    letGo: () async -> Void
+  ) async -> IdleAnswer {
+    guard idle else {
       return .retry(after: .zero)
     }
-    reopening = true
-    viewer?.isClosing = true
-    if let service {
-      let answer = await service.closeIfIdle()
-      guard answer == .closed else {
-        reopening = false
-        viewer?.isClosing = false
-        return answer
-      }
+    shut(true)
+    let answer = await sharing()
+    guard answer == .closed else {
+      shut(false)
+      return answer
     }
-    await letGoForReopen()
+    await letGo()
     return .closed
+  }
+
+  private func shutForUpdate(_ shut: Bool) {
+    closedForUpdate = shut
+    viewer?.isClosing = shut
   }
 
   /// Reopen was clicked: until it opens or fails, it isn't asked again.
@@ -329,14 +385,14 @@ final class EchoController {
 
   /// Reopen couldn't open the new copy: sharing comes back as the person left it, and the panel says what happened.
   func reopenFailed() {
-    resumeAfterUpdate()
+    reopening = false
+    resumeSharing()
     failure = .reopenFailed
   }
 
   /// An update that closed Echo didn't install: sessions open again, and sharing comes back as the person left it.
   func resumeAfterUpdate() {
-    viewer?.isClosing = false
-    reopening = false
+    shutForUpdate(false)
     resumeSharing()
   }
 
@@ -361,8 +417,8 @@ final class EchoController {
     if service === stopping {
       service = nil
     }
-    // Reopen failed while this was still letting go: sharing comes back now that it can.
-    if !reopening {
+    // Reopen failed, or the update was called off, while this was still letting go: sharing comes back now that it can.
+    if !isClosed {
       resumeSharing()
     }
   }
@@ -495,7 +551,7 @@ final class EchoController {
   ///
   /// - Parameter address: Its address, as the Mac list has it.
   func open(_ address: String) {
-    guard !reopening else { return }
+    guard !isClosed else { return }
     let dial = directory.opening(address)
     viewer?.connect(to: address, called: dial.name, expecting: dial.expecting)
   }

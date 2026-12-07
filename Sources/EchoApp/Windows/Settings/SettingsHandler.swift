@@ -63,10 +63,10 @@ struct SettingsHandler {
     }
   }
 
-  /// Reopens Echo, so it sees Screen Recording turned on: once, as a second click, or another Reopen's, while Echo
-  /// reopens would open a second copy.
+  /// Reopens Echo, so it sees Screen Recording turned on: once, and not while an update closed it, as a second click,
+  /// or another Reopen's, while Echo reopens would open a second copy.
   func reopen() {
-    guard !echo.reopening else {
+    guard !echo.isClosed else {
       return
     }
     echo.beginReopen()
