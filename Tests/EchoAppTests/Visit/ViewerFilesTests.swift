@@ -106,7 +106,7 @@ struct ViewerFilesTests {
 
   @Test("the end says dropped, saved in that folder, or shown in Finder with what to do, never Downloads")
   func endings() {
-    func ended(_ outcome: FileOutcome, count: Int = 1, links: Int = 0) -> TransferState {
+    func ended(_ outcome: FileOutcome, count: Int = 1, links: Int = 0) -> CornerCardState {
       let landing = FileLanding(outcome: outcome, name: "report 2.pdf")
       let report = TransferReport(
         name: "report.pdf",

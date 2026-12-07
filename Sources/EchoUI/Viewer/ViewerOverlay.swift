@@ -2,7 +2,7 @@ import SwiftUI
 
 /// What is ever drawn on the picture, all solid: the control ring, the lit edge while files dragged over it would go
 /// there, the stats card, a paused picture's dimming and, once the pause has lasted, its chip, and at the bottom the
-/// control note and a note, above the transfer chip when there is one. It never takes a click; each part comes and
+/// control note and a note, above the corner card when there is one. It never takes a click; each part comes and
 /// goes with a short fade, and the ring and the control note with their own timing.
 public struct ViewerOverlay: View {
   let state: ViewerChromeState
@@ -81,7 +81,7 @@ public struct ViewerOverlay: View {
             Text(note)
               .font(Typography.small)
           }
-          .padding(.bottom, state.noteRaised ? ViewerLayout.noteOverChip : Spacing.m)
+          .padding(.bottom, state.noteRaised ? ViewerLayout.noteOverCard : Spacing.m)
           .transition(.opacity)
         }
       }
@@ -101,7 +101,7 @@ public struct ViewerOverlay: View {
     .animation(Motion.strong(Motion.crossFade), value: state.dimmed)
     .animation(Motion.strong(Motion.crossFade), value: state.reconnecting)
     .animation(Motion.strong(Motion.crossFade), value: state.reconnectingDetail)
-    // A note rises over the transfer chip as the chip fades in, and settles back as it goes, rather than jumping.
+    // A note rises over the corner card as the chip fades in, and settles back as it goes, rather than jumping.
     .animation(Motion.strong(Motion.crossFade), value: state.noteRaised)
     .animation(Motion.strong(Motion.crossFade), value: state.note)
     .animation(Motion.strong(Motion.crossFade), value: state.statsLines.isEmpty)

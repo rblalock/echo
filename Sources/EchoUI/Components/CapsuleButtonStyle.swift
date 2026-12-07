@@ -189,8 +189,8 @@ extension ButtonStyle where Self == CapsuleButtonStyle {
         Button(PreviewStates.bringWord) {}
           .buttonStyle(.capsule(.quietDefault, .large))
       }
-      .padding(ViewerLayout.transferPadding)
-      .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+      .padding(CornerCardLayout.padding)
+      .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Radius.cornerCard, style: .continuous))
       .padding(Spacing.l)
       .background(PreviewStates.wallpaper)
     }

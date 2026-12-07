@@ -47,7 +47,7 @@ extension ViewerPresenter {
       return state
     }
     if let getting {
-      state.transfer = TransferState(line: ViewerWords.getting(getting), mark: .going)
+      state.transfer = CornerCardState(line: ViewerWords.getting(getting), mark: .going)
     } else if let fetch, showsFetch(transfer: transfer, fetch: fetch, fetchFirst: fetchFirst) {
       state.transfer = Self.fetch(fetch, from: chrome.name, control: control)
     } else if let transfer, shows(transfer) {
@@ -96,12 +96,12 @@ extension ViewerPresenter {
   ///   - name: The other Mac's name.
   ///   - control: Whether the other Mac lets this one control it, which says why it refused.
   /// - Returns: The chip.
-  static func transfer(_ report: TransferReport, to name: String, control: ControlLeave) -> TransferState {
+  static func transfer(_ report: TransferReport, to name: String, control: ControlLeave) -> CornerCardState {
     let waiting = report.waiting > 0 ? ViewerWords.moreAfter(report.waiting) : nil
     let cancel = report.isCancellable ? ViewerWords.cancelTransfer : nil
     switch report.stage {
     case .reading:
-      return TransferState(
+      return CornerCardState(
         line: ViewerWords.sending(report.name, count: report.count, to: name),
         detail: waiting,
         cancel: cancel,
@@ -139,10 +139,10 @@ extension ViewerPresenter {
     of total: UInt64,
     detail: String? = nil,
     cancel: String?
-  ) -> TransferState {
+  ) -> CornerCardState {
     let share = total == 0 ? 1 : Double(done) / Double(total)
     let whole = share * Double(percentScale)
-    return TransferState(
+    return CornerCardState(
       line: line,
       detail: detail,
       progress: share,
@@ -158,7 +158,7 @@ extension ViewerPresenter {
     _ report: TransferReport,
     to name: String,
     control: ControlLeave
-  ) -> TransferState {
+  ) -> CornerCardState {
     let file = report.name
     let count = report.count
     let leftOut = report.linksLeftOut > 0 ? ViewerWords.linksLeftOut(report.linksLeftOut) : nil
@@ -167,14 +167,15 @@ extension ViewerPresenter {
       let landed = landing.name.isEmpty ? file : landing.name
       switch landing.outcome {
       case .dropped:
-        return TransferState(line: ViewerWords.dropped(landed, count: count, on: name), detail: leftOut, mark: .done)
+        return CornerCardState(line: ViewerWords.dropped(landed, count: count, on: name), detail: leftOut, mark: .done)
       case .saved, .opened:
-        return TransferState(line: ViewerWords.saved(landed, count: count, on: name), detail: leftOut, mark: .done)
+        return CornerCardState(line: ViewerWords.saved(landed, count: count, on: name), detail: leftOut, mark: .done)
       case .onClipboard:
-        return TransferState(line: ViewerWords.copiedThere(name), detail: leftOut, mark: .done)
+        return CornerCardState(line: ViewerWords.copiedThere(name), detail: leftOut, mark: .done)
       case .shown:
-        return TransferState(
+        return CornerCardState(
           line: ViewerWords.shown(on: name),
+          lineLimit: nil,
           detail: ViewerWords.keepShown(landed, count: count),
           mark: .problem
         )
@@ -193,8 +194,9 @@ extension ViewerPresenter {
     }
   }
 
-  private static func problem(_ line: String) -> TransferState {
-    TransferState(line: line, mark: .problem)
+  // A problem's line is shown whole: what went wrong and what to do is cut short nowhere.
+  private static func problem(_ line: String) -> CornerCardState {
+    CornerCardState(line: line, lineLimit: nil, mark: .problem)
   }
 
   private static func refused(_ refusal: FileRefusal, bytes: UInt64, name: String, control: ControlLeave) -> String {

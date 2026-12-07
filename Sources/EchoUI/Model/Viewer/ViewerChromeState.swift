@@ -70,10 +70,10 @@ public struct ViewerChromeState: Equatable, Sendable {
   /// The stats card's rows; none while the card is hidden.
   public var statsLines: [StatsLine]
   /// Files going to the other Mac, or just gone; nil for none.
-  public var transfer: TransferState?
+  public var transfer: CornerCardState?
   /// Whether files dragged over the picture would go there if let go: the picture's edge lights.
   public var dropping = false
-  /// Whether the note sits above the transfer chip, which takes its place at the bottom.
+  /// Whether the note sits above the corner card, which takes its place at the bottom.
   public var noteRaised: Bool {
     transfer != nil
   }

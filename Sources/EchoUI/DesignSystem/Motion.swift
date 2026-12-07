@@ -9,6 +9,10 @@ public enum Motion {
   public static let panelClose = 0.1
   /// The panel's rows coming, going and changing, and the panel's height following them.
   public static let panelChange = 0.2
+  /// The corner card coming, going, or changing shape around its next message as its words cross-fade, in one
+  /// animation: as long as a window easing to its new frame, long enough to follow, short enough that its words never
+  /// wait.
+  static let cardReshape = windowFit
   /// A row lighting under the pointer, and letting go.
   static let lightIn = 0.06
   static let lightOut = 0.15

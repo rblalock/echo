@@ -11,16 +11,10 @@ public enum ViewerLayout {
   static let dropEdge: CGFloat = 4
   /// How strongly the picture is tinted while files dragged over it would go there.
   static let dropTint = 0.08
-  /// The transfer card: the most it spreads, its symbol, and its inset from the picture's corner.
-  public static let transferWidth: CGFloat = 300
-  static let transferSymbol: CGFloat = 20
-  static let transferPadding = EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 8)
-  /// The card's distance from the picture's bottom and trailing edges.
-  public static let transferBottom = Spacing.m
   /// The icon each item shows under the pointer as it is dragged out of the picture, as Finder's dragged icons are.
   public static let draggedIcon: CGFloat = 32
-  /// A note's distance from the bottom while the transfer chip sits there.
-  static let noteOverChip: CGFloat = 64
+  /// A note's distance from the bottom while the corner card sits there.
+  static let noteOverCard: CGFloat = 64
   static let statsWidth: CGFloat = 196
   static let statsTop: CGFloat = 36
   static let statsTrailing: CGFloat = 12

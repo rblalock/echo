@@ -19,7 +19,7 @@ struct ViewerFetchesTests {
     return FetchReport(offered, stage: stage)
   }
 
-  private static func card(_ report: FetchReport, control: ControlLeave = .allowed) -> TransferState {
+  private static func card(_ report: FetchReport, control: ControlLeave = .allowed) -> CornerCardState {
     ViewerPresenter.fetch(report, from: "work", control: control)
   }
 

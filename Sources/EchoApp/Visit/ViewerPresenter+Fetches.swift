@@ -14,12 +14,12 @@ extension ViewerPresenter {
   ///   - name: The other Mac's name.
   ///   - control: Whether the other Mac lets this one control it, which says why it refused.
   /// - Returns: The card.
-  static func fetch(_ report: FetchReport, from name: String, control: ControlLeave) -> TransferState {
+  static func fetch(_ report: FetchReport, from name: String, control: ControlLeave) -> CornerCardState {
     let picture = report.purpose == .pastedPicture
     let size = ByteCountFormatter.string(fromByteCount: Int64(clamping: report.bytes), countStyle: .file)
     switch report.stage {
     case .asking:
-      return TransferState(
+      return CornerCardState(
         line: ViewerWords.bringHere(report.name, items: report.items),
         detail: ViewerWords.offeredSize(size, on: name),
         action: ViewerWords.bring,
@@ -34,13 +34,13 @@ extension ViewerPresenter {
       let line = ViewerWords.gettingFrom(report.name, items: report.items, picture: picture, from: name)
       // A drag's bytes are told only as its transfer begins: until then the ring turns, as no share can be said.
       guard total > 0 || report.purpose != .dragged else {
-        return TransferState(line: line, cancel: ViewerWords.cancelTransfer, mark: .going)
+        return CornerCardState(line: line, cancel: ViewerWords.cancelTransfer, mark: .going)
       }
       return going(line, taken, of: total, cancel: ViewerWords.cancelTransfer)
     case .paused(let taken, let total):
       return going(ViewerWords.waitingForConnection, taken, of: total, cancel: ViewerWords.cancelTransfer)
     case .placed(let folder):
-      return TransferState(line: ViewerWords.placed(report.name, items: report.items, in: folder), mark: .done)
+      return CornerCardState(line: ViewerWords.placed(report.name, items: report.items, in: folder), mark: .done)
     case .ended(let end):
       return ended(end, report, from: name, size: size, control: control)
     }
@@ -52,17 +52,18 @@ extension ViewerPresenter {
     from name: String,
     size: String,
     control: ControlLeave
-  ) -> TransferState {
+  ) -> CornerCardState {
     let file = report.name
     switch end {
     case .landed(let landing) where landing.outcome == .shown:
-      return TransferState(
+      return CornerCardState(
         line: ViewerWords.shownInFinder,
+        lineLimit: nil,
         detail: ViewerWords.copiedHereMeanwhile(file),
         mark: .problem
       )
     case .landed:
-      return TransferState(line: ViewerWords.copiedFrom(name), mark: .done)
+      return CornerCardState(line: ViewerWords.copiedFrom(name), mark: .done)
     case .refused(let refusal):
       return problem(refused(refusal, report, from: name, size: size, control: control))
     case .failed(let failure):
@@ -74,8 +75,9 @@ extension ViewerPresenter {
     }
   }
 
-  private static func problem(_ line: String) -> TransferState {
-    TransferState(line: line, mark: .problem)
+  // A problem's line is shown whole: what went wrong and what to do is cut short nowhere.
+  private static func problem(_ line: String) -> CornerCardState {
+    CornerCardState(line: line, lineLimit: nil, mark: .problem)
   }
 
   private static func refused(

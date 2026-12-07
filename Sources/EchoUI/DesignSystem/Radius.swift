@@ -14,6 +14,6 @@ enum Radius {
   /// A name's field, in place in its row or in the editor.
   static let field: CGFloat = 5
   static let stats: CGFloat = 10
-  /// The transfer card: a capsule at one line, its corners following the close button 8 pt in at two.
-  static let chip: CGFloat = 20
+  /// The corner card: a capsule at one line, its corners following the close button 8 pt in at two.
+  static let cornerCard: CGFloat = 20
 }

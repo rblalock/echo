@@ -7,14 +7,14 @@ import SwiftUI
 
 /// The other Mac's picture and what sits on it, shown on the main window's card: the picture in its scroll view, at
 /// Fit in the display's shape or one pixel per pixel, its corners rounded in a window; the solid overlay and the
-/// transfer chip over it. One pane lives as long as the app and serves each visit in turn; between visits it is hidden,
+/// transfer card over it. One pane lives as long as the app and serves each visit in turn; between visits it is hidden,
 /// and while one shows, the window it is in is left out of the picture this Mac shares.
 final class PicturePane: NSView {
   private let picture = PictureView()
   private let scroller = NSScrollView()
   // Made with the first visit's chrome, as it has nothing to draw before.
   private var overlay: PassThroughHostingView<ViewerOverlay>?
-  private let chip = TransferChipView()
+  private let card = CornerCardView()
   private let preferences: Preferences
   private let leftOut: LeftOutWindow
   private lazy var input = PaneInput(picture: picture, preferences: preferences) { [weak self] in
@@ -22,6 +22,17 @@ final class PicturePane: NSView {
   }
   private var report = ViewportReport()
   private var chrome: ViewerChromeState?
+  /// Called as the picture's card comes, goes or moves, so a card of the window's own stands clear of it.
+  var cardMoved: () -> Void = {}
+
+  /// Where the picture's card stands in `view`, while one shows there.
+  ///
+  /// - Parameter view: A view the pane is in.
+  /// - Returns: The card's frame in it, or nil while no card shows.
+  func cardFrame(in view: NSView) -> CGRect? {
+    guard card.isShown, !isHiddenOrHasHiddenAncestor, isDescendant(of: view) else { return nil }
+    return convert(card.cardFrame, to: view)
+  }
   private var covered = false
   // Whether the stage takes the screen: the picture on black, its corners square.
   private var takesScreen = false
@@ -99,7 +110,7 @@ final class PicturePane: NSView {
     // The pane does its own geometry: a title bar over it never insets the picture, nor moves it under the pointer.
     scroller.automaticallyAdjustsContentInsets = false
     addSubview(scroller)
-    addSubview(chip)
+    addSubview(card)
     isHidden = true
   }
 
@@ -123,7 +134,7 @@ final class PicturePane: NSView {
     drawn = nil
     noteSeen = false
     noteShown = false
-    chip.reset()
+    card.show(nil, primary: {}, cancel: {})
     self.input.begin(input)
     isHidden = false
     needsLayout = true
@@ -140,6 +151,7 @@ final class PicturePane: NSView {
     noteTimer?.cancel()
     isHidden = true
     CATransaction.flush()
+    cardMoved()
     ended()
     leftOut.putBack()
   }
@@ -232,7 +244,7 @@ final class PicturePane: NSView {
     reportViewport()
   }
 
-  /// Draws the overlay and the chip, and routes input for the chrome's mode. The control note shows the first time
+  /// Draws the overlay and the card, and routes input for the chrome's mode. The control note shows the first time
   /// control begins in a visit, and each time while the picture has the screen.
   ///
   /// - Parameter chrome: What to draw.
@@ -251,7 +263,12 @@ final class PicturePane: NSView {
       return
     }
     drawn = (chrome, note, corner)
-    chip.show(chrome.transfer) { [weak self] in self?.events.event($0) }
+    card.show(chrome.transfer) { [weak self] in
+      self?.events.event(.bringFiles)
+    } cancel: { [weak self] in
+      self?.events.event(.cancelTransfer)
+    }
+    cardMoved()
     if chrome.transfer != nil {
       needsLayout = true
     }
@@ -267,7 +284,7 @@ final class PicturePane: NSView {
       picture.frame = NSRect(origin: .zero, size: area.size)
     }
     overlay?.frame = area
-    placeChip(in: area)
+    placeCard(in: area)
     roundCorners()
     if !inLiveResize {
       reportViewport()
@@ -339,7 +356,7 @@ final class PicturePane: NSView {
     let made = PassThroughHostingView(rootView: view)
     made.sizingOptions = []
     made.safeAreaRegions = []
-    addSubview(made, positioned: .below, relativeTo: chip)
+    addSubview(made, positioned: .below, relativeTo: card)
     overlay = made
     needsLayout = true
   }
@@ -383,14 +400,10 @@ final class PicturePane: NSView {
     scroller.backgroundColor = .black
   }
 
-  // The chip in the picture's bottom-trailing corner, as large as its words need in the room the picture leaves it;
-  // measured only while it shows, as a transfer coming or changing lays the pane out again.
-  private func placeChip(in area: NSRect) {
-    guard !chip.isHidden else {
-      return
-    }
-    let size = chip.size(in: TransferChipPlace.room(in: area))
-    chip.frame = TransferChipPlace.frame(size: size, in: area)
+  // The card's corner of the picture, at every layout: a transfer coming or changing lays the pane out again.
+  private func placeCard(in area: NSRect) {
+    card.place(in: area)
+    cardMoved()
   }
 
   // Tells the other Mac the picture's viewport, if it is to be told now.
