@@ -47,7 +47,9 @@ final class Race<Value: Sendable>: Sendable {
   /// Offers an outcome; only the first counts.
   ///
   /// - Parameter value: The outcome.
-  func settle(_ value: Value) {
+  /// - Returns: Whether it was the first.
+  @discardableResult
+  func settle(_ value: Value) -> Bool {
     let won = state.withLock { state -> (CheckedContinuation<Value, Never>?, [@Sendable () -> Void])? in
       guard !state.done else {
         return nil
@@ -61,11 +63,12 @@ final class Race<Value: Sendable>: Sendable {
       return (state.waiting, state.losers)
     }
     guard let (waiting, losers) = won else {
-      return
+      return false
     }
     waiting?.resume(returning: value)
     for stop in losers {
       stop()
     }
+    return true
   }
 }
