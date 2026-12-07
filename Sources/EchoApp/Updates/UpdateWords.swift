@@ -57,6 +57,8 @@ enum UpdateWords {
       )
     case .restore:
       String(localized: "Couldn’t restore Echo.", comment: "Update card: putting the old version back failed")
+    case .unfinished:
+      String(localized: "An earlier update didn’t finish.", comment: "Update card: an earlier install left its folder")
     case .changed: String(localized: "Echo changed on disk.", comment: "Update card: another install replaced Echo")
     case .inUse:
       String(localized: "Echo is open in another account.", comment: "Update card: another account runs this copy")
@@ -78,13 +80,22 @@ enum UpdateWords {
     case .changed: String(localized: "Reopen Echo and check again.", comment: "Update card: what to do")
     case .restore:
       String(
-        localized: "Quit Echo, then install a fresh copy in a different folder.",
+        localized: "Quit Echo, then download it again and replace this copy.",
         comment: "Update card: what to do when the old version couldn't be put back"
+      )
+    case .unfinished:
+      String(
+        localized: "Quit Echo, then open it again.",
+        comment: "Update card: what to do when an earlier install left its folder; opening again settles it"
       )
     case .save: String(localized: "Check your free disk space.", comment: "Update card: what to do")
     case .network: String(localized: "Check your internet connection.", comment: "Update card: what to do")
     case .inUse: String(localized: "Quit Echo in every account, then try again.", comment: "Update card: what to do")
-    case .unstopped: String(localized: "Quit Echo, then open it again.", comment: "Update card: what to do")
+    case .unstopped:
+      String(
+        localized: "Quit the other copy of Echo, with Force Quit if it doesn’t respond. Echo goes on once it has.",
+        comment: "Update card: what to do when the new version still runs beside this one"
+      )
     case .unconfigured, .invalid, .incompatible: nil
     }
   }

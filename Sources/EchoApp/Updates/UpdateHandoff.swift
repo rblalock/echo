@@ -30,31 +30,33 @@ enum UpdateHandoff {
     let transaction: UpdateTransaction
     do throws(UpdateFailure) {
       lock = try FolderLock(for: staged.installed)
-      // The copy installed must still be the one this copy staged against, and the very code running here.
-      guard (try? AppVersion(at: staged.installed).build) == staged.previousBuild,
-        await checks.isRunning(staged.installed)
-      else {
-        throw .changed
-      }
-      transaction = try UpdateTransaction.begin(staged)
     } catch {
       staged.discard()
       throw error
     }
     defer { lock.release() }
     do throws(UpdateFailure) {
-      try await checks.verify(transaction.backup)
-      // Last, as a copy in another account can open while the staged one is checked.
-      guard !checks.othersRunning(staged.installed) else {
-        throw .inUse
+      // The copy installed must still be the one this copy staged against, and the very code running here.
+      guard (try? AppVersion(at: staged.installed).build) == staged.previousBuild,
+        await checks.isRunning(staged.installed)
+      else {
+        throw .changed
       }
-      try transaction.exchange()
+      try await checks.verify(staged.candidate)
+      // Last before the swap, as a copy in another account can open while the staged one is checked. The staged copy
+      // stays for a try once that copy quits, when it is checked again under the lock.
+      guard await !checks.othersRunning(staged.installed) else { throw .inUse }
+      transaction = try UpdateTransaction.begin(staged)
     } catch .inUse {
-      // The staged copy stays, for a try once that copy quits; it is checked again then, under the lock.
-      do { try transaction.withdraw(to: staged) } catch { try transaction.retire() }
       throw .inUse
     } catch {
-      try transaction.retire()
+      staged.discard()
+      throw error
+    }
+    do throws(UpdateFailure) {
+      try transaction.exchange()
+    } catch {
+      await transaction.retire()
       throw error
     }
     do {
@@ -64,11 +66,11 @@ enum UpdateHandoff {
       throw .unstopped
     } catch {
       _ = try transaction.restore()
-      try transaction.retire()
+      await transaction.retire()
       throw error
     }
     // The replacement owns sharing once it is ready. A later launch can retire the acknowledged journal.
-    try? transaction.retire()
+    await transaction.retire()
   }
 
   /// The default launch: opens the swapped-in copy with the install's identifier, as ``reopen(_:transaction:signer:)``.
@@ -106,11 +108,11 @@ enum UpdateHandoff {
     }
     guard await verify(transaction.backup) else { throw .restore }
     if transaction.handshake.acknowledged, try transaction.exchanged() {
-      try transaction.retire()
+      await transaction.retire()
       return false
     }
     let restored = try transaction.restore()
-    try transaction.retire()
+    await transaction.retire()
     return restored
   }
 
@@ -173,13 +175,21 @@ enum UpdateHandoff {
         }
       if isReady { return }
     }
-    do { try transaction?.handshake.withdraw() } catch { throw .unstopped }
+    let withdrawn: Bool
+    do throws(UpdateFailure) {
+      try transaction?.handshake.withdraw()
+      withdrawn = true
+    } catch {
+      withdrawn = false
+    }
     if let opened { try await stop(opened, pause: pause) }
     if let pid = transaction?.handshake.launchingPID, pid != opened?.processIdentifier,
       let registered = NSRunningApplication(processIdentifier: pid), await signer.runs(url, pid: pid)
     {
       try await stop(registered, pause: pause)
     }
+    // A launch not withdrawn could still take over later, as a copy that wouldn't stop may.
+    guard withdrawn else { throw .unstopped }
     throw failure
   }
 

@@ -7,7 +7,7 @@ struct HandoffChecks {
   /// Checks the staged copy's signature and version once more, right before the swap.
   let verify: (URL) async throws(UpdateFailure) -> Void
   /// Whether another process, in any account, runs from the installed app.
-  let othersRunning: (URL) -> Bool
+  let othersRunning: (URL) async -> Bool
 
   /// The checks for `release`, from `source`.
   ///
@@ -19,7 +19,7 @@ struct HandoffChecks {
     Self(
       isRunning: { await source.signer.runs($0) },
       verify: { app throws(UpdateFailure) in try await source.verify(app: app, as: release) },
-      othersRunning: { RunningCopies.others(in: $0) }
+      othersRunning: { await RunningCopies.others(in: $0) }
     )
   }
 }

@@ -14,11 +14,12 @@ struct UpdatePresenterTests {
     #expect(card.progress == 0.019)
   }
 
-  @Test("Retry shows only where trying again can work, and a failure shows its line whole")
+  @Test("Retry and Dismiss show only where they can work, and a failure shows its line whole")
   func failures() throws {
-    for failure in [UpdateFailure.network, .inUse, .restore, .changed, .unstopped] {
+    for failure in [UpdateFailure.network, .inUse, .restore, .unfinished, .changed, .unstopped] {
       let card = try #require(UpdatePresenter.card(.failed(failure, release)))
       #expect((card.action != nil) == failure.canRetry)
+      #expect((card.cancel != nil) == failure.canDismiss)
       #expect(card.lineLimit == nil)
     }
   }

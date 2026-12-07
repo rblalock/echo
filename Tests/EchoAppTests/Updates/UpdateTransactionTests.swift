@@ -16,18 +16,6 @@ struct UpdateTransactionTests {
     }
   }
 
-  @Test("taking an install back before the swap leaves the staged copy as it was, with no journal")
-  func withdrawToStaged() async throws {
-    try await InstallFixture.withInstall { staged in
-      let transaction = try UpdateTransaction.begin(staged)
-      try transaction.withdraw(to: staged)
-      #expect(!FileManager.default.fileExists(atPath: UpdateFiles.pending(for: staged.installed).path))
-      #expect(!FileManager.default.fileExists(atPath: staged.folder.appending(path: UpdateFiles.journal).path))
-      let kept = try InstallFixture.build(at: staged.candidate)
-      #expect(kept == "11")
-    }
-  }
-
   @Test("an install never begins over another's pending folder")
   func pendingLeftBehind() async throws {
     try await InstallFixture.withInstall { staged in
@@ -35,7 +23,7 @@ struct UpdateTransactionTests {
         at: UpdateFiles.pending(for: staged.installed),
         withIntermediateDirectories: false
       )
-      #expect(throws: UpdateFailure.restore) { try UpdateTransaction.begin(staged) }
+      #expect(throws: UpdateFailure.unfinished) { try UpdateTransaction.begin(staged) }
     }
   }
 }

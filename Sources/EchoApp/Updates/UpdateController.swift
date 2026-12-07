@@ -5,9 +5,6 @@ import Foundation
 /// this Mac, then reopens Echo: what the update card in the main window's corner follows.
 @Observable
 final class UpdateController {
-  /// Swaps a staged copy in and opens it: the staged copy, the release the feed signed, and where it came from.
-  typealias Install = (StagedUpdate, UpdateRelease, UpdateSource) async throws(UpdateFailure) -> Void
-
   /// How often opening the window checks by itself: once a day is plenty for an app that changes every few weeks,
   /// and keeps the feed's small file the only thing Echo fetches unasked.
   nonisolated static let checkEvery = Duration.seconds(86_400)
@@ -26,13 +23,13 @@ final class UpdateController {
   private let macOS: OperatingSystemVersion
   private let preferences: Preferences
   private let gate: SessionGate
-  private let installing: Install
+  private let steps: UpdateSteps
   private let quit: () -> Void
   private let clock: UpdateClock
   @ObservationIgnored private var work: Task<Void, Never>?
   @ObservationIgnored private var quitting = false
-  // A failed restore leaves the copy on disk unknown: no update starts until Echo is installed again by hand.
-  @ObservationIgnored private var needsReinstall = false
+  // A failure no update may start past (``UpdateFailure/blocksUpdates``), which a check shows instead.
+  @ObservationIgnored private var blocked: UpdateFailure?
   // A verified copy kept while another account runs Echo, so Retry checks it again and installs, without a download.
   @ObservationIgnored private var kept: (staged: StagedUpdate, source: UpdateSource)?
 
@@ -43,7 +40,7 @@ final class UpdateController {
   ///   - preferences: When the last check was.
   ///   - transport: How the feed and the image are fetched.
   ///   - gate: The app's sessions and the person's presence, which an install waits on.
-  ///   - install: Swaps a staged copy in and opens it.
+  ///   - steps: Installs a staged copy, and settles an install whose new copy wouldn't let go.
   ///   - quit: Quits this copy, once the new one took over.
   ///   - clock: The time, and waits on it.
   init(
@@ -51,13 +48,7 @@ final class UpdateController {
     preferences: Preferences,
     transport: UpdateTransport,
     gate: SessionGate,
-    install: @escaping Install = { staged, release, source throws(UpdateFailure) in
-      try await UpdateHandoff.install(
-        staged,
-        checks: .live(release: release, source: source),
-        launch: UpdateHandoff.launching(signer: source.signer)
-      )
-    },
+    steps: UpdateSteps,
     quit: @escaping () -> Void,
     clock: UpdateClock = .live
   ) {
@@ -70,7 +61,7 @@ final class UpdateController {
     macOS = configuration.macOS
     self.preferences = preferences
     self.gate = gate
-    installing = install
+    self.steps = steps
     self.quit = quit
     self.clock = clock
   }
@@ -91,12 +82,14 @@ final class UpdateController {
   ///
   /// - Parameter failure: Why.
   func recoveryFailed(_ failure: UpdateFailure) {
-    if failure == .restore { needsReinstall = true }
+    if failure.blocksUpdates { blocked = failure }
     phase = .failed(failure, nil)
   }
 
-  /// Puts the card away, stopping what is under way, except an install already reopening Echo.
+  /// Puts the card away, stopping what is under way, except an install already reopening Echo or a failure the person
+  /// must deal with first.
   func dismiss() {
+    if case .failed(let failure, _) = phase, !failure.canDismiss { return }
     guard phase != .reopening else { return }
     work?.cancel()
     discardKept()
@@ -131,8 +124,9 @@ final class UpdateController {
   /// A check the person asked for: the card shows it, and what it found.
   func check() {
     guard !quitting else { return }
-    if needsReinstall {
-      phase = .failed(.restore, nil)
+    if let blocked {
+      if case .failed(blocked, _) = phase { return }
+      phase = .failed(blocked, nil)
       return
     }
     switch phase {
@@ -164,7 +158,7 @@ final class UpdateController {
   }
 
   private func checkQuietly() {
-    guard !quitting, !needsReinstall else { return }
+    guard !quitting, blocked == nil else { return }
     begin(.quietCheck)
   }
 
@@ -316,7 +310,7 @@ final class UpdateController {
   private func finish(_ staged: StagedUpdate, release: UpdateRelease, from source: UpdateSource) async -> Bool {
     phase = .reopening
     do throws(UpdateFailure) {
-      try await installing(staged, release, source)
+      try await steps.install(staged, release, source)
       handedOff = true
       // A quit under way waits for this install, and finishes once it has.
       if !quitting {
@@ -329,17 +323,33 @@ final class UpdateController {
       }
       return false
     } catch {
-      // This copy goes on running whatever happened on disk, so the Mac is given back: unless quitting, or a new
-      // copy that couldn't be stopped may be sharing it.
-      if !quitting, error != .unstopped { gate.resume() }
-      if error == .restore {
-        recoveryFailed(error)
-      } else {
-        phase = .failed(error, release)
+      // This copy goes on running whatever happened on disk, so the Mac is given back: unless quitting, which ends
+      // sharing for good, or while a new copy may be sharing it.
+      if !quitting, error.resumesSharing { gate.resume() }
+      if error.blocksUpdates { blocked = error }
+      phase = .failed(error, release)
+      if error == .unstopped, !quitting {
+        await settle(release)
       }
       guard error == .inUse, !quitting else { return false }
       kept = (staged, source)
       return true
     }
+  }
+
+  // A new copy that may still share this Mac: the card stays until no other copy of Echo runs, then the install is
+  // finished or undone as the next launch would, and sessions open again.
+  private func settle(_ release: UpdateRelease) async {
+    await steps.othersGone()
+    guard !Task.isCancelled else { return }
+    blocked = nil
+    do throws(UpdateFailure) {
+      let restored = try await steps.recover()
+      phase = .failed(restored ? .launch : .changed, release)
+    } catch {
+      if error.blocksUpdates { blocked = error }
+      phase = .failed(error, nil)
+    }
+    gate.resume()
   }
 }

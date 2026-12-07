@@ -20,8 +20,10 @@ nonisolated enum UpdateFailure: Error, Equatable {
   case launch
   /// The new version didn't open within ``UpdateHandoff/openLimit``; the previous one is back.
   case slowLaunch
-  /// The previous version couldn't be put back.
+  /// The previous version couldn't be put back, so what is installed is unknown.
   case restore
+  /// An earlier install's folder is still beside Echo, which the next launch settles.
+  case unfinished
   /// Echo on disk is no longer the copy that runs.
   case changed
   /// Another process, in any account, runs from the installed app.
@@ -33,7 +35,23 @@ nonisolated enum UpdateFailure: Error, Equatable {
   var canRetry: Bool {
     switch self {
     case .invalid, .network, .save, .launch, .slowLaunch, .inUse: true
-    case .eject, .unconfigured, .incompatible, .location, .restore, .changed, .unstopped: false
+    case .eject, .unconfigured, .incompatible, .location, .restore, .unfinished, .changed, .unstopped: false
     }
+  }
+
+  /// Whether the card may be put away: not while a new copy may still share this Mac, which the person must deal with.
+  var canDismiss: Bool {
+    self != .unstopped
+  }
+
+  /// Whether sessions open again after it: always but while a new copy may still share this Mac.
+  var resumesSharing: Bool {
+    self != .unstopped
+  }
+
+  /// Whether no update starts until Echo is opened again or reinstalled, a check showing this failure instead: an
+  /// install that left what is on disk unknown, or a new copy that may still run.
+  var blocksUpdates: Bool {
+    self == .restore || self == .unstopped
   }
 }

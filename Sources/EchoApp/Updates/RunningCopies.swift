@@ -14,7 +14,7 @@ nonisolated enum RunningCopies {
   ///
   /// - Parameter bundle: The app bundle.
   /// - Returns: Whether another process's executable is inside the bundle, or the processes couldn't be listed.
-  static func others(in bundle: URL) -> Bool {
+  @concurrent static func others(in bundle: URL) async -> Bool {
     guard let processes = running() else {
       return true
     }

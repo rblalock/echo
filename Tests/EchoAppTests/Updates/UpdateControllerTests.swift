@@ -33,7 +33,9 @@ final class UpdateControllerTests {
     _ sessions: FakeSessions,
     preferences: Preferences? = nil,
     transport: UpdateTransport = .serving(Data()),
-    install: @escaping UpdateController.Install = { _, _, _ in },
+    install: @escaping (StagedUpdate, UpdateRelease, UpdateSource) async throws(UpdateFailure) -> Void = { _, _, _ in },
+    othersGone: @escaping () async -> Void = {},
+    recover: @escaping () async throws(UpdateFailure) -> Bool = { true },
     quit: @escaping () -> Void = {},
     clock: UpdateClock? = nil
   ) throws -> UpdateController {
@@ -43,7 +45,7 @@ final class UpdateControllerTests {
       preferences: try preferences ?? self.preferences(),
       transport: transport,
       gate: sessions.gate,
-      install: install,
+      steps: UpdateSteps(install: install, othersGone: othersGone, recover: recover),
       quit: quit,
       clock: clock ?? UpdateClock(now: { morning }, pause: { _ in })
     )
@@ -113,8 +115,20 @@ final class UpdateControllerTests {
     let card = try controller(sessions) { _, _, _ throws(UpdateFailure) in throw .restore }
     let staged = try staged()
     card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
-    await eventually { card.phase == .failed(.restore, nil) }
+    await eventually { card.phase == .failed(.restore, release) }
     #expect(sessions.resumes == 1)
+  }
+
+  @Test("an earlier install's folder left beside Echo neither keeps Echo closed nor stops a later check")
+  func unfinishedDoesNotBlock() async throws {
+    let sessions = FakeSessions()
+    let card = try controller(sessions) { _, _, _ throws(UpdateFailure) in throw .unfinished }
+    let staged = try staged()
+    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    await eventually { card.phase == .failed(.unfinished, release) }
+    #expect(sessions.resumes == 1)
+    card.check()
+    #expect(card.phase == .checking)
   }
 
   @Test("an install that fails while Echo quits doesn't give the Mac back: quitting ends sharing for good")
@@ -136,14 +150,31 @@ final class UpdateControllerTests {
     #expect(sessions.resumes == 0)
   }
 
-  @Test("an install that leaves a new copy it couldn't stop doesn't give the Mac back to a second sharer")
-  func noResumeWhenUnstopped() async throws {
+  @Test("a new copy that couldn't be stopped keeps its card and Echo closed until it is gone, then Echo is put back")
+  func unstoppedSettles() async throws {
     let sessions = FakeSessions()
-    let card = try controller(sessions) { _, _, _ throws(UpdateFailure) in throw .unstopped }
+    let (gone, goes) = AsyncStream<Void>.makeStream()
+    var recovered = 0
+    let card = try controller(
+      sessions,
+      install: { _, _, _ throws(UpdateFailure) in throw .unstopped },
+      othersGone: { for await _ in gone {} },
+      recover: {
+        recovered += 1
+        return true
+      }
+    )
     let staged = try staged()
     card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
     await eventually { card.phase == .failed(.unstopped, release) }
+    card.dismiss()
+    card.check()
+    #expect(card.phase == .failed(.unstopped, release))
     #expect(sessions.resumes == 0)
+    goes.finish()
+    await eventually { sessions.resumes == 1 }
+    #expect(recovered == 1)
+    #expect(card.phase == .failed(.launch, release))
   }
 
   @Test("an update waits for every session to end and the person to be here, then installs and quits")

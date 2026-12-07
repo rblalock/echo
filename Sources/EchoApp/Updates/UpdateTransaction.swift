@@ -28,11 +28,14 @@ nonisolated struct UpdateTransaction: Sendable {
   ///
   /// - Parameter staged: The verified copy beside the installed app.
   /// - Returns: The install.
-  /// - Throws: ``UpdateFailure/restore`` when another install's pending folder is still there,
+  /// - Throws: ``UpdateFailure/unfinished`` when another install's pending folder is still there,
   ///   ``UpdateFailure/save`` when it can't be written.
   static func begin(_ staged: StagedUpdate) throws(UpdateFailure) -> Self {
     let folder = UpdateFiles.pending(for: staged.installed)
-    guard !FileManager.default.fileExists(atPath: folder.path) else { throw .restore }
+    guard !FileManager.default.fileExists(atPath: folder.path) else {
+      Log.updates.notice("An earlier install's folder is still beside Echo")
+      throw .unfinished
+    }
     do {
       let record = try Record(id: UUID(), original: inode(staged.installed), replacement: inode(staged.candidate))
       try JSONEncoder()
@@ -127,22 +130,26 @@ nonisolated struct UpdateTransaction: Sendable {
     return kept
   }
 
-  /// Takes the install back before the swap, keeping the staged copy for a later try: the pending folder becomes the
-  /// staging folder again, without its journal.
-  ///
-  /// - Parameter staged: The staged copy the install began with.
-  /// - Throws: ``UpdateFailure/save`` when it can't be moved back; the caller then retires the install.
-  func withdraw(to staged: StagedUpdate) throws(UpdateFailure) {
+  /// Ends the install: the pending folder is moved aside, under the caller's lock, then removed off the main thread.
+  /// One that can't be moved stays, and the next install finds it ``UpdateFailure/unfinished`` until a launch settles
+  /// it; one moved aside but not removed is the leftover sweep's.
+  func retire() async {
+    let retired = UpdateFiles.retired(beside: installed)
     do {
-      try FileManager.default.removeItem(at: folder.appending(path: UpdateFiles.journal))
-      try FileManager.default.moveItem(at: folder, to: staged.folder)
-    } catch { throw .save }
+      try FileManager.default.moveItem(at: folder, to: retired)
+    } catch {
+      Log.updates.error("An install's folder stayed: \(String(describing: error), privacy: .public)")
+      return
+    }
+    await Self.remove(retired)
   }
 
-  /// Ends the install: the pending folder is moved aside and removed.
-  func retire() throws(UpdateFailure) {
-    let retired = UpdateFiles.retired(beside: installed)
-    do { try FileManager.default.moveItem(at: folder, to: retired) } catch { throw .restore }
-    try? FileManager.default.removeItem(at: retired)
+  // Removing a whole copy of Echo takes a while: never on the main thread.
+  @concurrent private static func remove(_ retired: URL) async {
+    do {
+      try FileManager.default.removeItem(at: retired)
+    } catch {
+      Log.updates.notice("An install's folder is left to sweep: \(String(describing: error), privacy: .public)")
+    }
   }
 }

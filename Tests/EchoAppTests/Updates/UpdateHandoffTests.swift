@@ -158,6 +158,7 @@ struct UpdateHandoffTests {
       }
       let installed = try InstallFixture.build(at: staged.installed)
       #expect(installed == "10")
+      #expect(pendingGone(staged))
       try await install(staged) { _ in }
       let updated = try InstallFixture.build(at: staged.installed)
       #expect(updated == "11")
@@ -169,8 +170,7 @@ struct UpdateHandoffTests {
     try await InstallFixture.withInstall { staged in
       await #expect(throws: UpdateFailure.invalid) {
         let verify: (URL) async throws(UpdateFailure) -> Void = { url throws(UpdateFailure) in
-          let pending = UpdateFiles.pending(for: staged.installed)
-          #expect(url == pending.appending(path: "Echo.app", directoryHint: .isDirectory))
+          #expect(url == staged.candidate)
           throw .invalid
         }
         try await install(staged, verify: verify) { _ in
@@ -180,6 +180,7 @@ struct UpdateHandoffTests {
       let installed = try InstallFixture.build(at: staged.installed)
       #expect(installed == "10")
       #expect(pendingGone(staged))
+      #expect(!FileManager.default.fileExists(atPath: staged.folder.path))
     }
   }
 

@@ -70,6 +70,7 @@ final class AppContainer {
         close: echo.closeIfIdle,
         resume: echo.resumeAfterUpdate
       ),
+      steps: .live(configuration),
       quit: { NSApplication.shared.terminate(nil) }
     )
   }

@@ -51,7 +51,7 @@ enum UpdatePresenter {
         lineLimit: nil,
         detail: UpdateWords.detail(failure),
         action: failure.canRetry ? UpdateWords.retry : nil,
-        cancel: UpdateWords.dismiss,
+        cancel: failure.canDismiss ? UpdateWords.dismiss : nil,
         mark: .problem
       )
     }
