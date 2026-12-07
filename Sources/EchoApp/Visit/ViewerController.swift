@@ -109,7 +109,7 @@ final class ViewerController {
   ///   - rule: When a dropped link is tried again.
   ///   - arriving: A folder for one visit's brought files, where they arrive and are kept.
   ///   - present: Brings the main window forward, where a visit shows.
-  ///   - download: Opens the page Echo's update is downloaded from.
+  ///   - download: Checks for the newer Echo in the main window, or opens the page it is downloaded from.
   ///   - onChange: Called after a visit moves on, so the paired Macs can be read again.
   init(
     thisMac: ThisMac,

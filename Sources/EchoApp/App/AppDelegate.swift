@@ -43,12 +43,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     let configuration = Configuration.live()
-    guard UpdateLaunch.register(configuration) else {
+    let handoff: UpdateHandshake?
+    switch UpdateLaunch.register(configuration) {
+    case .ordinary:
+      handoff = nil
+    case .handingOver(let handshake):
+      handoff = handshake
+    case .quit:
       NSApplication.shared.terminate(nil)
       return
     }
     guard UpdateLaunch.isUnfinished(configuration) else {
-      start(configuration, recoveryFailure: nil)
+      start(configuration, handoff: handoff, recoveryFailure: nil)
       return
     }
     // Unstructured: an update cut short is finished or undone before startup, which waits for it; its signature checks
@@ -56,25 +62,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task {
       switch await UpdateLaunch.recover(configuration) {
       case .start(let failure):
-        start(configuration, recoveryFailure: failure)
+        start(configuration, handoff: handoff, recoveryFailure: failure)
       case .quit:
         NSApplication.shared.terminate(nil)
       }
     }
   }
 
-  private func start(_ configuration: Configuration, recoveryFailure: UpdateFailure?) {
+  // Builds the app's parts and opens what the launch calls for; a copy that finished an update then says it is ready.
+  private func start(_ configuration: Configuration, handoff: UpdateHandshake?, recoveryFailure: UpdateFailure?) {
+    let checkUpdates: () -> Void = { [weak self] in self?.checkForUpdates() }
     let container = AppContainer(
       configuration: configuration,
-      checkUpdates: { [weak self] in self?.container?.updates.check() },
+      checkUpdates: checkUpdates,
       present: { [weak self] in self?.presentMain() }
     )
     self.container = container
     if let recoveryFailure { container.updates.recoveryFailed(recoveryFailure) }
-    let checkUpdates = { [weak self] in
-      self?.presentMain()
-      container.updates.check()
-    }
     let guide = GuideController(
       echo: container.echo,
       permissions: container.permissions,
@@ -162,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       setup.show()
     }
     open(container.preferences)
-    guard UpdateLaunch.confirm(configuration) else {
+    if let handoff, !UpdateLaunch.confirm(handoff) {
       NSApplication.shared.terminate(nil)
       return
     }
@@ -184,6 +188,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       setup?.show()
     }
     return false
+  }
+
+  // Check for Updates: in the main window's card; a build that names no update feed opens the page Echo is downloaded
+  // from instead.
+  private func checkForUpdates() {
+    guard let container else {
+      return
+    }
+    guard container.configuration.updateSource != nil else {
+      if let releases = container.configuration.releases {
+        NSWorkspace.shared.open(releases)
+      }
+      return
+    }
+    presentMain()
+    container.updates.check()
   }
 
   // The main window is made the first time it is wanted, not at every launch.

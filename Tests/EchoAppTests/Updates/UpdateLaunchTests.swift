@@ -11,24 +11,39 @@ struct UpdateLaunchTests {
     return configuration
   }
 
-  @Test("a copy opened for another install, or for none under way, quits without saying anything")
-  func otherInstall() async throws {
-    try await InstallFixture.withInstall { staged in
-      #expect(!UpdateLaunch.register(try configuration(staged, launching: UUID())))
-      let transaction = try UpdateTransaction.begin(staged)
-      #expect(!UpdateLaunch.register(try configuration(staged, launching: UUID())))
-      #expect(!UpdateLaunch.confirm(try configuration(staged, launching: UUID())))
-      #expect(transaction.handshake.launchingPID == nil)
-    }
-  }
-
   @Test("the copy opened for the install under way registers, then confirms")
   func thisInstall() async throws {
     try await InstallFixture.withInstall { staged in
       let transaction = try UpdateTransaction.begin(staged)
-      let opened = try configuration(staged, launching: transaction.id)
-      #expect(UpdateLaunch.register(opened))
-      #expect(UpdateLaunch.confirm(opened))
+      try transaction.exchange()
+      guard
+        case .handingOver(let handshake) = UpdateLaunch.register(try configuration(staged, launching: transaction.id))
+      else {
+        Issue.record("The new copy didn't register")
+        return
+      }
+      #expect(UpdateLaunch.confirm(handshake))
+      #expect(transaction.handshake.acknowledged)
+    }
+  }
+
+  @Test("a copy macOS reopens at login with an update's identifier starts as any copy and records nothing")
+  func reopenedAtLogin() async throws {
+    try await InstallFixture.withInstall { staged in
+      guard case .ordinary = UpdateLaunch.register(try configuration(staged, launching: UUID())) else {
+        Issue.record("A copy with a finished update's identifier didn't start")
+        return
+      }
+      // The new copy took over, and the old one ended before it retired the install.
+      let transaction = try UpdateTransaction.begin(staged)
+      try transaction.exchange()
+      try transaction.handshake.register(pid: 42)
+      try transaction.handshake.confirm(pid: 42)
+      guard case .ordinary = UpdateLaunch.register(try configuration(staged, launching: transaction.id)) else {
+        Issue.record("A copy reopened at login didn't start")
+        return
+      }
+      #expect(transaction.handshake.launchingPID == 42)
       #expect(transaction.handshake.acknowledged)
     }
   }

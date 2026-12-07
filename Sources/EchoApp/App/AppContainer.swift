@@ -16,7 +16,7 @@ final class AppContainer {
   ///
   /// - Parameters:
   ///   - configuration: The launch settings for this copy of Echo.
-  ///   - checkUpdates: Checks for a newer version in the main window.
+  ///   - checkUpdates: Checks for a newer version in the main window, or opens where Echo is downloaded from.
   ///   - present: Brings the main window forward, where a visit shows.
   init(configuration: Configuration, checkUpdates: @escaping () -> Void, present: @escaping () -> Void) {
     self.configuration = configuration
@@ -40,14 +40,7 @@ final class AppContainer {
             return .disk(at: visit, keeping: configuration.kept)
           },
           present: present,
-          download: {
-            if configuration.updateSource != nil {
-              present()
-              checkUpdates()
-            } else if let releases = configuration.releases {
-              NSWorkspace.shared.open(releases)
-            }
-          },
+          download: checkUpdates,
           onChange: onChange
         )
         #if DEBUG
