@@ -4,6 +4,11 @@ import SystemConfiguration
 
 /// What the app reads from this Mac, in one place.
 struct Configuration {
+  /// Echo's bundle identifier, which every copy and every update carries.
+  nonisolated static let bundleID = "dev.theiskaa.echo"
+  /// The argument a copy opened to finish an update is given, before the update's identifier.
+  nonisolated static let updateArgument = "--echo-update"
+
   /// This Mac's name, as the other Mac shows it.
   let name: String
   /// Where the paired Macs are kept.
@@ -16,13 +21,18 @@ struct Configuration {
   let kept: URL
   /// This Mac's local host name, such as "home.local", which other Macs on the network dial.
   let localHost: String?
-  /// The app's version and build, as About shows them.
+  /// The app's version, as About shows it.
   let version: String
+  /// The app's build, as About shows it and an update is checked against: a whole number, as text.
   let build: String
-  /// Where this copy of Echo is, so Reopen can open it again.
+  /// Where this copy of Echo is, so Reopen can open it again, and an update replaces it.
   let app: URL
-  /// Where a newer Echo is downloaded.
+  /// The update this copy was opened to finish, if any, from ``updateArgument``.
+  var updateLaunchID: UUID?
+  /// Where a newer Echo is downloaded by hand, for a build that can't update itself.
   let releases: URL?
+  /// Where this copy's updates come from and who signs them; nil for a build that names none.
+  var updateSource: UpdateSource?
   /// Where Tailscale is downloaded.
   let tailscaleDownload: URL?
   /// The Tailscale app, where Echo asks it for the tailnet's Macs.
@@ -51,10 +61,19 @@ struct Configuration {
       build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
       app: Bundle.main.bundleURL,
       releases: URL(string: "https://github.com/theiskaa/echo/releases"),
+      updateSource: UpdateSource(
+        address: Bundle.main.object(forInfoDictionaryKey: "EchoUpdateFeedURL") as? String,
+        publicKey: Bundle.main.object(forInfoDictionaryKey: "EchoUpdatePublicKey") as? String,
+        team: Bundle.main.object(forInfoDictionaryKey: "EchoTeamIdentifier") as? String
+      ),
       tailscaleDownload: URL(string: "https://tailscale.com/download/mac"),
       tailscaleApp: URL(filePath: "/Applications/Tailscale.app", directoryHint: .isDirectory),
       macOS: ProcessInfo.processInfo.operatingSystemVersion
     )
+    let arguments = ProcessInfo.processInfo.arguments
+    if let flag = arguments.firstIndex(of: updateArgument), arguments.indices.contains(flag + 1) {
+      configuration.updateLaunchID = UUID(uuidString: arguments[flag + 1])
+    }
     #if DEBUG
       configuration.relay = ProcessInfo.processInfo.environment["ECHO_RELAY"].flatMap(Relay.init)
     #endif
@@ -77,7 +96,7 @@ struct Configuration {
   ///
   /// - Parameter app: Where it runs from.
   /// - Returns: Whether it is in macOS's translocation folder.
-  static func isTranslocated(_ app: URL) -> Bool {
+  nonisolated static func isTranslocated(_ app: URL) -> Bool {
     app.path(percentEncoded: false)
       .contains("/AppTranslocation/")
   }

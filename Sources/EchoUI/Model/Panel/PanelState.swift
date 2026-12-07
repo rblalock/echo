@@ -34,6 +34,8 @@ public struct PanelState: Equatable, Sendable {
   public var settingsKeys: String
   /// Settings' key, with ⌘.
   public var settingsKey: KeyEquivalent
+  /// The update command.
+  public var checkUpdates: String
   /// "Quit Echo".
   public var quit: String
   /// Quit's shortcut, as written.
@@ -64,6 +66,7 @@ public struct PanelState: Equatable, Sendable {
     settings: String,
     settingsKeys: String,
     settingsKey: KeyEquivalent,
+    checkUpdates: String,
     quit: String,
     quitKeys: String,
     quitKey: KeyEquivalent
@@ -84,6 +87,7 @@ public struct PanelState: Equatable, Sendable {
     self.settings = settings
     self.settingsKeys = settingsKeys
     self.settingsKey = settingsKey
+    self.checkUpdates = checkUpdates
     self.quit = quit
     self.quitKeys = quitKeys
     self.quitKey = quitKey

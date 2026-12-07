@@ -87,6 +87,13 @@ public struct PanelView: View {
         hover: light(.settings)
       ) { send(.settings) }
       PanelMenuRow(
+        title: state.checkUpdates,
+        keys: "",
+        shortcut: nil,
+        isLit: highlighted == .checkUpdates,
+        hover: light(.checkUpdates)
+      ) { send(.checkUpdates) }
+      PanelMenuRow(
         title: state.quit,
         keys: state.quitKeys,
         shortcut: state.quitKey,

@@ -41,6 +41,8 @@ struct SettingsHandler {
       echo.send(.forgetOpened(id: id))
     case .showStats(let on):
       preferences.showStats = on
+    case .checksForUpdates(let on):
+      preferences.checksForUpdates = on
     case .systemShortcuts(let on):
       preferences.systemShortcuts = on
     case .recordShortcut:

@@ -11,6 +11,7 @@ struct SetupPresenterTests {
     newMacsControl: true,
     showStats: false,
     systemShortcuts: true,
+    checksForUpdates: true,
     controlShortcut: .standard,
     asked: []
   )

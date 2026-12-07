@@ -221,6 +221,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
       problem: echo.problem,
       reopening: echo.reopening,
       version: (handler.configuration.version, handler.configuration.build),
+      updates: handler.configuration.updateSource != nil,
       macOS: handler.configuration.macOS
     )
   }

@@ -162,6 +162,14 @@ enum SettingsWords {
     localized: "Delay, frames, size and data over the picture.",
     comment: "Settings: under Show stats"
   )
+  static let checksForUpdates = String(
+    localized: "Check for updates automatically",
+    comment: "Settings switch, in About"
+  )
+  static let checksForUpdatesDetail = String(
+    localized: "Once a day, when the window opens.",
+    comment: "Settings: under Check for updates automatically"
+  )
   static let systemShortcuts = String(localized: "Send system shortcuts", comment: "Settings switch")
   static let systemShortcutsDetail = String(
     localized: "⌘Space, ⌘Tab and Mission Control go to the other Mac.",

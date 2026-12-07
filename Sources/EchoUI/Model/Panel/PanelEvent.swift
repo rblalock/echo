@@ -14,6 +14,8 @@ public enum PanelEvent: Equatable, Sendable {
   case openSetup
   /// Puts away that the Macs paired before must pair again.
   case pairAgainSeen
+  /// Checks for a newer Echo.
+  case checkUpdates
   /// Quits Echo.
   case quit
   /// Closes the panel.

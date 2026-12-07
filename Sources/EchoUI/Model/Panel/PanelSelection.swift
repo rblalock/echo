@@ -7,7 +7,7 @@ public enum PanelSelection {
   /// - Returns: The Macs that can be opened, then Settings… and Quit.
   public static func rows(_ macs: [PanelMac]) -> [PanelRow] {
     macs.filter(\.canOpen)
-      .map { PanelRow.mac($0.id) } + [.settings, .quit]
+      .map { PanelRow.mac($0.id) } + [.settings, .checkUpdates, .quit]
   }
 
   /// The row after `current`, `step` rows on.
@@ -38,6 +38,8 @@ public enum PanelSelection {
     return switch row {
     case .settings:
       .settings
+    case .checkUpdates:
+      .checkUpdates
     case .quit:
       .quit
     case .mac(let id) where openable.contains(.mac(id)):

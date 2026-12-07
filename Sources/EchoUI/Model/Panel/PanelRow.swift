@@ -5,6 +5,8 @@ public enum PanelRow: Hashable, Sendable {
   case mac(String)
   /// Settings….
   case settings
+  /// Checks for a newer Echo.
+  case checkUpdates
   /// Quit Echo.
   case quit
 }

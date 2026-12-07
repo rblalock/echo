@@ -36,6 +36,7 @@ final class MainController {
   ///   - preferences: What the person chose.
   ///   - permissions: Whether each permission is on, watched while the window is open.
   ///   - pane: The picture a visit shows on the card.
+  ///   - checkUpdates: Opens the update card in the main window.
   ///   - openSettings: Opens Settings, at a section if one is given.
   ///   - openSetup: Opens Setup.
   ///   - toggleFullScreen: Enters or leaves full screen, which is the window's own.
@@ -44,6 +45,7 @@ final class MainController {
     preferences: Preferences,
     permissions: PermissionWatch,
     pane: PicturePane,
+    checkUpdates: @escaping () -> Void,
     openSettings: @escaping (SettingsSection?) -> Void,
     openSetup: @escaping () -> Void,
     toggleFullScreen: @escaping () -> Void
@@ -54,6 +56,7 @@ final class MainController {
     self.pane = pane
     router = PanelRouter(
       echo: echo,
+      checkUpdates: checkUpdates,
       open: { [echo] in echo.open($0) },
       openSettings: openSettings,
       openSetup: openSetup

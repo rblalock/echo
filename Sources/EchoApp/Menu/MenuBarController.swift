@@ -27,17 +27,25 @@ final class MenuBarController: NSObject {
   ///
   /// - Parameters:
   ///   - echo: The app's state.
+  ///   - checkUpdates: Opens the update card in the main window.
   ///   - open: Opens a Mac on the main window's card, by its row's address.
   ///   - openSettings: Opens Settings, at a section if one is given.
   ///   - openSetup: Opens Setup.
   init(
     echo: EchoController,
+    checkUpdates: @escaping () -> Void,
     open: @escaping (String) -> Void,
     openSettings: @escaping (SettingsSection?) -> Void,
     openSetup: @escaping () -> Void
   ) {
     self.echo = echo
-    router = PanelRouter(echo: echo, open: open, openSettings: openSettings, openSetup: openSetup)
+    router = PanelRouter(
+      echo: echo,
+      checkUpdates: checkUpdates,
+      open: open,
+      openSettings: openSettings,
+      openSetup: openSetup
+    )
     hosting = CardHostingView(rootView: PanelView(state: echo.panel, opening: 0) { _ in })
     hosting.sizingOptions = [.intrinsicContentSize]
     panel = CardWindow(content: hosting.pinnedToTop(), top: PanelLayout.below)

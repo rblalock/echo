@@ -5,6 +5,7 @@ import EchoUI
 /// this Mac.
 struct PanelRouter {
   let echo: EchoController
+  let checkUpdates: () -> Void
   /// Opens a Mac on the main window's card, by its row's address.
   let open: (String) -> Void
   /// Opens Settings, at a section if one is given.
@@ -23,6 +24,8 @@ struct PanelRouter {
       echo.send(.endSession)
     case .open(let id):
       open(id)
+    case .checkUpdates:
+      checkUpdates()
     case .settings:
       openSettings(nil)
     case .showMacs:
@@ -44,7 +47,7 @@ struct PanelRouter {
   /// - Returns: Whether the panel closes.
   static func closesPanel(_ event: PanelEvent) -> Bool {
     switch event {
-    case .open, .settings, .showMacs, .openSetup, .close:
+    case .open, .checkUpdates, .settings, .showMacs, .openSetup, .close:
       true
     case .share, .stop, .pairAgainSeen, .quit:
       false

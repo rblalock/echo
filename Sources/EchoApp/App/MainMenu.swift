@@ -8,6 +8,7 @@ import EchoUI
 enum MainMenu {
   static func make(
     settings: @escaping () -> Void,
+    checkUpdates: @escaping () -> Void,
     viewer: @escaping () -> ViewerMenuState?,
     controlShortcut: @escaping @MainActor () -> ControlShortcut,
     control: @escaping () -> Void,
@@ -27,6 +28,7 @@ enum MainMenu {
             keyEquivalent: ""
           )
         )
+        app.addItem(MenuAction.item(MenuWords.checkUpdates, chord: nil, action: checkUpdates))
         app.addItem(.separator())
         app.addItem(MenuAction.item(MenuWords.settings, chord: MenuKeys.settings, action: settings))
         app.addItem(.separator())

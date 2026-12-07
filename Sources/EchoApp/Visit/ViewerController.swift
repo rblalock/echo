@@ -45,6 +45,10 @@ final class ViewerController {
   private(set) var connection = Connection.idle
   /// The address of the Mac open in the window, until its visit ends, so the panel can show which one it is.
   private(set) var visiting: String?
+  /// Visits left, still ending.
+  private(set) var drainingVisits = 0
+  /// Whether Echo is closing for an update, so no visit starts and the window's controls do nothing.
+  var isClosing = false
   /// The visit as the main window shows it, until it is closed or left.
   private(set) var shown: VisitShown?
 
@@ -149,6 +153,7 @@ final class ViewerController {
     guard !address.isEmpty else {
       return
     }
+    guard !isClosing else { return }
     if let visit, visiting != nil,
       visiting == address || visit.choiceID == ListedMac.choiceID(key: key, address: address)
     {
@@ -327,6 +332,7 @@ final class ViewerController {
     let left = leaving
     let (fetches, folder) = (files?.fetches, files?.folder)
     fetches?.leave()
+    drainingVisits += 1
     // Unstructured: the old session ends a moment later, or once a copy that came by itself has come; a new visit
     // doesn't wait for it.
     Task { [weak self] in
@@ -340,6 +346,7 @@ final class ViewerController {
       task?.cancel()
       await task?.value
       folder?.clear()
+      self?.drainingVisits -= 1
       if self?.leaving == left {
         self?.leaving = nil
       }
@@ -387,6 +394,7 @@ final class ViewerController {
   ///
   /// - Parameter event: What they did.
   func send(_ event: ViewerEvent) {
+    guard !isClosing else { return }
     switch event {
     case .watch:
       set(.watching)

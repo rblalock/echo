@@ -512,6 +512,7 @@
       settings: "Settings…",
       settingsKeys: "⌘,",
       settingsKey: ",",
+      checkUpdates: "Check for Updates…",
       quit: "Quit Echo",
       quitKeys: "⌘Q",
       quitKey: "q"

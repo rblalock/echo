@@ -30,10 +30,16 @@ struct MainControllerTests {
       arrivals: nowhere,
       kept: nowhere
     )
-    return MainController(echo: echo, preferences: preferences, permissions: PermissionWatch(), pane: pane) { _ in
-    } openSetup: {
-    } toggleFullScreen: {
-    }
+    return MainController(
+      echo: echo,
+      preferences: preferences,
+      permissions: PermissionWatch(),
+      pane: pane,
+      checkUpdates: {},
+      openSettings: { _ in },
+      openSetup: {},
+      toggleFullScreen: {}
+    )
   }
 
   @Test("the sidebar the person hid stays hidden in the next window, and showing it over the card changes nothing")

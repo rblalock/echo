@@ -19,23 +19,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var main: MainWindow?
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard let echo = container?.echo else {
+    guard let container, !container.updates.handedOff else {
       return .terminateNow
     }
-    // Quitting waits for both sides to end properly, never longer than the limit.
+    let updating = container.updates.prepareToQuit()
+    let echo = container.echo
+    // Quitting waits for both sides to end properly, never longer than the limit; then for an update to eject its disk
+    // image, or to give up installing and put the previous Echo back, which is quick, never longer than an install
+    // may wait for the new version to open.
     firstOf(
       { await echo.prepareToQuit() },
       orAfter: Self.quitLimit,
-      then: { sender.reply(toApplicationShouldTerminate: true) }
+      then: {
+        firstOf(
+          { await updating?.value },
+          orAfter: UpdateHandoff.openLimit,
+          then: { sender.reply(toApplicationShouldTerminate: true) }
+        )
+      }
     )
     return .terminateLater
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    let container = AppContainer { [weak self] in
-      self?.presentMain()
+    let configuration = Configuration.live()
+    guard UpdateLaunch.register(configuration) else {
+      NSApplication.shared.terminate(nil)
+      return
     }
+    guard UpdateLaunch.isUnfinished(configuration) else {
+      start(configuration, recoveryFailure: nil)
+      return
+    }
+    // Unstructured: an update cut short is finished or undone before startup, which waits for it; its signature checks
+    // run as child processes, off the main thread.
+    Task {
+      switch await UpdateLaunch.recover(configuration) {
+      case .start(let failure):
+        start(configuration, recoveryFailure: failure)
+      case .quit:
+        NSApplication.shared.terminate(nil)
+      }
+    }
+  }
+
+  private func start(_ configuration: Configuration, recoveryFailure: UpdateFailure?) {
+    let container = AppContainer(
+      configuration: configuration,
+      checkUpdates: { [weak self] in self?.container?.updates.check() },
+      present: { [weak self] in self?.presentMain() }
+    )
     self.container = container
+    if let recoveryFailure { container.updates.recoveryFailed(recoveryFailure) }
+    let checkUpdates = { [weak self] in
+      self?.presentMain()
+      container.updates.check()
+    }
     let guide = GuideController(
       echo: container.echo,
       permissions: container.permissions,
@@ -67,7 +106,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       echo: container.echo,
       preferences: container.preferences,
       permissions: container.permissions,
-      pane: container.pane
+      pane: container.pane,
+      checkUpdates: checkUpdates
     ) {
       settings.show(section: $0)
     } openSetup: {
@@ -78,6 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     mainController = controller
     NSApplication.shared.mainMenu = MainMenu.make(
       settings: { settings.show() },
+      checkUpdates: checkUpdates,
       viewer: { container.echo.viewer?.menu },
       controlShortcut: { container.preferences.controlShortcut },
       control: { container.echo.viewer?.toggleControl() },
@@ -113,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } apply: { guarding, _ in
       posted.set(guarding)
     }
-    menuBar = MenuBarController(echo: container.echo) {
+    menuBar = MenuBarController(echo: container.echo, checkUpdates: checkUpdates) {
       controller.open($0)
     } openSettings: {
       settings.show(section: $0)
@@ -121,6 +162,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       setup.show()
     }
     open(container.preferences)
+    guard UpdateLaunch.confirm(configuration) else {
+      NSApplication.shared.terminate(nil)
+      return
+    }
+    // Unstructured: tidying what earlier updates left runs to its end on its own, off the main thread, after startup.
+    Task {
+      await UpdateLaunch.tidy(configuration)
+    }
   }
 
   // Opening Echo again while it runs, from Spotlight, Finder or the Dock, brings the main window forward, or Setup
@@ -142,9 +191,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let mainController, let container else {
       return
     }
-    let window = main ?? MainWindow(controller: mainController, pane: container.pane)
+    let window = main ?? MainWindow(controller: mainController, pane: container.pane, updates: container.updates)
     main = window
     window.present()
+    container.updates.checkWhenOpened()
   }
 
   // What opens as Echo starts: a guide cut short by Quit & Reopen picks up where the person was, with the window it

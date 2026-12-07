@@ -17,6 +17,9 @@ final class MainWindow: NSWindow, NSWindowDelegate {
   /// The picture a visit shows on the card.
   let pane: PicturePane
   private let hosting: NSHostingView<MainView<PictureStage>>
+  private let updates: UpdateController
+  private let updateCard = CornerCardView()
+  private var updateFollowing: Following?
   private let stage: PictureStage
   // Kept in every layout: taken off for full screen, it would leave a plain title bar after leaving.
   private let bar = NSToolbar()
@@ -41,7 +44,9 @@ final class MainWindow: NSWindow, NSWindowDelegate {
   /// - Parameters:
   ///   - controller: The window's state and what the person does in it.
   ///   - pane: The picture a visit shows on the card, which the window hosts.
-  init(controller: MainController, pane: PicturePane) {
+  ///   - updates: The check or download shown in the corner.
+  init(controller: MainController, pane: PicturePane, updates: UpdateController) {
+    self.updates = updates
     self.controller = controller
     self.pane = pane
     let stage = PictureStage(pane: pane)
@@ -75,7 +80,15 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     isExcludedFromWindowsMenu = true
     // The window keeps the size it is given; the content fills it.
     hosting.sizingOptions = []
-    contentView = hosting
+    // The update card stands over the content, beside the hosting view rather than in it, which owns its own subviews:
+    // a plain view holds both.
+    let root = NSView(frame: hosting.frame)
+    hosting.autoresizingMask = [.width, .height]
+    root.addSubview(hosting)
+    root.addSubview(updateCard)
+    contentView = root
+    hosting.frame = root.bounds
+    pane.cardMoved = { [weak self] in self?.placeUpdateCard() }
     delegate = self
     pane.hostWindow = self
     pane.reshaped = { [weak self] in self?.grow(to: $0) }
@@ -104,6 +117,13 @@ final class MainWindow: NSWindow, NSWindowDelegate {
         controller.state
       } apply: { [weak self] in
         self?.draw($0)
+      }
+      updateFollowing = follow { [updates] in
+        UpdatePresenter.card(updates.phase)
+      } apply: { [weak self] card in
+        guard let self else { return }
+        updateCard.show(card, primary: updates.primary, cancel: updates.dismiss)
+        placeUpdateCard()
       }
       controller.presented()
       isPresented = true
@@ -143,7 +163,14 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     super.sendEvent(event)
   }
 
+  // The update card in the window's bottom-trailing corner, above the picture's card where the two would meet.
+  private func placeUpdateCard() {
+    guard let root = contentView else { return }
+    updateCard.place(in: CornerCardPlace.area(in: root.bounds, above: pane.cardFrame(in: root)))
+  }
+
   func windowDidResize(_ notification: Notification) {
+    placeUpdateCard()
     controller.resized(to: contentLayoutSize)
     // On the way into full screen or out of it, each size it is given is laid out at once (``settle()``).
     if !controller.session.fullScreen.hasLanded {
@@ -192,6 +219,8 @@ final class MainWindow: NSWindow, NSWindowDelegate {
     endAnyScreenChange()
     following?.stop()
     following = nil
+    updateFollowing?.stop()
+    updateFollowing = nil
     controller.closed()
     DockPresence.settle(windowOpen: false)
   }

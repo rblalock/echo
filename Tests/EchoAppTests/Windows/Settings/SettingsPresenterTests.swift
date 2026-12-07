@@ -11,6 +11,7 @@ struct SettingsPresenterTests {
     newMacsControl: true,
     showStats: false,
     systemShortcuts: true,
+    checksForUpdates: true,
     controlShortcut: .standard,
     asked: []
   )
@@ -21,7 +22,8 @@ struct SettingsPresenterTests {
     _ section: SettingsSection,
     sharing: Bool = true,
     macs: [PairedMac] = [],
-    looks: MacLooks = MacLooks()
+    looks: MacLooks = MacLooks(),
+    updates: Bool = false
   ) -> SettingsState {
     SettingsPresenter.state(
       session: SettingsSession(section: section),
@@ -34,6 +36,7 @@ struct SettingsPresenterTests {
       openAtLogin: false,
       problem: nil,
       version: ("1.0", "1"),
+      updates: updates,
       macOS: macOS
     )
   }
@@ -250,5 +253,18 @@ struct SettingsPresenterTests {
     #expect(page.others.macs.map(\.detail) == [SettingsWords.otherSharing])
     #expect(page.others.macs.map(\.symbol) == ["macstudio"])
     #expect(page.others.macs.allSatisfy { $0.forgetEvent == nil })
+  }
+
+  @Test("About offers the switch for checking for updates only in a build that can update itself")
+  func updatesSwitch() {
+    func about(updates: Bool) -> AboutPageState? {
+      let page = state(.about, updates: updates)
+        .pages
+        .first { $0.section == .about }
+      guard case .about(let about) = page?.content else { return nil }
+      return about
+    }
+    #expect(about(updates: true)?.checksForUpdates?.isOn == preferences.checksForUpdates)
+    #expect(about(updates: false)?.checksForUpdates == nil)
   }
 }

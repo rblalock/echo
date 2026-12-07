@@ -10,6 +10,7 @@ struct MainMenuTests {
   func keysAreMenuKeys() {
     let menu = MainMenu.make(
       settings: {},
+      checkUpdates: {},
       viewer: { nil },
       controlShortcut: { .standard },
       control: {},

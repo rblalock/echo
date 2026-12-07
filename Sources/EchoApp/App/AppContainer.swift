@@ -4,18 +4,22 @@ import EchoLink
 
 /// Builds the app's parts once, at launch.
 final class AppContainer {
+  let updates: UpdateController
   let echo: EchoController
   let preferences = Preferences(macOSKeeps: KeyCapture.macOSShortcuts())
   let permissions = PermissionWatch()
-  let configuration = Configuration.live()
+  let configuration: Configuration
   /// The picture a visit shows on the main window's card, one for every visit in turn.
   let pane: PicturePane
 
   /// Builds the parts.
   ///
-  /// - Parameter present: Brings the main window forward, where a visit shows.
-  init(present: @escaping () -> Void) {
-    let configuration = configuration
+  /// - Parameters:
+  ///   - configuration: The launch settings for this copy of Echo.
+  ///   - checkUpdates: Checks for a newer version in the main window.
+  ///   - present: Brings the main window forward, where a visit shows.
+  init(configuration: Configuration, checkUpdates: @escaping () -> Void, present: @escaping () -> Void) {
+    self.configuration = configuration
     let hidden = HiddenWindows()
     let preferences = preferences
     let pane = PicturePane(preferences: preferences, leftOut: hidden)
@@ -37,7 +41,10 @@ final class AppContainer {
           },
           present: present,
           download: {
-            if let releases = configuration.releases {
+            if configuration.updateSource != nil {
+              present()
+              checkUpdates()
+            } else if let releases = configuration.releases {
               NSWorkspace.shared.open(releases)
             }
           },
@@ -50,6 +57,20 @@ final class AppContainer {
       },
       arrivals: configuration.arrivals,
       kept: configuration.kept
+    )
+    let echo = echo
+    let presence = Presence()
+    updates = UpdateController(
+      configuration: configuration,
+      preferences: preferences,
+      transport: .live(),
+      gate: SessionGate(
+        isIdle: { echo.isIdle },
+        isPresent: { !presence.isAway },
+        close: echo.closeIfIdle,
+        resume: echo.resumeAfterUpdate
+      ),
+      quit: { NSApplication.shared.terminate(nil) }
     )
   }
 }

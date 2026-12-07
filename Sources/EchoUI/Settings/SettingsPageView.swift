@@ -35,7 +35,7 @@ struct SettingsPageView: View {
     case .keyboard(let keyboard):
       KeyboardPage(state: keyboard, send: send)
     case .about(let about):
-      AboutPage(state: about)
+      AboutPage(state: about, send: send)
     }
   }
 }

@@ -31,13 +31,15 @@ final class AwayWatch: NSObject {
     away.isAway
   }
 
-  /// Starts watching, from this Mac at its screen.
-  func start() {
+  /// Starts watching.
+  ///
+  /// - Parameter now: How this Mac stands as watching begins; at its screen unless given.
+  func start(from now: Away = Away()) {
     guard !watching else {
       return
     }
     watching = true
-    away = Away()
+    away = now
     let workspace = NSWorkspace.shared.notificationCenter
     for name in Self.machine.keys {
       workspace.addObserver(self, selector: #selector(noticed), name: name, object: nil)

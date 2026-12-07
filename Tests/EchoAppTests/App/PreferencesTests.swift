@@ -6,7 +6,7 @@ import Testing
 
 @MainActor
 struct PreferencesTests {
-  @Test("choices and the names chosen are kept, and a first launch starts with control and shortcuts on, stats off")
+  @Test("choices and names are kept, and a first launch starts with control, shortcuts and update checks on, stats off")
   func preferencesKept() throws {
     // One fixed domain, emptied before and after: macOS keeps an empty file per domain, so a name per run would
     // leave one behind each time.
@@ -25,6 +25,8 @@ struct PreferencesTests {
     #expect(first.systemShortcuts)
     #expect(!first.showStats)
     #expect(!first.pairAgain)
+    #expect(first.checksForUpdates)
+    first.checksForUpdates = false
     first.showStats = true
     first.pairAgain = true
     first.noteAsked(.accessibility)
@@ -34,6 +36,7 @@ struct PreferencesTests {
     #expect(again.showStats)
     #expect(again.pairAgain)
     #expect(again.asked == [.accessibility])
+    #expect(!again.checksForUpdates)
   }
 
   @Test("the guide's mark is kept across launches until cleared")

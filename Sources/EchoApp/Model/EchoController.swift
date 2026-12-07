@@ -178,6 +178,7 @@ final class EchoController {
   }
 
   func send(_ action: EchoAction) {
+    guard !reopening else { return }
     switch action {
     case .share(let on):
       // Without this Mac's key nothing can be shared, and saying so stays.
@@ -292,6 +293,35 @@ final class EchoController {
     _ = await (visit, shared)
   }
 
+  /// Whether no session is open here or from here, none is asked for or winding down, and Echo isn't reopening: what
+  /// an update waits for before it closes Echo to new sessions. Observable.
+  var isIdle: Bool {
+    !reopening && stopsUnderway == 0 && host.viewer == nil && host.request == nil && viewer?.visiting == nil
+      && viewer?.drainingVisits ?? 0 == 0
+  }
+
+  /// Closes Echo to new sessions for an update, while it is idle: no Mac may open this one, nor this one another,
+  /// until ``resumeAfterUpdate()``, and sharing stops listening so the new version can.
+  ///
+  /// - Returns: Whether it closed, or when to ask again.
+  func closeIfIdle() async -> IdleAnswer {
+    guard isIdle else {
+      return .retry(after: .zero)
+    }
+    reopening = true
+    viewer?.isClosing = true
+    if let service {
+      let answer = await service.closeIfIdle()
+      guard answer == .closed else {
+        reopening = false
+        viewer?.isClosing = false
+        return answer
+      }
+    }
+    await letGoForReopen()
+    return .closed
+  }
+
   /// Reopen was clicked: until it opens or fails, it isn't asked again.
   func beginReopen() {
     reopening = true
@@ -299,9 +329,15 @@ final class EchoController {
 
   /// Reopen couldn't open the new copy: sharing comes back as the person left it, and the panel says what happened.
   func reopenFailed() {
+    resumeAfterUpdate()
+    failure = .reopenFailed
+  }
+
+  /// An update that closed Echo didn't install: sessions open again, and sharing comes back as the person left it.
+  func resumeAfterUpdate() {
+    viewer?.isClosing = false
     reopening = false
     resumeSharing()
-    failure = .reopenFailed
   }
 
   // Sharing as the person left it: started when it's on and nothing still holds the port, else shown off.
@@ -459,6 +495,7 @@ final class EchoController {
   ///
   /// - Parameter address: Its address, as the Mac list has it.
   func open(_ address: String) {
+    guard !reopening else { return }
     let dial = directory.opening(address)
     viewer?.connect(to: address, called: dial.name, expecting: dial.expecting)
   }

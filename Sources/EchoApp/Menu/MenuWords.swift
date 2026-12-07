@@ -3,6 +3,10 @@ import Foundation
 /// The menu bar item's and panel's words.
 enum MenuWords {
   static let title = String(localized: "Echo", comment: "The menu bar item's name")
+  static let checkUpdates = String(
+    localized: "Check for Updates…",
+    comment: "Panel and main menu: checks for a newer Echo, on the update card"
+  )
   static let share = String(localized: "Share this Mac", comment: "Panel: the sharing switch")
   static let sharingOn = String(
     localized: "On. Macs you approved can open it.",

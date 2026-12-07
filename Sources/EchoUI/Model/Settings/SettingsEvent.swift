@@ -20,6 +20,8 @@ public enum SettingsEvent: Equatable, Sendable {
   case forgetOpened(String)
   /// Whether the stats show over the picture at first.
   case showStats(Bool)
+  /// Turns checking for updates by itself on or off.
+  case checksForUpdates(Bool)
   /// Whether system shortcuts, such as ⌘Space, go to the other Mac while controlling.
   case systemShortcuts(Bool)
   /// Starts recording the control shortcut, or stops.

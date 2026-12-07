@@ -49,6 +49,7 @@ enum PanelPresenter {
       settings: MenuWords.settings,
       settingsKeys: MenuKeys.settings.shown,
       settingsKey: KeyEquivalent(MenuKeys.settings.key),
+      checkUpdates: MenuWords.checkUpdates,
       quit: MenuWords.quit,
       quitKeys: MenuKeys.quit.shown,
       quitKey: KeyEquivalent(MenuKeys.quit.key)

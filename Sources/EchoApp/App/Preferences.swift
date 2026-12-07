@@ -16,10 +16,23 @@ final class Preferences {
     static let guideMark = "guideMark"
     static let sidebarHidden = "sidebarHidden"
     static let lastOpened = "lastOpened"
+    static let updateCheck = "lastUpdateCheck"
+    static let checksForUpdates = "checksForUpdates"
     static let looks = "macLooks"
   }
 
   @ObservationIgnored private let defaults: UserDefaults
+
+  /// When Echo last checked its update feed.
+  var lastUpdateCheck: Date? {
+    get { defaults.object(forKey: Key.updateCheck) as? Date }
+    set { defaults.set(newValue, forKey: Key.updateCheck) }
+  }
+
+  /// Whether opening the main window checks for a newer Echo by itself, once a day.
+  var checksForUpdates: Bool {
+    didSet { defaults.set(checksForUpdates, forKey: Key.checksForUpdates) }
+  }
 
   /// Whether this Mac is shared, as the person left it.
   var shareThisMac: Bool {
@@ -94,18 +107,19 @@ final class Preferences {
     }
   }
 
-  /// Reads the choices; the first time, control and system shortcuts are on and the stats off.
+  /// Reads the choices; the first time, control, system shortcuts and checks for updates are on and the stats off.
   ///
   /// - Parameters:
   ///   - defaults: Where they are kept.
   ///   - macOSKeeps: The shortcuts macOS has on now, which the control shortcut kept can't be.
   init(_ defaults: UserDefaults = .standard, macOSKeeps: Set<KeyChord> = []) {
     self.defaults = defaults
-    defaults.register(defaults: [Key.newMacsControl: true, Key.systemShortcuts: true])
+    defaults.register(defaults: [Key.newMacsControl: true, Key.systemShortcuts: true, Key.checksForUpdates: true])
     shareThisMac = defaults.bool(forKey: Key.shareThisMac)
     newMacsControl = defaults.bool(forKey: Key.newMacsControl)
     showStats = defaults.bool(forKey: Key.showStats)
     systemShortcuts = defaults.bool(forKey: Key.systemShortcuts)
+    checksForUpdates = defaults.bool(forKey: Key.checksForUpdates)
     let decoder = JSONDecoder()
     // One that no longer reads, or that is refused now, as one macOS or Echo's menus took since, is ⌘Esc.
     controlShortcut =
@@ -133,6 +147,7 @@ final class Preferences {
       newMacsControl: newMacsControl,
       showStats: showStats,
       systemShortcuts: systemShortcuts,
+      checksForUpdates: checksForUpdates,
       controlShortcut: controlShortcut,
       asked: asked
     )

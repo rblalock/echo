@@ -24,6 +24,7 @@ enum SettingsPresenter {
   ///   - problem: What went wrong, if anything.
   ///   - reopening: Whether Echo is reopening.
   ///   - version: The app's version and build.
+  ///   - updates: Whether this build can update itself.
   ///   - macOS: The version of macOS, which names the permissions.
   /// - Returns: What Settings draws.
   static func state(
@@ -42,6 +43,7 @@ enum SettingsPresenter {
     problem: Problem?,
     reopening: Bool = false,
     version: (number: String, build: String),
+    updates: Bool,
     macOS: OperatingSystemVersion
   ) -> SettingsState {
     let pages = SettingsSection.allCases.map { section in
@@ -82,7 +84,14 @@ enum SettingsPresenter {
             AboutPageState(
               name: MenuWords.title,
               version: SettingsWords.version(version.number, version.build),
-              note: SettingsWords.aboutNote
+              note: SettingsWords.aboutNote,
+              checksForUpdates: updates
+                ? SwitchRowState(
+                  title: SettingsWords.checksForUpdates,
+                  detail: SettingsWords.checksForUpdatesDetail,
+                  isOn: preferences.checksForUpdates,
+                  symbol: "arrow.triangle.2.circlepath"
+                ) : nil
             )
           )
         }

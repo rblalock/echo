@@ -198,7 +198,13 @@
     static let settingsAbout = AboutPageState(
       name: "Echo",
       version: "Version 0.1.0 (77)",
-      note: "Your screen goes straight from Mac to Mac.\nEcho has no account and no servers."
+      note: "Your screen goes straight from Mac to Mac.\nEcho has no account and no servers.",
+      checksForUpdates: SwitchRowState(
+        title: "Check for updates automatically",
+        detail: "Once a day, when the window opens.",
+        isOn: true,
+        symbol: "arrow.triangle.2.circlepath"
+      )
     )
 
     /// Settings turned to `section`, with every section's page as given.

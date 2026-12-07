@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// About: the app's icon, its name and version, and the note, centred.
+/// About: the app's icon, its name and version, and the note, centred; under them, whether Echo checks for updates.
 struct AboutPage: View {
   let state: AboutPageState
+  let send: (SettingsEvent) -> Void
 
   var body: some View {
     VStack(spacing: SettingsLayout.aboutGap) {
@@ -20,6 +21,12 @@ struct AboutPage: View {
         .multilineTextAlignment(.center)
         .frame(maxWidth: SettingsLayout.aboutNote)
         .padding(.top, SettingsLayout.aboutGap)
+      if let checksForUpdates = state.checksForUpdates {
+        FormGroup(look: .card) {
+          SwitchRow(row: checksForUpdates) { send(.checksForUpdates($0)) }
+        }
+        .padding(.top, SettingsLayout.aboutTop)
+      }
     }
     .frame(maxWidth: .infinity)
     .padding(.top, SettingsLayout.aboutTop)
@@ -30,7 +37,7 @@ struct AboutPage: View {
   #Preview("About, light and dark") {
     HStack(spacing: 0) {
       ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
-        AboutPage(state: PreviewStates.settingsAbout)
+        AboutPage(state: PreviewStates.settingsAbout) { _ in }
           .padding(SettingsLayout.columnInset)
           .frame(width: SettingsLayout.column)
           .background(Palette.card)
