@@ -80,6 +80,8 @@ public actor HostService {
   // Sessions this Mac ended, by number, and when, so how long each took to finish is logged: one that keeps capturing
   // after it was replaced runs two pictures at once.
   private var ending: [Int: Duration] = [:]
+  // When the last session ended, as its viewer may still be trying to come back (``IdleRule``).
+  private var lastEnded: Duration?
 
   /// Creates the service, not yet listening.
   ///
@@ -234,6 +236,22 @@ public actor HostService {
     if closing == .goodbye {
       clearViewer()
     }
+  }
+
+  /// Closes the service for an app update if it is idle (``IdleRule``): no Mac is let in from then on, and sharing ends
+  /// with the app.
+  ///
+  /// - Returns: Whether it closed, or when to ask again.
+  public func closeIfIdle() async -> IdleAnswer {
+    let dropsHeld = await !drops.isEmpty
+    let fetchesHeld = await !fetches.isEmpty
+    // Read after the waits above, with nothing between the check and closing.
+    let busy = waiting != nil || exchanging != nil || current != nil || letIn > 0
+    let answer = IdleRule.answer(busy: busy, holding: dropsHeld || fetchesHeld, lastEnded: lastEnded, now: elapsed())
+    if answer == .closed {
+      sharingStops = true
+    }
+    return answer
   }
 
   /// Ends the current session, telling the viewer, and returns once it is over: what turning sharing off does before
@@ -415,6 +433,7 @@ public actor HostService {
     }
     if current?.number == number {
       current = nil
+      lastEnded = elapsed()
       clearViewer()
     }
   }
@@ -539,7 +558,7 @@ public actor HostService {
   private func begin(_ number: Int) -> Bool {
     let now = elapsed()
     tries.removeAll { $0 + Self.minute <= now }
-    guard exchanging == nil, tries.count < Self.triesPerMinute else {
+    guard !sharingStops, exchanging == nil, tries.count < Self.triesPerMinute else {
       return false
     }
     tries.append(now)

@@ -246,6 +246,35 @@ struct HostServiceTests {
     #expect(told)
   }
 
+  @Test("an update waits for the connected Mac to finish, and for its viewer to stop coming back, to close sharing")
+  func updateWaitsForSession() async throws {
+    let (service, store, clock, states) = try make()
+    try await store.remember(PairedMac(name: "Home", address: nil, key: viewerKey, mayConnectHere: true))
+    let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let served: Void = service.serve(host)
+    _ = try await Admission.enter(viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never) { _ in
+      true
+    }
+    await eventually { states.last?.viewer != nil }
+    #expect(await service.closeIfIdle() == .retry(after: IdleRule.busyRetry))
+    close()
+    await served
+    clock.advance(by: IdleRule.comeBack - .seconds(1))
+    #expect(await service.closeIfIdle() == .retry(after: .seconds(1)))
+    clock.advance(by: .seconds(1))
+    #expect(await service.closeIfIdle() == .closed)
+    let lettings = states.all.filter { $0.viewer != nil }.count
+    let again = Link.memoryPair(viewer: viewerKey, host: hostKey)
+    async let servedAgain: Void = service.serve(again.host)
+    _ = try? await Admission.enter(again.viewer, calling: "work", as: "Home", knowsMac: true, pause: ManualClock.never)
+    {
+      _ in true
+    }
+    again.close()
+    await servedAgain
+    #expect(states.all.filter { $0.viewer != nil }.count == lettings)
+  }
+
   @Test("turning sharing off ends the session for good: the viewer is told, and stop returns once it is over")
   func sharingOff() async throws {
     let (service, store, _, states) = try make()

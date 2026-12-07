@@ -38,6 +38,11 @@ actor HeldTransfers<Held: Sendable> {
   /// is refused as gone, and the viewer sends it again.
   static var settling: Duration { .seconds(5) }
 
+  /// Whether nothing is kept or under way, for any Mac.
+  var isEmpty: Bool {
+    slots.values.allSatisfy { $0.kept == nil && !$0.underWay }
+  }
+
   private let pause: @Sendable (Duration) async throws -> Void
   private let discard: @Sendable (Held) -> Void
   private var slots: [KeyHash: Slot] = [:]

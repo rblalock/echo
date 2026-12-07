@@ -35,6 +35,18 @@ struct HeldTransfersTests {
     #expect(discarded.all.isEmpty)
   }
 
+  @Test("a keeper is empty only while nothing is under way or held")
+  func empty() async throws {
+    let keeper = HeldTransfers<String>(pause: ManualClock.never)
+    #expect(await keeper.isEmpty)
+    let ticket = await keeper.begin(Self.viewer)
+    #expect(await !keeper.isEmpty)
+    await keeper.end(ticket, keeping: ("cut", try Self.offer()))
+    #expect(await !keeper.isEmpty)
+    await keeper.drop(Self.viewer)
+    #expect(await keeper.isEmpty)
+  }
+
   @Test("a held transfer is thrown away once its time is up")
   func expires() async throws {
     let clock = ManualClock()

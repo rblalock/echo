@@ -3,7 +3,7 @@ import Foundation
 
 /// Tells whether this Mac's screen is locked: at once, and on every change, from the distributed notifications macOS
 /// posts for it. They are taken even while Echo isn't the active app, which AppKit would otherwise hold back.
-final class LockWatch: NSObject, @unchecked Sendable {
+public final class LockWatch: NSObject, @unchecked Sendable {
   // Unchecked: `changed` is set once, and the notification center calls in on its own thread.
   private let changed: @Sendable (Bool) -> Void
 
@@ -42,8 +42,15 @@ final class LockWatch: NSObject, @unchecked Sendable {
     changed(false)
   }
 
-  private static var isLocked: Bool {
+  /// Whether this Mac's screen is locked now.
+  public static var isLocked: Bool {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+  }
+
+  /// Whether this account's session is the one in front, rather than another account's after a switch of users.
+  public static var isOnConsole: Bool {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    return session?[kCGSessionOnConsoleKey as String] as? Bool ?? false
   }
 }
