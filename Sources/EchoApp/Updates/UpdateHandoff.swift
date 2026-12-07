@@ -11,8 +11,8 @@ enum UpdateHandoff {
   ///   - checks: What is checked under the lock before the swap.
   ///   - launch: Opens the swapped-in copy, throwing when it doesn't open and acknowledge in time.
   /// - Throws: Why the update didn't install. The previous Echo is in place, unless it is ``UpdateFailure/restore``;
-  ///   no new copy runs, unless it is ``UpdateFailure/unstopped``. The staged copy is kept only for
-  ///   ``UpdateFailure/inUse``.
+  ///   no new copy runs, unless it is ``UpdateFailure/unstopped``. The staged copy is kept only when the failure
+  ///   ``UpdateFailure/keepsStaged``.
   static func install(
     _ staged: StagedUpdate,
     checks: HandoffChecks,
@@ -23,7 +23,7 @@ enum UpdateHandoff {
     do throws(UpdateFailure) {
       lock = try FolderLock(for: staged.installed)
     } catch {
-      staged.discard()
+      if !error.keepsStaged { staged.discard() }
       throw error
     }
     defer { lock.release() }
@@ -62,7 +62,7 @@ enum UpdateHandoff {
       await transaction.retire()
       throw error
     }
-    // The replacement owns sharing once it is ready. A later launch can retire the acknowledged journal.
-    await transaction.retire()
+    // The replacement owns sharing once it is ready.
+    await transaction.retire(keepingFiles: true)
   }
 }

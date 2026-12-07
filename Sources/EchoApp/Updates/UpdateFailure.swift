@@ -2,8 +2,6 @@ import Foundation
 
 /// Why a check, download or install didn't finish. ``UpdateWords`` says each to the person.
 nonisolated enum UpdateFailure: Error, Equatable {
-  /// The image stayed mounted.
-  case eject
   /// This build names no update feed.
   case unconfigured
   /// The feed, the image or the app in it failed a check.
@@ -28,15 +26,23 @@ nonisolated enum UpdateFailure: Error, Equatable {
   case changed
   /// Another process, in any account, runs from the installed app.
   case inUse
+  /// Another install, or another account's Echo tidying up, holds the folder Echo is in.
+  case busy
   /// The new version couldn't be withdrawn or stopped, so it may run beside this one.
   case unstopped
 
   /// Whether trying again may work, so the card offers Retry.
   var canRetry: Bool {
     switch self {
-    case .invalid, .network, .save, .launch, .slowLaunch, .inUse: true
-    case .eject, .unconfigured, .incompatible, .location, .restore, .unfinished, .changed, .unstopped: false
+    case .invalid, .network, .save, .launch, .slowLaunch, .inUse, .busy: true
+    case .unconfigured, .incompatible, .location, .restore, .unfinished, .changed, .unstopped: false
     }
+  }
+
+  /// Whether the staged copy is kept for Retry, which checks it again and installs it without a download: when only
+  /// something else running stood in the way.
+  var keepsStaged: Bool {
+    self == .inUse || self == .busy
   }
 
   /// Whether the card may be put away: not while a new copy may still share this Mac, which the person must deal with.

@@ -77,6 +77,22 @@ struct UpdateHandoffTests {
     }
   }
 
+  @Test("an update that finds Echo's folder held by another install keeps its copy to try again")
+  func folderBusy() async throws {
+    try await InstallFixture.withInstall { staged in
+      let lock = try FolderLock(for: staged.installed)
+      await #expect(throws: UpdateFailure.busy) {
+        try await install(staged) { _ in
+          Issue.record("Unexpected launch")
+        }
+      }
+      #expect(FileManager.default.fileExists(atPath: staged.candidate.path))
+      lock.release()
+      try await install(staged) { _ in }
+      #expect(try InstallFixture.build(at: staged.installed) == "11")
+    }
+  }
+
   @Test("a copy that fails its last check before the swap is never swapped in")
   func checkedAgainBeforeSwap() async throws {
     try await InstallFixture.withInstall { staged in

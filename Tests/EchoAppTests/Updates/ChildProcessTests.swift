@@ -16,8 +16,8 @@ struct ChildProcessTests {
 
   @Test("a tool that runs past its limit is stopped", .timeLimit(.minutes(1)))
   func limitStops() async {
-    await #expect(throws: UpdateFailure.eject) {
-      try await ChildProcess.run("/bin/sleep", ["600"], failing: .eject, pause: { _ in })
+    await #expect(throws: UpdateFailure.save) {
+      try await ChildProcess.run("/bin/sleep", ["600"], failing: .save, pause: { _ in })
     }
   }
 

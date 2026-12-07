@@ -31,6 +31,28 @@ nonisolated enum ChildProcess {
     limit: Duration = limit,
     pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) async throws(UpdateFailure) {
+    guard await succeeds(tool, arguments, stopsWhenCancelled: stopsWhenCancelled, limit: limit, pause: pause) else {
+      throw failure
+    }
+  }
+
+  /// Runs `tool` as ``run(_:_:failing:stopsWhenCancelled:limit:pause:)`` does, for cleanup whose failure only needs
+  /// noting.
+  ///
+  /// - Parameters:
+  ///   - tool: The tool's path.
+  ///   - arguments: Its arguments.
+  ///   - stopsWhenCancelled: Whether cancelling the waiting task stops the tool.
+  ///   - limit: The longest it runs.
+  ///   - pause: Waits out `limit`, and the grace after each step of stopping the tool.
+  /// - Returns: Whether the tool exited with status 0.
+  static func succeeds(
+    _ tool: String,
+    _ arguments: [String],
+    stopsWhenCancelled: Bool = true,
+    limit: Duration = limit,
+    pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  ) async -> Bool {
     let process = Process()
     process.executableURL = URL(filePath: tool)
     process.arguments = arguments
@@ -90,8 +112,6 @@ nonisolated enum ChildProcess {
         stop()
       }
     }
-    guard ended, process.terminationReason == .exit, process.terminationStatus == 0 else {
-      throw failure
-    }
+    return ended && process.terminationReason == .exit && process.terminationStatus == 0
   }
 }

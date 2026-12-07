@@ -79,6 +79,9 @@ struct UpdateInstall {
     defer { giveBack() }
     do throws(UpdateFailure) {
       return .failed(try await steps.recover() ? .launch : .changed)
+    } catch .busy {
+      // Another install holds the folder: the pending one stays for the next launch to settle.
+      return .failed(.unfinished)
     } catch {
       return .failed(error)
     }

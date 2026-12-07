@@ -25,7 +25,9 @@ struct UpdateRecoveryTests {
     }
   }
 
-  @Test("a verified manual reinstall supersedes an interrupted update and can update again")
+  @Test(
+    "a manual reinstall, whoever signed it, supersedes an interrupted update, both copies kept, and can update again"
+  )
   func reinstalledAfterSwap() async throws {
     try await InstallFixture.withInstall { staged in
       let manager = FileManager.default
@@ -37,10 +39,7 @@ struct UpdateRecoveryTests {
       try manager.copyItem(at: displaced, to: staged.installed)
       try manager.moveItem(at: transaction.backup, to: transaction.folder.appending(path: "Original.app"))
       try manager.copyItem(at: displaced, to: transaction.backup)
-      await #expect(throws: UpdateFailure.restore) {
-        try await UpdateRecovery.recover(at: staged.installed) { _ in false }
-      }
-      #expect(try await !UpdateRecovery.recover(at: staged.installed) { $0 == staged.installed })
+      #expect(try await !UpdateRecovery.recover(at: staged.installed) { _ in false })
       #expect(try InstallFixture.build(at: staged.installed) == "11")
       #expect(try InstallFixture.build(at: InstallFixture.preservedBackup(beside: staged.installed)) == "11")
       try manager.createDirectory(
@@ -60,12 +59,17 @@ struct UpdateRecoveryTests {
       defer { lock.release() }
       let transaction = try UpdateTransaction.begin(staged)
       try transaction.exchange()
-      #expect(try await !UpdateRecovery.recover(at: staged.installed) { _ in true })
+      await #expect(throws: UpdateFailure.busy) {
+        try await UpdateRecovery.recover(at: staged.installed) { _ in true }
+      }
       #expect(try InstallFixture.build(at: transaction.backup) == "10")
     }
   }
 
-  @Test("a verified Echo keeps an unidentified backup and can update again", arguments: [false, true])
+  @Test(
+    "an unidentified backup is kept beside whatever Echo is installed, and an update can begin again",
+    arguments: [false, true]
+  )
   func damagedJournal(hasRecord: Bool) async throws {
     try await InstallFixture.withInstall { staged in
       let manager = FileManager.default
@@ -80,10 +84,7 @@ struct UpdateRecoveryTests {
         try Data("{".utf8)
           .write(to: pending.appending(path: "transaction.json"))
       }
-      await #expect(throws: UpdateFailure.restore) {
-        try await UpdateRecovery.recover(at: staged.installed) { _ in false }
-      }
-      #expect(try await !UpdateRecovery.recover(at: staged.installed) { _ in true })
+      #expect(try await !UpdateRecovery.recover(at: staged.installed) { _ in false })
       #expect(try InstallFixture.build(at: staged.installed) == "10")
       #expect(try InstallFixture.build(at: InstallFixture.preservedBackup(beside: staged.installed)) == "11")
       _ = try UpdateTransaction.begin(staged)

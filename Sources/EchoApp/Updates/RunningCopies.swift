@@ -16,6 +16,8 @@ nonisolated enum RunningCopies {
   /// - Returns: Whether another process's executable is inside the bundle, or the processes couldn't be listed.
   @concurrent static func others(in bundle: URL) async -> Bool {
     guard let processes = running() else {
+      // Not knowing, the bundle is kept: the card's advice to quit Echo in every account is the way on either way.
+      Log.updates.error("The running processes couldn't be listed")
       return true
     }
     return runs(from: bundle.resolvingSymlinksInPath(), besides: getpid(), among: processes)

@@ -22,4 +22,11 @@ enum UpdatePhase: Equatable {
   case reopening
   /// What went wrong, and the release it was for, if any, which Retry downloads again.
   case failed(UpdateFailure, UpdateRelease?)
+
+  /// Whether the card must be seen even while the main window is closed, as an install may end long after Update was
+  /// clicked: a failure the person must deal with before Echo opens to sessions again.
+  var mustShow: Bool {
+    guard case .failed(let failure, _) = self else { return false }
+    return !failure.canDismiss
+  }
 }

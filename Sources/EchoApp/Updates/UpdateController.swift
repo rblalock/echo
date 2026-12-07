@@ -24,8 +24,9 @@ final class UpdateController {
   @ObservationIgnored private var quitting = false
   // A failure no update may start past (``UpdateFailure/blocksUpdates``), which a check shows instead.
   @ObservationIgnored private var blocked: UpdateFailure?
-  // A verified copy kept while another account runs Echo, so Retry checks it again and installs, without a download.
-  @ObservationIgnored private var kept: (staged: StagedUpdate, source: UpdateSource)?
+  // A verified copy kept while something else stood in the way, so Retry checks it again and installs, without a
+  // download.
+  @ObservationIgnored private var kept: StagedUpdate?
 
   /// Creates the controller, idle.
   ///
@@ -124,8 +125,8 @@ final class UpdateController {
     switch phase {
     case .failed(let failure, _) where !failure.canRetry:
       break
-    case .failed(.inUse, .some(let release)) where kept != nil:
-      installKept(release)
+    case .failed(let failure, .some(let release)) where failure.keepsStaged && kept != nil:
+      installKept(release, from: source)
     case .available(let release), .failed(_, .some(let release)):
       phase = .downloading(release, 0)
       run(release, from: source) { [steps] () throws(UpdateFailure) in
@@ -161,16 +162,16 @@ final class UpdateController {
     }
   }
 
-  // Tries again to install the copy kept while another account ran Echo.
-  private func installKept(_ release: UpdateRelease) {
-    guard let (staged, source) = kept else { return }
+  // Tries again to install the copy kept while something else stood in the way.
+  private func installKept(_ release: UpdateRelease, from source: UpdateSource) {
+    guard let staged = kept else { return }
     kept = nil
     phase = .waiting
     run(release, from: source) { staged }
   }
 
   private func discardKept() {
-    kept?.staged.discard()
+    kept?.discard()
     kept = nil
   }
 
@@ -199,8 +200,8 @@ final class UpdateController {
         return
       }
       let outcome = await install.run(staged, release: release, from: source)
-      if outcome == .failed(.inUse), !quitting {
-        kept = (staged, source)
+      if case .failed(let failure) = outcome, failure.keepsStaged, !quitting {
+        kept = staged
       } else {
         staged.discard()
       }

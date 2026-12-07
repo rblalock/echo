@@ -79,6 +79,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     )
     self.container = container
     if let recoveryFailure { container.updates.recoveryFailed(recoveryFailure) }
+    follow { [updates = container.updates] in
+      updates.phase.mustShow
+    } apply: { [weak self] mustShow in
+      if mustShow { self?.presentMain() }
+    }
     let guide = GuideController(
       echo: container.echo,
       permissions: container.permissions,
@@ -214,7 +219,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let window = main ?? MainWindow(controller: mainController, pane: container.pane, updates: container.updates)
     main = window
     window.present()
-    container.updates.checkWhenOpened()
+    // Not as a visit brings the window forward: a card nobody asked for would sit over the other Mac's picture.
+    if container.echo.viewer?.visiting == nil {
+      container.updates.checkWhenOpened()
+    }
   }
 
   // What opens as Echo starts: a guide cut short by Quit & Reopen picks up where the person was, with the window it

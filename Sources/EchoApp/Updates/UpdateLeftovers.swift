@@ -40,8 +40,8 @@ nonisolated enum UpdateLeftovers {
     return entry.name.hasPrefix(UpdateFiles.setAsidePrefix) && age >= setAsideFor
   }
 
-  /// Removes the leftovers beside `installed`. The folder is listed without the lock, which is taken only to remove,
-  /// and not at all while an install holds it.
+  /// Removes the leftovers beside `installed`. The folder is listed without the lock, which is taken only when there is
+  /// something of this account's own to remove, and not at all while an install holds it.
   ///
   /// - Parameters:
   ///   - installed: The installed app.
@@ -51,18 +51,21 @@ nonisolated enum UpdateLeftovers {
     let folder = installed.deletingLastPathComponent()
     let prefixes = [UpdateFiles.retiredPrefix, UpdateFiles.stagingPrefix, UpdateFiles.setAsidePrefix]
     let found = (try? manager.contentsOfDirectory(atPath: folder.path)) ?? []
-    let candidates = found.filter { name in prefixes.contains { name.hasPrefix($0) } }
-    guard !candidates.isEmpty, let lock = try? FolderLock(for: installed) else { return }
-    defer { lock.release() }
-    for name in candidates {
-      let url = folder.appending(path: name)
-      guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { continue }
+    let leftovers = found.filter { name in
+      guard prefixes.contains(where: { name.hasPrefix($0) }),
+        let attributes = try? manager.attributesOfItem(atPath: folder.appending(path: name).path)
+      else { return false }
       let entry = Entry(
         name: name,
         isOwnFolder: isOwnFolder(attributes),
         modified: attributes[.modificationDate] as? Date ?? now
       )
-      guard isLeftover(entry, now: now) else { continue }
+      return isLeftover(entry, now: now)
+    }
+    guard !leftovers.isEmpty, let lock = try? FolderLock(for: installed) else { return }
+    defer { lock.release() }
+    for name in leftovers {
+      let url = folder.appending(path: name)
       do {
         try manager.removeItem(at: url)
       } catch {

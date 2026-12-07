@@ -34,7 +34,6 @@ enum UpdateWords {
 
   static func message(_ failure: UpdateFailure) -> String {
     switch failure {
-    case .eject: String(localized: "Couldn’t eject the update.", comment: "Update card: the disk image stayed mounted")
     case .unconfigured:
       String(
         localized: "Update checks aren’t available in this build.",
@@ -46,7 +45,8 @@ enum UpdateWords {
         localized: "This update requires a different Mac or a newer macOS.",
         comment: "Update card: the newer version can't run on this Mac"
       )
-    case .network: String(localized: "Couldn’t reach the download.", comment: "Update card: the feed or image failed")
+    case .network:
+      String(localized: "Couldn’t reach Echo’s update server.", comment: "Update card: the feed or image failed")
     case .save: String(localized: "Couldn’t save the update.", comment: "Update card: writing the download failed")
     case .location: String(localized: "Echo can’t update here.", comment: "Update card: the app's folder is read-only")
     case .launch: String(localized: "Echo couldn’t reopen.", comment: "Update card: the new version didn't open")
@@ -62,6 +62,8 @@ enum UpdateWords {
     case .changed: String(localized: "Echo changed on disk.", comment: "Update card: another install replaced Echo")
     case .inUse:
       String(localized: "Echo is open in another account.", comment: "Update card: another account runs this copy")
+    case .busy:
+      String(localized: "Echo’s folder is busy.", comment: "Update card: another install holds Echo's folder")
     case .unstopped:
       String(localized: "The new version didn’t close.", comment: "Update card: the new version may still run")
     }
@@ -69,7 +71,6 @@ enum UpdateWords {
 
   static func detail(_ failure: UpdateFailure) -> String? {
     switch failure {
-    case .eject: String(localized: "Eject the Echo disk image in Finder.", comment: "Update card: what to do")
     case .location:
       String(
         localized: "Quit Echo. Copy it to the Applications folder in your home folder, then open that copy.",
@@ -91,6 +92,7 @@ enum UpdateWords {
     case .save: String(localized: "Check your free disk space.", comment: "Update card: what to do")
     case .network: String(localized: "Check your internet connection.", comment: "Update card: what to do")
     case .inUse: String(localized: "Quit Echo in every account, then try again.", comment: "Update card: what to do")
+    case .busy: String(localized: "Try again in a moment.", comment: "Update card: what to do")
     case .unstopped:
       String(
         localized: "Quit the other copy of Echo, with Force Quit if it doesn’t respond. Echo goes on once it has.",

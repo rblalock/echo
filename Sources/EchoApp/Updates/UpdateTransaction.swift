@@ -29,15 +29,16 @@ nonisolated struct UpdateTransaction: Sendable {
   /// - Parameter staged: The verified copy beside the installed app.
   /// - Returns: The install.
   /// - Throws: ``UpdateFailure/unfinished`` when another install's pending folder is still there,
-  ///   ``UpdateFailure/save`` when it can't be written.
+  ///   ``UpdateFailure/restore`` when either copy can't be told apart by its inode, ``UpdateFailure/save`` when the
+  ///   journal can't be written or published.
   static func begin(_ staged: StagedUpdate) throws(UpdateFailure) -> Self {
     let folder = UpdateFiles.pending(for: staged.installed)
     guard !FileManager.default.fileExists(atPath: folder.path) else {
       Log.updates.notice("An earlier install's folder is still beside Echo")
       throw .unfinished
     }
+    let record = Record(id: UUID(), original: try inode(staged.installed), replacement: try inode(staged.candidate))
     do {
-      let record = try Record(id: UUID(), original: inode(staged.installed), replacement: inode(staged.candidate))
       try JSONEncoder()
         .encode(record)
         .write(to: staged.folder.appending(path: UpdateFiles.journal), options: .atomic)
@@ -133,7 +134,10 @@ nonisolated struct UpdateTransaction: Sendable {
   /// Ends the install: the pending folder is moved aside, under the caller's lock, then removed off the main thread.
   /// One that can't be moved stays, and the next install finds it ``UpdateFailure/unfinished`` until a launch settles
   /// it; one moved aside but not removed is the leftover sweep's.
-  func retire() async {
+  ///
+  /// - Parameter keepingFiles: Leaves the removal to the next launch's sweep, as the copy handing over does: the
+  ///   previous version in the folder is the code it still runs until it quits.
+  func retire(keepingFiles: Bool = false) async {
     let retired = UpdateFiles.retired(beside: installed)
     do {
       try FileManager.default.moveItem(at: folder, to: retired)
@@ -141,7 +145,9 @@ nonisolated struct UpdateTransaction: Sendable {
       Log.updates.error("An install's folder stayed: \(String(describing: error), privacy: .public)")
       return
     }
-    await Self.remove(retired)
+    if !keepingFiles {
+      await Self.remove(retired)
+    }
   }
 
   // Removing a whole copy of Echo takes a while: never on the main thread.

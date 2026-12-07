@@ -11,22 +11,22 @@ enum UpdateRecovery {
   ///   - installed: The installed app.
   ///   - verify: Whether a copy is Echo, signed by its developer.
   /// - Returns: Whether the previous copy was put back, so the running replacement must reopen it.
-  /// - Throws: ``UpdateFailure/restore`` when a copy fails its check or the two can't be told apart or swapped back.
+  /// - Throws: ``UpdateFailure/busy`` while another install holds the folder lock, ``UpdateFailure/restore`` when a
+  ///   copy fails its check or the two can't be told apart or swapped back.
   static func recover(at installed: URL, verify: (URL) async -> Bool) async throws(UpdateFailure) -> Bool {
     let pending = UpdateFiles.pending(for: installed)
     guard FileManager.default.fileExists(atPath: pending.path) else { return false }
-    let lock: FolderLock
-    do { lock = try FolderLock(for: installed) } catch .changed { return false }
+    let lock = try FolderLock(for: installed)
     defer { lock.release() }
     // The installer that held the lock may have finished, and retired the journal, since the look above.
     guard FileManager.default.fileExists(atPath: pending.path) else { return false }
-    guard await verify(installed) else { throw .restore }
     guard let transaction = try UpdateTransaction.load(at: installed), try !transaction.wasReinstalled() else {
-      // The signed installation and journal no longer describe a known pair. Keep both copies.
+      // The installation and journal no longer describe a known pair, as after Echo was installed by hand: both
+      // copies are kept, whoever signed the one installed.
       _ = try UpdateTransaction.setAside(at: installed)
       return false
     }
-    guard await verify(transaction.backup) else { throw .restore }
+    guard await verify(installed), await verify(transaction.backup) else { throw .restore }
     if transaction.handshake.acknowledged, try transaction.exchanged() {
       await transaction.retire()
       return false

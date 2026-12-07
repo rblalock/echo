@@ -75,11 +75,14 @@ enum UpdateLaunch {
       guard restored else { return .start(nil) }
       do throws(UpdateFailure) {
         try await HandoffLaunch.open(installed, signer: signer)
-        return .quit
       } catch {
+        // This copy's own files went with the install: it never runs on, and opening Echo again opens the restored one.
         Log.updates.notice("The restored copy didn't reopen: \(String(describing: error), privacy: .public)")
-        return .start(.changed)
       }
+      return .quit
+    } catch .busy {
+      // A live install holds the folder, and settles it itself.
+      return .start(nil)
     } catch {
       Log.updates.notice("An unfinished update couldn't be recovered: \(String(describing: error), privacy: .public)")
       return .start(error)

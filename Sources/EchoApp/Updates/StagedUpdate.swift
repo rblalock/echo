@@ -78,10 +78,10 @@ nonisolated struct StagedUpdate: Sendable {
       }
       try await ChildProcess.run("/usr/bin/ditto", [app.path, candidate.path], failing: .save)
     } catch {
-      try await mounted.detach()
+      await mounted.detach()
       throw error
     }
-    try await mounted.detach()
+    await mounted.detach()
   }
 
   /// Removes the staged copy.

@@ -40,18 +40,19 @@ nonisolated struct DiskImage: Sendable {
       )
     } catch {
       // A stopped attach may still have mounted the image.
-      try await attached.detach()
+      await attached.detach()
       throw error
     }
     return attached
   }
 
-  /// Ejects the image and removes its folder, even when the update was cancelled.
-  ///
-  /// - Throws: ``UpdateFailure/eject`` when it stays mounted, leaving its folder to the leftover sweep.
-  func detach() async throws(UpdateFailure) {
+  /// Ejects the image and removes its folder, even when the update was cancelled. One that stays mounted is noted and
+  /// left to the leftover sweep: the copy from it is already made, or the update already failed.
+  func detach() async {
     defer { lock.release() }
-    try await Self.clear(folder)
+    if !(await Self.clear(folder)) {
+      Log.updates.notice("An update's disk image stayed mounted, for the next launch to eject")
+    }
   }
 
   /// Ejects and removes an image folder no copy of Echo holds any more: one left by a copy that ended, or whose ejects
@@ -61,41 +62,38 @@ nonisolated struct DiskImage: Sendable {
   static func sweep(_ folder: URL) async {
     guard let lock = try? FolderLock(on: folder) else { return }
     defer { lock.release() }
-    do throws(UpdateFailure) {
-      try await clear(folder)
-    } catch {
-      Log.updates.notice("An update's disk image stayed mounted: \(String(describing: error), privacy: .public)")
+    if !(await clear(folder)) {
+      Log.updates.notice("A disk image an earlier update left stayed mounted")
     }
   }
 
-  // Ejects what is mounted in `folder`, if anything, and removes the folder once nothing is.
-  private static func clear(_ folder: URL) async throws(UpdateFailure) {
+  // Ejects what is mounted in `folder`, if anything, and removes the folder once nothing is: whether it is gone.
+  private static func clear(_ folder: URL) async -> Bool {
     let mount = folder.appending(path: UpdateFiles.mountPoint, directoryHint: .isDirectory)
-    if isMounted(mount) {
-      do {
-        try await ChildProcess.run(
-          "/usr/bin/hdiutil",
-          ["detach", mount.path],
-          failing: .eject,
-          stopsWhenCancelled: false
-        )
-      } catch {
-        // Only Echo uses this private, read-only mount, and nothing reads from it any more.
-        try await ChildProcess.run(
+    if isMounted(mount, in: folder) {
+      let ejected = await ChildProcess.succeeds("/usr/bin/hdiutil", ["detach", mount.path], stopsWhenCancelled: false)
+      // Only Echo uses this private, read-only mount, and nothing reads from it any more: it may be forced.
+      if !ejected {
+        _ = await ChildProcess.succeeds(
           "/usr/bin/hdiutil",
           ["detach", "-force", mount.path],
-          failing: .eject,
           stopsWhenCancelled: false
         )
       }
+      guard !isMounted(mount, in: folder) else { return false }
     }
     // Unsafe: Swift keeps each path alive for rmdir, which removes only an empty, unmounted directory.
-    _ = unsafe rmdir(mount.path)
-    _ = unsafe rmdir(folder.path)
+    let removedMount = unsafe rmdir(mount.path) == 0
+    let removedFolder = unsafe rmdir(folder.path) == 0
+    return removedMount && removedFolder
   }
 
-  // An unmounted mount point is an empty folder.
-  private static func isMounted(_ mount: URL) -> Bool {
-    (try? FileManager.default.contentsOfDirectory(atPath: mount.path))?.isEmpty == false
+  // A volume mounted on the mount point puts it on another device than the folder holding it.
+  private static func isMounted(_ mount: URL, in folder: URL) -> Bool {
+    let manager = FileManager.default
+    guard let point = try? manager.attributesOfItem(atPath: mount.path)[.systemNumber] as? Int,
+      let holder = try? manager.attributesOfItem(atPath: folder.path)[.systemNumber] as? Int
+    else { return false }
+    return point != holder
   }
 }
