@@ -35,4 +35,11 @@ struct AwayTests {
     away.note(.otherUser, holds: false)
     #expect(away.isAway)
   }
+
+  @Test("this Mac starts away while its screen is locked or another account is in front")
+  func startsAway() {
+    #expect(Away.at(locked: true, onConsole: true).isAway)
+    #expect(Away.at(locked: false, onConsole: false).isAway)
+    #expect(!Away.at(locked: false, onConsole: true).isAway)
+  }
 }

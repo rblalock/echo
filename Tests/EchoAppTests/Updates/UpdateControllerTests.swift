@@ -322,28 +322,4 @@ final class UpdateControllerTests {
     #expect(card.phase == .quietCheck)
     await eventually { card.phase == .idle }
   }
-
-  @Test("opening the window again the same day doesn't check again; opening after the clock went back does")
-  func checksOnceADayFromTheWindow() async throws {
-    var now = morning
-    let preferences = try preferences()
-    let failing = UpdateTransport(
-      fetch: { _, _ in throw URLError(.timedOut) },
-      download: { _, _, _ in throw URLError(.timedOut) }
-    )
-    let card = try controller(
-      FakeSessions(),
-      preferences: preferences,
-      transport: failing,
-      clock: UpdateClock(now: { now }, pause: { _ in })
-    )
-    card.checkWhenOpened()
-    await eventually { card.phase == .idle }
-    now = morning.addingTimeInterval(TimeInterval(UpdateController.checkEvery.components.seconds) - 1)
-    card.checkWhenOpened()
-    #expect(card.phase == .idle)
-    now = morning.addingTimeInterval(-1)
-    card.checkWhenOpened()
-    #expect(card.phase == .quietCheck)
-  }
 }

@@ -59,7 +59,7 @@ final class AppContainer {
       kept: configuration.kept
     )
     let echo = echo
-    let presence = Presence()
+    let presence = Presence(from: .at(locked: LockWatch.isLocked, onConsole: LockWatch.isOnConsole))
     updates = UpdateController(
       configuration: configuration,
       preferences: preferences,

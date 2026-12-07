@@ -18,6 +18,20 @@ nonisolated struct Away: Equatable {
     !reasons.isEmpty
   }
 
+  /// How this Mac stands as watching begins, before any notice: away while its screen is locked or another account is
+  /// in front. Asleep isn't asked, as nothing runs then.
+  ///
+  /// - Parameters:
+  ///   - locked: Whether its screen is locked.
+  ///   - onConsole: Whether this account is the one in front.
+  /// - Returns: How it stands.
+  static func at(locked: Bool, onConsole: Bool) -> Self {
+    var now = Self()
+    now.note(.locked, holds: locked)
+    now.note(.otherUser, holds: !onConsole)
+    return now
+  }
+
   /// Notes a reason starting or ending.
   ///
   /// - Parameters:

@@ -21,19 +21,27 @@ struct ChildProcessTests {
     }
   }
 
-  @Test("cleanup that must finish runs to its end in a cancelled update")
+  @Test("cleanup that must finish runs to its end in a cancelled update", .timeLimit(.minutes(1)))
   func cleanupFinishes() async throws {
+    // The tool waits for a line through a pipe, which the test writes only once the update is cancelled.
+    let pipe = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    #expect(mkfifo(pipe.path, 0o600) == 0)
+    defer { try? FileManager.default.removeItem(at: pipe) }
     let running = Task {
       try await ChildProcess.run(
-        "/bin/sleep",
-        ["0.2"],
+        "/bin/sh",
+        ["-c", "read line < \"$0\"", pipe.path],
         failing: .invalid,
         stopsWhenCancelled: false,
         pause: ManualClock.never
       )
     }
     running.cancel()
+    // Opened both ways, the pipe never waits for its reader, and holds the line until the tool reads it.
+    let writer = FileHandle(fileDescriptor: open(pipe.path, O_RDWR), closeOnDealloc: true)
+    try writer.write(contentsOf: Data("go\n".utf8))
     try await running.value
+    try writer.close()
   }
 
   @Test("a tool that can't start fails at once rather than waiting")
