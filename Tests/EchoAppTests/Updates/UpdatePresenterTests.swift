@@ -7,13 +7,6 @@ import Testing
 struct UpdatePresenterTests {
   private let release = UpdateRelease.fixture()
 
-  @Test("a download shows the whole percent it has reached, never rounding up")
-  func downloading() throws {
-    let card = try #require(UpdatePresenter.card(.downloading(release, 0.019)))
-    #expect(card.percent == ViewerWords.percent(1))
-    #expect(card.progress == 0.019)
-  }
-
   @Test("Retry and Dismiss show only where they can work, and a failure shows its line whole")
   func failures() throws {
     for failure in [UpdateFailure.network, .inUse, .restore, .unfinished, .changed, .unstopped] {

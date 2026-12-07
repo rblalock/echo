@@ -101,7 +101,7 @@ public struct ViewerOverlay: View {
     .animation(Motion.strong(Motion.crossFade), value: state.dimmed)
     .animation(Motion.strong(Motion.crossFade), value: state.reconnecting)
     .animation(Motion.strong(Motion.crossFade), value: state.reconnectingDetail)
-    // A note rises over the corner card as the chip fades in, and settles back as it goes, rather than jumping.
+    // A note rises over the corner card as the card fades in, and settles back as it goes, rather than jumping.
     .animation(Motion.strong(Motion.crossFade), value: state.noteRaised)
     .animation(Motion.strong(Motion.crossFade), value: state.note)
     .animation(Motion.strong(Motion.crossFade), value: state.statsLines.isEmpty)

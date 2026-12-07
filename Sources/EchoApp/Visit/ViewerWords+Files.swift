@@ -31,10 +31,6 @@ extension ViewerWords {
       : String(localized: "Sending \(count) items to \(name)…", comment: "Viewer: dropped items going to the other Mac")
   }
 
-  static func percent(_ value: Int) -> String {
-    String(localized: "\(value)%", comment: "Viewer: how far the files have gone")
-  }
-
   static func moreAfter(_ count: Int) -> String {
     String(localized: "and \(count) more after it", comment: "Viewer: drops waiting behind the one going")
   }

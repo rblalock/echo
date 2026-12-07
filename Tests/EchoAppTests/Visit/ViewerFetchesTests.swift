@@ -27,7 +27,7 @@ struct ViewerFetchesTests {
   func getting() throws {
     let going = Self.card(try Self.report(.getting(taken: 480_000_000, of: 1_200_000_000)))
     #expect(going.line == ViewerWords.gettingFrom("a.mov", items: 1, picture: false, from: "work"))
-    #expect(going.percent == ViewerWords.percent(40))
+    #expect(going.percent == CornerCardWords.percent(40))
     #expect(going.cancel == ViewerWords.cancelTransfer)
     #expect(going.mark == .going)
     let picture = Self.card(try Self.report(.getting(taken: 0, of: 9), picture: true))
@@ -46,7 +46,7 @@ struct ViewerFetchesTests {
     #expect(turning.progress == nil && turning.percent == nil && turning.cancel == ViewerWords.cancelTransfer)
     let offer = try #require(FileOffer(purpose: .dragged, items: 1, bytes: 100, name: "a.mov"))
     let counting = Self.card(FetchReport(drag, counted: offer, stage: .getting(taken: 40, of: 100)))
-    #expect(counting.percent == ViewerWords.percent(40))
+    #expect(counting.percent == CornerCardWords.percent(40))
     let placed = Self.card(FetchReport(drag, counted: offer, stage: .placed(in: "Projects")))
     #expect(placed.line == ViewerWords.placed("a.mov", items: 1, in: "Projects"))
     #expect(placed.mark == .done)

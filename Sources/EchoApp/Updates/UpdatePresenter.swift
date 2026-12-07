@@ -26,8 +26,8 @@ enum UpdatePresenter {
       CornerCardState(
         line: UpdateWords.downloading,
         progress: received,
-        percent: ViewerWords.percent(Int(received * Double(ViewerPresenter.percentScale))),
-        widestPercent: ViewerWords.percent(ViewerPresenter.percentScale),
+        percent: CornerCardWords.percent(of: received),
+        widestPercent: CornerCardWords.widestPercent,
         cancel: UpdateWords.cancel,
         mark: .going
       )

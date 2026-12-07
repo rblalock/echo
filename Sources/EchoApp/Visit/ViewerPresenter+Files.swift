@@ -71,11 +71,11 @@ extension ViewerPresenter {
     return fetchFirst || !(transfer.map(shows) ?? false)
   }
 
-  /// Whether a transfer shows its chip: a paste not while its ⌘V waits for it, as the paste itself shows how it went,
+  /// Whether a transfer shows its card: a paste not while its ⌘V waits for it, as the paste itself shows how it went,
   /// nor once it was pasted in time.
   ///
   /// - Parameter report: Where the transfer has got to.
-  /// - Returns: Whether the chip shows.
+  /// - Returns: Whether the card shows.
   static func shows(_ report: TransferReport) -> Bool {
     guard let hold = report.hold else {
       return true
@@ -89,13 +89,13 @@ extension ViewerPresenter {
     return true
   }
 
-  /// What the chip says of a transfer.
+  /// What the card says of a transfer.
   ///
   /// - Parameters:
   ///   - report: Where it has got to.
   ///   - name: The other Mac's name.
   ///   - control: Whether the other Mac lets this one control it, which says why it refused.
-  /// - Returns: The chip.
+  /// - Returns: The card.
   static func transfer(_ report: TransferReport, to name: String, control: ControlLeave) -> CornerCardState {
     let waiting = report.waiting > 0 ? ViewerWords.moreAfter(report.waiting) : nil
     let cancel = report.isCancellable ? ViewerWords.cancelTransfer : nil
@@ -122,8 +122,6 @@ extension ViewerPresenter {
     }
   }
 
-  static let percentScale = 100
-
   /// A card for files on their way, or waiting where they stood: the line, and how far they have got.
   ///
   /// - Parameters:
@@ -141,13 +139,12 @@ extension ViewerPresenter {
     cancel: String?
   ) -> CornerCardState {
     let share = total == 0 ? 1 : Double(done) / Double(total)
-    let whole = share * Double(percentScale)
     return CornerCardState(
       line: line,
       detail: detail,
       progress: share,
-      percent: ViewerWords.percent(Int(whole.rounded(.down))),
-      widestPercent: ViewerWords.percent(percentScale),
+      percent: CornerCardWords.percent(of: share),
+      widestPercent: CornerCardWords.widestPercent,
       cancel: cancel,
       mark: .going
     )
