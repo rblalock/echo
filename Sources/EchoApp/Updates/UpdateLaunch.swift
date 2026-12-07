@@ -42,10 +42,10 @@ enum UpdateLaunch {
     // Only a build that names its signature installs updates; without one, no copy can be trusted to put back.
     guard let signer = configuration.updateSource?.signer else { return .start(.restore) }
     do throws(UpdateFailure) {
-      let restored = try await UpdateHandoff.recover(at: installed) { await signer.isSigned($0) }
+      let restored = try await UpdateRecovery.recover(at: installed) { await signer.isSigned($0) }
       guard restored else { return .start(nil) }
       do throws(UpdateFailure) {
-        try await UpdateHandoff.reopen(installed, signer: signer)
+        try await HandoffLaunch.open(installed, signer: signer)
         return .quit
       } catch {
         Log.updates.notice("The restored copy didn't reopen: \(String(describing: error), privacy: .public)")

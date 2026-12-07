@@ -63,14 +63,13 @@ final class AppContainer {
     updates = UpdateController(
       configuration: configuration,
       preferences: preferences,
-      transport: .live(),
       gate: SessionGate(
         isIdle: { echo.isIdle },
         isPresent: { !presence.isAway },
         close: echo.closeIfIdle,
         resume: echo.resumeAfterUpdate
       ),
-      steps: .live(configuration),
+      steps: .live(configuration, transport: .live()),
       quit: { NSApplication.shared.terminate(nil) }
     )
   }

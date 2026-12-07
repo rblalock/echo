@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       then: {
         firstOf(
           { await updating?.value },
-          orAfter: UpdateHandoff.openLimit,
+          orAfter: HandoffLaunch.openLimit,
           then: { sender.reply(toApplicationShouldTerminate: true) }
         )
       }

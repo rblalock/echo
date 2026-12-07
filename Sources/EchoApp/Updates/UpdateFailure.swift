@@ -18,7 +18,7 @@ nonisolated enum UpdateFailure: Error, Equatable {
   case location
   /// The new version didn't open, or didn't say it was ready; the previous one is back.
   case launch
-  /// The new version didn't open within ``UpdateHandoff/openLimit``; the previous one is back.
+  /// The new version didn't open within ``HandoffLaunch/openLimit``; the previous one is back.
   case slowLaunch
   /// The previous version couldn't be put back, so what is installed is unknown.
   case restore
@@ -44,14 +44,9 @@ nonisolated enum UpdateFailure: Error, Equatable {
     self != .unstopped
   }
 
-  /// Whether sessions open again after it: always but while a new copy may still share this Mac.
-  var resumesSharing: Bool {
-    self != .unstopped
-  }
-
-  /// Whether no update starts until Echo is opened again or reinstalled, a check showing this failure instead: an
-  /// install that left what is on disk unknown, or a new copy that may still run.
+  /// Whether no update starts until Echo is installed again by hand, a check showing this failure instead: an install
+  /// that left what is on disk unknown.
   var blocksUpdates: Bool {
-    self == .restore || self == .unstopped
+    self == .restore
   }
 }

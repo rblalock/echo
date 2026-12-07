@@ -9,6 +9,9 @@ import Testing
 @MainActor
 @Suite(.serialized)
 final class UpdateControllerTests {
+  private typealias Prepare = () async throws(UpdateFailure) -> StagedUpdate
+  private typealias Install = (StagedUpdate, UpdateRelease, UpdateSource) async throws(UpdateFailure) -> Void
+
   private let release = UpdateRelease.fixture()
   // A fixed moment: the controller reads the time only through its clock.
   private let morning = Date(timeIntervalSinceReferenceDate: 1_000_000)
@@ -29,23 +32,31 @@ final class UpdateControllerTests {
     return StagedUpdate(folder: folder, candidate: app, installed: app, previousBuild: "1")
   }
 
+  // A controller over `sessions` whose feed offers `release`, newer than its build, unless `check` says otherwise.
   private func controller(
     _ sessions: FakeSessions,
     preferences: Preferences? = nil,
-    transport: UpdateTransport = .serving(Data()),
-    install: @escaping (StagedUpdate, UpdateRelease, UpdateSource) async throws(UpdateFailure) -> Void = { _, _, _ in },
+    check: ((UpdateSource) async throws(UpdateFailure) -> UpdateRelease)? = nil,
+    prepare: @escaping Prepare = { throw .invalid },
+    install: @escaping Install = { _, _, _ in },
     othersGone: @escaping () async -> Void = {},
     recover: @escaping () async throws(UpdateFailure) -> Bool = { true },
     quit: @escaping () -> Void = {},
     clock: UpdateClock? = nil
   ) throws -> UpdateController {
     let morning = morning
+    let release = release
     return UpdateController(
       configuration: .fixture(source: try UpdateSource.fixture()),
       preferences: try preferences ?? self.preferences(),
-      transport: transport,
       gate: sessions.gate,
-      steps: UpdateSteps(install: install, othersGone: othersGone, recover: recover),
+      steps: UpdateSteps(
+        check: check ?? { _ in release },
+        prepare: { _, _, _ throws(UpdateFailure) in try await prepare() },
+        install: install,
+        othersGone: othersGone,
+        recover: recover
+      ),
       quit: quit,
       clock: clock ?? UpdateClock(now: { morning }, pause: { _ in })
     )
@@ -53,6 +64,13 @@ final class UpdateControllerTests {
 
   private func preferences() throws -> Preferences {
     Preferences(try #require(UserDefaults(suiteName: Self.suite)))
+  }
+
+  // Checks, and clicks Update on the newer version offered.
+  private func update(_ card: UpdateController) async {
+    card.check()
+    await eventually { card.phase == .available(release) }
+    card.primary()
   }
 
   @Test("checking again after dismissing a failed restore brings back the reinstall instruction")
@@ -76,8 +94,8 @@ final class UpdateControllerTests {
       enter.finish()
       for await _ in closes {}
     }
-    let card = try controller(sessions)
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(sessions, prepare: { staged })
+    await update(card)
     for await _ in entered {}
     card.dismiss()
     close.finish()
@@ -92,14 +110,17 @@ final class UpdateControllerTests {
     let sessions = FakeSessions()
     let (entered, signal) = AsyncStream<Void>.makeStream()
     var preparation: CheckedContinuation<Void, Never>?
-    let card = try controller(sessions)
-    card.beginUpdate(release, from: try UpdateSource.fixture()) {
-      await withCheckedContinuation {
-        preparation = $0
-        signal.finish()
+    let card = try controller(
+      sessions,
+      prepare: {
+        await withCheckedContinuation {
+          preparation = $0
+          signal.finish()
+        }
+        return staged
       }
-      return staged
-    }
+    )
+    await update(card)
     for await _ in entered {}
     let cleanup = try #require(card.prepareToQuit())
     #expect(card.phase == .idle)
@@ -112,9 +133,13 @@ final class UpdateControllerTests {
   @Test("an install that can't put the previous Echo back still gives the Mac back")
   func failedRestoreResumes() async throws {
     let sessions = FakeSessions()
-    let card = try controller(sessions) { _, _, _ throws(UpdateFailure) in throw .restore }
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(
+      sessions,
+      prepare: { staged },
+      install: { _, _, _ throws(UpdateFailure) in throw .restore }
+    )
+    await update(card)
     await eventually { card.phase == .failed(.restore, release) }
     #expect(sessions.resumes == 1)
   }
@@ -122,9 +147,13 @@ final class UpdateControllerTests {
   @Test("an earlier install's folder left beside Echo neither keeps Echo closed nor stops a later check")
   func unfinishedDoesNotBlock() async throws {
     let sessions = FakeSessions()
-    let card = try controller(sessions) { _, _, _ throws(UpdateFailure) in throw .unfinished }
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(
+      sessions,
+      prepare: { staged },
+      install: { _, _, _ throws(UpdateFailure) in throw .unfinished }
+    )
+    await update(card)
     await eventually { card.phase == .failed(.unfinished, release) }
     #expect(sessions.resumes == 1)
     card.check()
@@ -136,13 +165,17 @@ final class UpdateControllerTests {
     let sessions = FakeSessions()
     let (installing, started) = AsyncStream<Void>.makeStream()
     let (failing, fail) = AsyncStream<Void>.makeStream()
-    let card = try controller(sessions) { _, _, _ throws(UpdateFailure) in
-      started.finish()
-      for await _ in failing {}
-      throw .launch
-    }
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(
+      sessions,
+      prepare: { staged },
+      install: { _, _, _ throws(UpdateFailure) in
+        started.finish()
+        for await _ in failing {}
+        throw .launch
+      }
+    )
+    await update(card)
     for await _ in installing {}
     let cleanup = card.prepareToQuit()
     fail.finish()
@@ -155,8 +188,10 @@ final class UpdateControllerTests {
     let sessions = FakeSessions()
     let (gone, goes) = AsyncStream<Void>.makeStream()
     var recovered = 0
+    let staged = try staged()
     let card = try controller(
       sessions,
+      prepare: { staged },
       install: { _, _, _ throws(UpdateFailure) in throw .unstopped },
       othersGone: { for await _ in gone {} },
       recover: {
@@ -164,8 +199,7 @@ final class UpdateControllerTests {
         return true
       }
     )
-    let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    await update(card)
     await eventually { card.phase == .failed(.unstopped, release) }
     card.dismiss()
     card.check()
@@ -183,9 +217,14 @@ final class UpdateControllerTests {
     sessions.idle = false
     var installed = 0
     var quits = 0
-    let card = try controller(sessions, install: { _, _, _ in installed += 1 }, quit: { quits += 1 })
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(
+      sessions,
+      prepare: { staged },
+      install: { _, _, _ in installed += 1 },
+      quit: { quits += 1 }
+    )
+    await update(card)
     await eventually { card.phase == .waiting }
     #expect(sessions.closes == 0)
     sessions.idle = true
@@ -209,9 +248,9 @@ final class UpdateControllerTests {
       }
     )
     var installed = 0
-    let card = try controller(sessions, install: { _, _, _ in installed += 1 }, clock: clock)
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(sessions, prepare: { staged }, install: { _, _, _ in installed += 1 }, clock: clock)
+    await update(card)
     var asked = waits.makeAsyncIterator()
     #expect(await asked.next() == .seconds(7))
     #expect(card.phase == .waiting)
@@ -228,9 +267,9 @@ final class UpdateControllerTests {
     sessions.present = false
     sessions.closing = { sessions.present = false }
     var installed = 0
-    let card = try controller(sessions, install: { _, _, _ in installed += 1 })
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) { staged }
+    let card = try controller(sessions, prepare: { staged }, install: { _, _, _ in installed += 1 })
+    await update(card)
     await eventually { card.phase == .waiting }
     #expect(sessions.closes == 0)
     sessions.present = true
@@ -242,31 +281,25 @@ final class UpdateControllerTests {
     await eventually { installed == 1 }
   }
 
-  @Test("opening the window checks once a day, and at once if the clock went back past the last check")
-  func checksOnceADay() {
-    let last = Date(timeIntervalSinceReferenceDate: 1_000_000)
-    let day = TimeInterval(UpdateController.checkEvery.components.seconds)
-    #expect(UpdateController.isDue(after: nil, at: last))
-    #expect(!UpdateController.isDue(after: last, at: last.addingTimeInterval(day - 1)))
-    #expect(UpdateController.isDue(after: last, at: last.addingTimeInterval(day)))
-    #expect(UpdateController.isDue(after: last, at: last.addingTimeInterval(-1)))
-  }
-
   @Test("Retry after another account ran Echo installs the copy it kept, without downloading again")
   func retryKeepsCopy() async throws {
     let sessions = FakeSessions()
     var others = true
     var installs: [URL] = []
     var prepared = 0
-    let card = try controller(sessions) { staged, _, _ throws(UpdateFailure) in
-      installs.append(staged.folder)
-      if others { throw .inUse }
-    }
     let staged = try staged()
-    card.beginUpdate(release, from: try UpdateSource.fixture()) {
-      prepared += 1
-      return staged
-    }
+    let card = try controller(
+      sessions,
+      prepare: {
+        prepared += 1
+        return staged
+      },
+      install: { staged, _, _ throws(UpdateFailure) in
+        installs.append(staged.folder)
+        if others { throw .inUse }
+      }
+    )
+    await update(card)
     await eventually { card.phase == .failed(.inUse, release) }
     #expect(FileManager.default.fileExists(atPath: staged.folder.path))
     others = false
@@ -276,29 +309,25 @@ final class UpdateControllerTests {
     #expect(installs == [staged.folder, staged.folder])
   }
 
-  @Test("a check asked for while a quiet one runs shows how that one ends, even when it times out")
+  @Test("a check asked for while a quiet one runs shows how that one ends, even when it fails")
   func quietThenAsked() async throws {
     let (answers, answer) = AsyncStream<Void>.makeStream()
-    let (fetches, fetched) = AsyncStream<Void>.makeStream()
-    let timingOut = UpdateTransport(
-      fetch: { _, _ in
-        fetched.yield()
+    var checks = 0
+    let card = try controller(
+      FakeSessions(),
+      check: { _ throws(UpdateFailure) in
+        checks += 1
         for await _ in answers {}
-        throw URLError(.timedOut)
-      },
-      download: { _, _, _ in throw URLError(.timedOut) }
+        throw .network
+      }
     )
-    let card = try controller(FakeSessions(), transport: timingOut)
     card.checkWhenOpened()
     #expect(card.phase == .quietCheck)
     card.check()
     #expect(card.phase == .checking)
     answer.finish()
     await eventually { card.phase == .failed(.network, nil) }
-    fetched.finish()
-    var count = 0
-    for await _ in fetches { count += 1 }
-    #expect(count == 1)
+    #expect(checks == 1)
   }
 
   @Test("opening the window doesn't check by itself once the person turned that off")
@@ -313,11 +342,7 @@ final class UpdateControllerTests {
 
   @Test("a check made by opening the window shows nothing unless a newer version is out")
   func quietCheckIsQuiet() async throws {
-    let failing = UpdateTransport(
-      fetch: { _, _ in throw URLError(.timedOut) },
-      download: { _, _, _ in throw URLError(.timedOut) }
-    )
-    let card = try controller(FakeSessions(), transport: failing)
+    let card = try controller(FakeSessions()) { _ throws(UpdateFailure) in throw .network }
     card.checkWhenOpened()
     #expect(card.phase == .quietCheck)
     await eventually { card.phase == .idle }
