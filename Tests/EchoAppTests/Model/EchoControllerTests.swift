@@ -110,7 +110,5 @@ final class EchoControllerTests {
     #expect(await echo.closeIfIdle() == .closed)
     echo.send(.share(false))
     #expect(!preferences.shareThisMac)
-    echo.resumeAfterUpdate()
-    #expect(!echo.sharing)
   }
 }

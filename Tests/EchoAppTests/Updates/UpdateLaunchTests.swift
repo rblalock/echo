@@ -48,6 +48,18 @@ struct UpdateLaunchTests {
     }
   }
 
+  @Test("a launch that finds Echo's folder held by another install starts, leaving the install to whoever holds it")
+  func recoveryWhileBusy() async throws {
+    try await InstallFixture.withInstall { staged in
+      let transaction = try UpdateTransaction.begin(staged)
+      try transaction.exchange()
+      let lock = try FolderLock(for: staged.installed)
+      defer { lock.release() }
+      #expect(await UpdateLaunch.recover(try configuration(staged, launching: nil)) == .start(nil))
+      #expect(try InstallFixture.build(at: staged.installed) == "11")
+    }
+  }
+
   @Test("a build that names no signature can't trust either copy of an unfinished update")
   func unsigned() async throws {
     try await InstallFixture.withInstall { staged in

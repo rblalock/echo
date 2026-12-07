@@ -62,7 +62,7 @@ enum UpdateLaunch {
     FileManager.default.fileExists(atPath: UpdateFiles.pending(for: configuration.app).path)
   }
 
-  /// Finishes or undoes an update left unfinished, checking both copies' signatures first.
+  /// Finishes or undoes an update left unfinished, checking both copies' signatures before either is swapped.
   ///
   /// - Parameter configuration: This copy's settings.
   /// - Returns: What comes next.
@@ -81,7 +81,8 @@ enum UpdateLaunch {
       }
       return .quit
     } catch .busy {
-      // A live install holds the folder, and settles it itself.
+      // Another install, or another account tidying up, holds the folder: a live install settles it, else the next
+      // launch does.
       return .start(nil)
     } catch {
       Log.updates.notice("An unfinished update couldn't be recovered: \(String(describing: error), privacy: .public)")

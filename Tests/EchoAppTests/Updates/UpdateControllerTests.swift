@@ -211,6 +211,21 @@ final class UpdateControllerTests {
     #expect(card.phase == .failed(.launch, release))
   }
 
+  @Test("a new copy gone while another install holds Echo's folder leaves the install to the next launch, Echo open")
+  func unstoppedWhileBusy() async throws {
+    let sessions = FakeSessions()
+    let staged = try staged()
+    let card = try controller(
+      sessions,
+      prepare: { staged },
+      install: { _, _, _ throws(UpdateFailure) in throw .unstopped },
+      recover: { () throws(UpdateFailure) in throw .busy }
+    )
+    await update(card)
+    await eventually { card.phase == .failed(.unfinished, release) }
+    #expect(sessions.resumes == 1)
+  }
+
   @Test("an update waits for every session to end and the person to be here, then installs and quits")
   func waitsThenInstalls() async throws {
     let sessions = FakeSessions()

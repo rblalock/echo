@@ -198,7 +198,10 @@ final class EchoController {
       preferences.shareThisMac = on
       if !on {
         stopSharing()
-      } else if !isClosed {
+      } else if isClosed {
+        // Shown as the person set it, and started once Echo opens again.
+        sharing = true
+      } else {
         startSharing()
       }
     case .letControl(let on):
