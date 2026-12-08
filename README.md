@@ -8,7 +8,15 @@ The shared Mac captures its screen only when something changes and encodes it in
 
 ## Install
 
-Requires a Mac with Apple silicon and macOS 26 or later, on both sides. Download the disk image from [Releases](https://github.com/theiskaa/echo/releases) and drag Echo to Applications on each. Echo walks you through its permissions the first time, then opens its window whenever you open it from Spotlight, Finder or the Dock. Its menu bar item stays there too, with the window closed.
+Requires a Mac with Apple silicon and macOS 26 or later, on both sides. On each Mac, run this in Terminal:
+
+```sh
+curl --proto '=https' -fsSL https://echotail.net/install.sh | sh
+```
+
+It downloads Echo, checks the download's checksum, Apple's notarization and Echo's signature, and moves it into Applications, all without sudo. Or download the disk image from [echotail.net](https://echotail.net) and drag Echo to Applications.
+
+Echo walks you through its permissions the first time, then opens its window whenever you open it from Spotlight, Finder or the Dock. Its menu bar item stays there too, with the window closed. It updates itself: when a new version is out, Echo says so and installs it when you click Update.
 
 ## Encryption and privacy
 
