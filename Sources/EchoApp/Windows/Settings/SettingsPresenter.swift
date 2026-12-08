@@ -21,6 +21,7 @@ enum SettingsPresenter {
   ///   - permissions: Whether each permission is on.
   ///   - openAtLogin: Whether Echo opens at login.
   ///   - openAtLoginFailed: Whether the last change to it didn't take.
+  ///   - openAtLoginWaits: Whether it is on but waits for approval in System Settings.
   ///   - problem: What went wrong, if anything.
   ///   - reopening: Whether Echo is reopening.
   ///   - version: The app's version and build.
@@ -40,6 +41,7 @@ enum SettingsPresenter {
     permissions: [Permission: Bool],
     openAtLogin: Bool,
     openAtLoginFailed: Bool = false,
+    openAtLoginWaits: Bool = false,
     problem: Problem?,
     reopening: Bool = false,
     version: (number: String, build: String),
@@ -60,6 +62,7 @@ enum SettingsPresenter {
               permissions: permissions,
               openAtLogin: openAtLogin,
               openAtLoginFailed: openAtLoginFailed,
+              openAtLoginWaits: openAtLoginWaits,
               problem: problem,
               reopening: reopening,
               macOS: macOS

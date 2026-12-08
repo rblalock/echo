@@ -35,6 +35,8 @@ struct SettingsHandler {
       reopen()
     case .openAtLogin(let on):
       loginItem.set(on)
+    case .openLoginItems:
+      loginItem.openApproval()
     case .forget(let id):
       echo.send(.forget(id: id))
     case .forgetOpened(let id):

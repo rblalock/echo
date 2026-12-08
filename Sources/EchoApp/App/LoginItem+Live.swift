@@ -19,6 +19,8 @@ extension LoginItem {
         Log.loginItem.error("Open at Login wasn't changed: \(String(describing: error), privacy: .public)")
         return false
       }
-    }
+    },
+    waits: { SMAppService.mainApp.status == .requiresApproval },
+    openApproval: { SMAppService.openSystemSettingsLoginItems() }
   )
 }

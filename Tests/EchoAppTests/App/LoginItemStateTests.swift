@@ -30,4 +30,14 @@ struct LoginItemStateTests {
     #expect(!state.failed)
     #expect(!state.isOn)
   }
+
+  @Test("approval the person gives in System Settings shows at the next read")
+  func approved() {
+    var waits = true
+    let state = LoginItemState(LoginItem(isOn: { true }, set: { _ in true }, waits: { waits }))
+    #expect(state.waits)
+    waits = false
+    state.refresh()
+    #expect(!state.waits)
+  }
 }

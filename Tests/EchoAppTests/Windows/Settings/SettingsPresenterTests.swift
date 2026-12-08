@@ -41,7 +41,11 @@ struct SettingsPresenterTests {
     )
   }
 
-  private func sharing(problem: Problem? = nil, openAtLoginFailed: Bool = false) -> SharingPageState {
+  private func sharing(
+    problem: Problem? = nil,
+    openAtLoginFailed: Bool = false,
+    openAtLoginWaits: Bool = false
+  ) -> SharingPageState {
     SettingsPresenter.sharingPage(
       sharing: true,
       name: "Home",
@@ -51,6 +55,7 @@ struct SettingsPresenterTests {
       permissions: [:],
       openAtLogin: false,
       openAtLoginFailed: openAtLoginFailed,
+      openAtLoginWaits: openAtLoginWaits,
       problem: problem,
       reopening: false,
       macOS: macOS
@@ -164,6 +169,23 @@ struct SettingsPresenterTests {
     )
     let unsaved = sharing(problem: .link(.pairedMacsUnsaved))
     #expect(unsaved.shareProblem == WarningRowState(text: Problem.link(.pairedMacsUnsaved).description, action: nil))
+  }
+
+  @Test("Open at login waiting for approval says Echo won't open at login yet, with Open Login Items")
+  func openAtLoginWaits() {
+    #expect(
+      sharing(openAtLoginWaits: true).openAtLoginProblem
+        == WarningRowState(
+          text: SettingsWords.loginWaits,
+          action: RowAction(title: SettingsWords.openLoginItems, event: .openLoginItems)
+        )
+    )
+  }
+
+  @Test("a refused change says what fixes it before a wait for approval does")
+  func openAtLoginRefusedFirst() {
+    let both = sharing(openAtLoginFailed: true, openAtLoginWaits: true)
+    #expect(both.openAtLoginProblem?.text == SettingsWords.needsApplications)
   }
 
   @Test("Open at login that failed says Echo needs to be in Applications, with Show in Finder")

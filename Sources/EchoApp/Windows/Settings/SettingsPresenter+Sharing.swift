@@ -13,6 +13,7 @@ extension SettingsPresenter {
     permissions: [Permission: Bool],
     openAtLogin: Bool,
     openAtLoginFailed: Bool,
+    openAtLoginWaits: Bool,
     problem: Problem?,
     reopening: Bool,
     macOS: OperatingSystemVersion
@@ -46,13 +47,7 @@ extension SettingsPresenter {
         isOn: openAtLogin,
         symbol: "power"
       ),
-      // macOS refuses a login item mostly for a copy run from outside Applications.
-      openAtLoginProblem: openAtLoginFailed
-        ? WarningRowState(
-          text: SettingsWords.needsApplications,
-          action: RowAction(title: SettingsWords.showInFinder, event: .showInFinder)
-        )
-        : nil,
+      openAtLoginProblem: loginProblem(failed: openAtLoginFailed, waits: openAtLoginWaits),
       permissionsTitle: SettingsWords.permissions,
       permissions: Permission.allCases.map {
         row(
@@ -109,6 +104,24 @@ extension SettingsPresenter {
       reopening ? .reopening(SettingsWords.reopening) : .reopen(SettingsWords.reopen, allow: SettingsWords.allow)
     } else {
       .allow(SettingsWords.allow)
+    }
+  }
+
+  /// What keeps Open at login from working, as its own row under the switch: a change macOS refused, mostly for a copy
+  /// run from outside Applications, or one that waits for approval in Login Items.
+  static func loginProblem(failed: Bool, waits: Bool) -> WarningRowState? {
+    if failed {
+      WarningRowState(
+        text: SettingsWords.needsApplications,
+        action: RowAction(title: SettingsWords.showInFinder, event: .showInFinder)
+      )
+    } else if waits {
+      WarningRowState(
+        text: SettingsWords.loginWaits,
+        action: RowAction(title: SettingsWords.openLoginItems, event: .openLoginItems)
+      )
+    } else {
+      nil
     }
   }
 

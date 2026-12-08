@@ -218,6 +218,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
       permissions: handler.permissions.states,
       openAtLogin: handler.loginItem.isOn,
       openAtLoginFailed: handler.loginItem.failed,
+      openAtLoginWaits: handler.loginItem.waits,
       problem: echo.problem,
       reopening: echo.reopening,
       version: (handler.configuration.version, handler.configuration.build),

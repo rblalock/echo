@@ -143,6 +143,14 @@ enum SettingsWords {
     comment: "Settings: Open at login couldn't change"
   )
   static let showInFinder = String(localized: "Show in Finder", comment: "Settings: shows Echo in Finder")
+  static let loginWaits = String(
+    localized: "Echo won't open at login until it's allowed in Login Items.",
+    comment: "Settings: Open at login is on but waits for approval in System Settings"
+  )
+  static let openLoginItems = String(
+    localized: "Open Login Items",
+    comment: "Settings: opens Login Items in System Settings"
+  )
   static let sharingCouldntStart = String(
     localized: "Sharing couldn't start. Another copy of Echo may be open.",
     comment: "Setup and Settings: under the share switch"
