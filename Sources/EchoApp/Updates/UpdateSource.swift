@@ -2,8 +2,8 @@ import CoreServices
 import CryptoKit
 import Foundation
 
-/// Where Echo's updates come from and who signs them: the feed's HTTPS address and Ed25519 key, and the developer's
-/// team, all three named by the running copy's signed Info.plist.
+/// Where Echo's updates come from and who signs them: the feed's HTTPS address and Ed25519 key, and our team, all
+/// three named by the running copy's signed Info.plist.
 nonisolated struct UpdateSource: Sendable {
   // An Ed25519 public key's length.
   private static let publicKeyBytes = 32
@@ -26,7 +26,7 @@ nonisolated struct UpdateSource: Sendable {
   /// - Parameters:
   ///   - address: The feed's address: HTTPS, ending in `/updates/stable.json`, with no user, query or fragment.
   ///   - publicKey: The feed's Ed25519 key, in base64.
-  ///   - team: The developer's team identifier.
+  ///   - team: Our team identifier.
   init?(address: String?, publicKey: String?, team: String?) {
     guard let address, let url = URL(string: address), let host = url.host, !host.isEmpty,
       url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
@@ -109,7 +109,7 @@ nonisolated struct UpdateSource: Sendable {
     do { try marked.setResourceValues(attributes) } catch { throw .save }
   }
 
-  /// Checks that the app at `app` is Echo, signed by its developer, and the release the feed signed, from this feed.
+  /// Checks that the app at `app` is Echo, signed by us, and the release the feed signed, from this feed.
   ///
   /// - Parameters:
   ///   - app: The app bundle.

@@ -9,7 +9,7 @@ enum UpdateRecovery {
   ///
   /// - Parameters:
   ///   - installed: The installed app.
-  ///   - verify: Whether a copy is Echo, signed by its developer.
+  ///   - verify: Whether a copy is Echo, signed by us.
   /// - Returns: Whether the previous copy was put back, so the running replacement must reopen it.
   /// - Throws: ``UpdateFailure/busy`` while another install holds the folder lock, ``UpdateFailure/restore`` when a
   ///   copy fails its check or the two can't be told apart or swapped back.

@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// A release the feed announces, as its developer signed it: the version and build, the Macs it runs on, and its
+/// A release the feed announces, as we signed it: the version and build, the Macs it runs on, and its
 /// image's path, size and SHA-256.
 nonisolated struct UpdateRelease: Decodable, Equatable, Sendable {
   private static let versionFields = 3

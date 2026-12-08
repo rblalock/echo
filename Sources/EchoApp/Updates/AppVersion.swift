@@ -10,7 +10,7 @@ nonisolated struct AppVersion: Decodable {
   let feed: String?
   /// The key that feed is signed with, in base64.
   let key: String?
-  /// The developer's team its updates must be signed by.
+  /// Our team, which its updates must be signed by.
   let team: String?
 
   private enum CodingKeys: String, CodingKey {

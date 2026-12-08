@@ -1,21 +1,21 @@
 import Foundation
 import Security
 
-/// Echo's signature as its developer signs it, and the checks the updater makes against it before it trusts a copy:
-/// a Developer ID certificate Apple issued, Echo's bundle identifier, and the developer's team, which the running
+/// Echo's signature as we sign it, and the checks the updater makes against it before it trusts a copy:
+/// a Developer ID certificate Apple issued, Echo's bundle identifier, and our team, which the running
 /// copy's own signed Info.plist names.
 nonisolated struct CodeCheck: Sendable {
   // A team identifier: ten capital letters and digits.
   private static let teamLength = 10
 
-  /// The developer's team.
+  /// Our team.
   let team: String
   /// The requirement every copy of Echo meets, in the signing language.
   let requirement: String
 
   /// The check for copies signed by `team`.
   ///
-  /// - Parameter team: The developer's team identifier; none, or one that isn't, makes no check.
+  /// - Parameter team: Our team identifier; none, or one that isn't, makes no check.
   init?(team: String?) {
     guard let team, team.count == Self.teamLength,
       team.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) })
@@ -28,7 +28,7 @@ nonisolated struct CodeCheck: Sendable {
       """
   }
 
-  /// Checks that `app` is Echo, signed by its developer, every file in it sealed, as `codesign` checks it.
+  /// Checks that `app` is Echo, signed by us, every file in it sealed, as `codesign` checks it.
   ///
   /// - Parameter app: The app bundle.
   /// - Throws: ``UpdateFailure/invalid`` when it isn't.
@@ -40,7 +40,7 @@ nonisolated struct CodeCheck: Sendable {
     )
   }
 
-  /// Whether `app` is Echo, signed by its developer, as ``verify(_:)`` checks it.
+  /// Whether `app` is Echo, signed by us, as ``verify(_:)`` checks it.
   func isSigned(_ app: URL) async -> Bool {
     do {
       try await verify(app)
@@ -68,7 +68,7 @@ nonisolated struct CodeCheck: Sendable {
     )
   }
 
-  /// Whether `app` is signed by Echo's developer and is the very code process `pid` runs: one reading of the app,
+  /// Whether `app` is signed by us and is the very code process `pid` runs: one reading of the app,
   /// checked against the requirement, whose code hash the process must have.
   ///
   /// - Parameters:
