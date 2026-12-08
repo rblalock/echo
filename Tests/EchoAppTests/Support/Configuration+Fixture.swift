@@ -10,6 +10,7 @@ extension Configuration {
     return Configuration(
       name: "Studio",
       pairedMacsFile: folder.appending(path: "paired-macs.json"),
+      pairedMacsLock: folder.appending(path: "paired-macs.lock"),
       arrivals: folder.appending(path: "Arriving", directoryHint: .isDirectory),
       kept: folder.appending(path: "Dropped", directoryHint: .isDirectory),
       localHost: nil,

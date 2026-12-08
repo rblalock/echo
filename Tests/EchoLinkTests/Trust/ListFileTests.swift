@@ -45,7 +45,7 @@ struct ListFileTests {
     let seal = TestSeal.make()
     let kept = ListKeeping.unsaved()
     let file = ListFile(folder.appending(path: "paired-macs.json"))
-    let serial = try work.save(to: kept, copyingTo: file, seal: seal)
+    let serial = try work.save(to: kept, copyingTo: file, seal: seal, after: seal.latest ?? 0)
     #expect(file.read(seal: seal, latest: serial) == .trusted(work, serial: serial))
   }
 

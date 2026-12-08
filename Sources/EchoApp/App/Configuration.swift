@@ -13,6 +13,8 @@ struct Configuration {
   let name: String
   /// Where a copy of the paired Macs is kept for older builds of Echo, which read only the file.
   let pairedMacsFile: URL
+  /// The lock every copy of Echo running as this person takes to change the paired Macs.
+  let pairedMacsLock: URL
   /// Where files another Mac drops on this one arrive, before they go where they were let go; emptied at launch and
   /// as each session ends.
   let arrivals: URL
@@ -50,6 +52,8 @@ struct Configuration {
       pairedMacsFile: URL.applicationSupportDirectory
         .appending(path: "Echo", directoryHint: .isDirectory)
         .appending(path: "paired-macs.json"),
+      pairedMacsLock: URL.temporaryDirectory
+        .appending(path: "dev.theiskaa.echo.paired-macs.lock"),
       arrivals: URL.applicationSupportDirectory
         .appending(path: "Echo", directoryHint: .isDirectory)
         .appending(path: "Arriving", directoryHint: .isDirectory),

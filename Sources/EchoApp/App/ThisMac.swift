@@ -20,8 +20,28 @@ struct ThisMac {
   init(_ configuration: Configuration) throws(LinkError) {
     name = configuration.name
     (identity, keyMoved) = try Identity.keychain(name: configuration.name)
-    store = PairedMacsStore(keeping: .keychain(), seal: identity.seal, file: configuration.pairedMacsFile)
+    store = PairedMacsStore(
+      keeping: .keychain(),
+      seal: identity.seal,
+      file: configuration.pairedMacsFile,
+      lock: ListLock(configuration.pairedMacsLock)
+    )
     localHost = configuration.localHost
+  }
+
+  /// This Mac with a certificate and paired Macs already made, as a test makes them, and no local host name.
+  ///
+  /// - Parameters:
+  ///   - name: Its name.
+  ///   - identity: Its certificate.
+  ///   - store: Its paired Macs.
+  ///   - keyMoved: Whether its key was made anew.
+  init(name: String, identity: Identity, store: PairedMacsStore, keyMoved: Bool = false) {
+    self.name = name
+    self.identity = identity
+    self.store = store
+    self.keyMoved = keyMoved
+    localHost = nil
   }
 
   /// How this Mac shows itself on the local network while shared.

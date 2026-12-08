@@ -6,15 +6,22 @@ import Network
 public struct LinkListener: Sendable {
   private let identity: Identity
   private let advert: Advert?
+  private let port: UInt16
 
-  /// Creates a listener.
+  /// Creates a listener on Echo's port.
   ///
   /// - Parameters:
   ///   - identity: This Mac's certificate.
   ///   - advert: How it shows itself on the local network, if at all.
   public init(identity: Identity, advert: Advert?) {
+    self.init(identity: identity, advert: advert, port: LinkParameters.port)
+  }
+
+  // The same, on another port, as a test listens beside a running Echo.
+  init(identity: Identity, advert: Advert?, port: UInt16) {
     self.identity = identity
     self.advert = advert
+    self.port = port
   }
 
   /// Listens until cancelled, running `session` for each connection; the connection ends when `session` returns.
@@ -33,7 +40,7 @@ public struct LinkListener: Sendable {
       let listener = try NetworkListener<QUIC>(
         for: bonjour,
         using: LinkParameters.parameters(identity) { _ in true }
-          .localPort(NWEndpoint.Port(integerLiteral: LinkParameters.port))
+          .localPort(NWEndpoint.Port(integerLiteral: port))
       )
       let doorway = Doorway()
       try await listener.run { connection in

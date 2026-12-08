@@ -1,14 +1,12 @@
 import Foundation
 
 /// The paired Macs, kept signed in the Keychain, with a copy in a file for older builds of Echo. Every change replaces
-/// the list whole before it is seen, and every read and change starts from the newest saved list, so a Forget saved by
-/// another copy of Echo running at the same time, as during Reopen, is never written over by this one. Two changes
-/// saved at the same moment are the exception: the one either copy reads next stands, and the other is lost, though the
-/// copy that made it goes by it until another change is saved.
+/// the list whole before it is seen, and is made holding a lock every copy of Echo running as this person takes, on the
+/// newest saved list, so a change another copy saved, as during Reopen, is never written over. An older build, which
+/// takes no lock, can still save at the same moment as this one; of two saves under one serial, the file's stands.
 public actor PairedMacsStore {
-  private let keeping: ListKeeping
-  private let file: ListFile?
-  private let seal: Seal
+  private let copies: ListCopies
+  private let lock: ListLock
   private var list: PairedMacs
   // The serial `list` was read or saved under, to tell when another copy of Echo has saved since; nil while the
   // Keychain can't say.
@@ -21,33 +19,36 @@ public actor PairedMacsStore {
   /// Reads the list: the newer of the Keychain's and the file's copies that this Mac signed and that is no older than
   /// the newest it saved, which both copies then hold. One gone or untrusted in both, though a list was saved, is
   /// lost: Echo starts with no Macs and says so at each launch, leaving the copies as they are until the first change
-  /// is saved. While the Keychain can't say what it holds, nothing is saved until it can.
+  /// is saved. While the Keychain can't say what it holds, Echo goes by no Macs and saves nothing until it can.
   ///
   /// - Parameters:
   ///   - keeping: Where the list is kept.
   ///   - seal: Signs and checks the list.
   ///   - file: Where a copy is kept for older builds of Echo, which read only the file; nil for none.
-  public init(keeping: ListKeeping, seal: Seal, file: URL? = nil) {
-    let copy = file.map(ListFile.init)
-    self.keeping = keeping
-    self.file = copy
-    self.seal = seal
-    let latest = seal.latest
-    let choice = Self.choose(latest: latest, keeping: keeping, file: copy, seal: seal)
+  ///   - lock: The lock every copy of Echo takes to change the list; none by default, for a list only a test reads.
+  public init(keeping: ListKeeping, seal: Seal, file: URL? = nil, lock: ListLock = ListLock(nil)) {
+    let copies = ListCopies(keeping: keeping, file: file.map(ListFile.init), seal: seal)
+    self.copies = copies
+    self.lock = lock
+    // A copy behind is repaired only holding the lock; one another copy of Echo holds now is left for the next launch.
+    let (latest, choice, repaired) = lock.holdingIfFree { held in
+      let (latest, choice) = copies.choose(recording: held)
+      guard held, choice.behind, case .list(let macs, let read) = choice.start else {
+        return (latest, choice, UInt64?.none)
+      }
+      return (latest, choice, copies.repair(macs, readAt: read))
+    }
     switch choice.start {
     case .list(let macs, let read):
       list = macs
-      serial = read
+      serial = repaired ?? read
       loss = nil
-      if choice.behind, let saved = Self.repair(macs, readAt: max(latest ?? 0, read), keeping, copy, seal) {
-        serial = saved
-      }
     case .empty:
       list = PairedMacs()
       serial = latest
       loss = nil
-    case .unconfirmed(let macs):
-      list = macs
+    case .unconfirmed:
+      list = PairedMacs()
       serial = nil
       loss = nil
     case .lost(let reason):
@@ -61,28 +62,34 @@ public actor PairedMacsStore {
 
   /// Saves an empty list in place of a lost one once the person has heard, so later launches stop saying it. Does
   /// nothing once a list was saved since, by this copy of Echo or another.
-  public func acceptLoss() {
-    guard lossStands, refresh(), lossStands,
-      let saved = Self.save(PairedMacs(), keeping: keeping, file: file, seal: seal)
-    else {
-      return
+  public func acceptLoss() async {
+    await lock.holding { held in
+      guard held, lossStands, reread(saving: true), lossStands, let serial else {
+        return
+      }
+      do throws(LinkError) {
+        self.serial = try copies.save(PairedMacs(), after: serial)
+        lossStands = false
+      } catch {
+        Log.trust.error("The lost paired list couldn't be let go")
+      }
     }
-    serial = saved
-    lossStands = false
   }
 
   /// The Macs, in the order they were paired.
   public var macs: [PairedMac] {
-    refresh()
-    return list.macs
+    get async {
+      await refresh()
+      return list.macs
+    }
   }
 
   /// The Mac with this key, if it is paired.
   ///
   /// - Parameter key: A key's hash from a connection.
   /// - Returns: The Mac, or nil.
-  public func mac(with key: KeyHash) -> PairedMac? {
-    refresh()
+  public func mac(with key: KeyHash) async -> PairedMac? {
+    await refresh()
     return list.mac(with: key)
   }
 
@@ -90,8 +97,8 @@ public actor PairedMacsStore {
   ///
   /// - Parameter address: The host name or address a viewer dialled.
   /// - Returns: The key, or nil.
-  public func key(at address: String) -> KeyHash? {
-    refresh()
+  public func key(at address: String) async -> KeyHash? {
+    await refresh()
     return list.macs
       .last { $0.address == address }?
       .key
@@ -101,35 +108,24 @@ public actor PairedMacsStore {
   ///
   /// - Parameter mac: The Mac.
   /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved; nothing changes then.
-  public func remember(_ mac: PairedMac) throws(LinkError) {
-    guard refresh() else {
-      throw .pairedMacsUnsaved
-    }
-    var next = list
-    next.remember(mac)
-    // Every connection remembers the Mac it reached; only a change is signed and written.
-    guard next != list else {
-      return
-    }
-    serial = try next.save(to: keeping, copyingTo: file, seal: seal)
-    list = next
-    lossStands = false
+  public func remember(_ mac: PairedMac) async throws(LinkError) {
+    try await change { $0.remember(mac) }
   }
 
   /// The Mac with this key may no longer open this one without asking; saves the list.
   ///
   /// - Parameter key: Its key's hash.
   /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved; nothing changes then.
-  public func stopAllowing(_ key: KeyHash) throws(LinkError) {
-    try change { $0.stopAllowing(key) }
+  public func stopAllowing(_ key: KeyHash) async throws(LinkError) {
+    try await change { $0.stopAllowing(key) }
   }
 
   /// This Mac no longer opens the Mac with this key as paired; saves the list.
   ///
   /// - Parameter key: Its key's hash.
   /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved; nothing changes then.
-  public func stopOpening(_ key: KeyHash) throws(LinkError) {
-    try change { $0.stopOpening(key) }
+  public func stopOpening(_ key: KeyHash) async throws(LinkError) {
+    try await change { $0.stopOpening(key) }
   }
 
   /// The Mac with this key now goes by `name`, as one renamed in Echo there says when it comes back; saves the list.
@@ -139,40 +135,53 @@ public actor PairedMacsStore {
   ///   - key: Its key's hash.
   ///   - name: Its name now.
   /// - Throws: ``LinkError/pairedMacsUnsaved`` when the list can't be saved; nothing changes then.
-  public func rename(_ key: KeyHash, to name: String) throws(LinkError) {
-    try change { $0.rename(key, to: name) }
+  public func rename(_ key: KeyHash, to name: String) async throws(LinkError) {
+    try await change { $0.rename(key, to: name) }
   }
 
-  private func change(_ apply: (inout PairedMacs) -> Void) throws(LinkError) {
-    guard refresh() else {
-      throw .pairedMacsUnsaved
+  // Every connection remembers the Mac it reached: only a change is signed and saved, on the list as last saved, and
+  // only holding the lock.
+  private func change(_ apply: (inout PairedMacs) -> Void) async throws(LinkError) {
+    try await lock.holding { held throws(LinkError) in
+      guard held, reread(saving: true), let serial else {
+        throw .pairedMacsUnsaved
+      }
+      var next = list
+      apply(&next)
+      guard next != list else {
+        return
+      }
+      self.serial = try copies.save(next, after: serial)
+      list = next
+      lossStands = false
     }
-    var next = list
-    apply(&next)
-    guard next != list else {
+  }
+
+  // Reads the list again when another copy of Echo saved it since this one last read or saved, holding the lock only
+  // then.
+  private func refresh() async {
+    guard copies.seal.latest != serial else {
       return
     }
-    serial = try next.save(to: keeping, copyingTo: file, seal: seal)
-    list = next
-    lossStands = false
+    await lock.holding { held in _ = reread(saving: held) }
   }
 
-  // Reads the list again when another copy of Echo saved it since this one last read or saved. A newer list that
-  // can't be trusted leaves the one in memory and says so, so no change is written over it.
-  @discardableResult
-  private func refresh() -> Bool {
-    guard let latest = seal.latest, latest != serial else {
+  // The same, for a caller in the lock: whether `list` is the newest saved, so a change may be saved on it, a copy
+  // behind repaired only while `saving`. A serial that can't be read now says no, as does a newer list that can't be
+  // trusted, which leaves none in memory.
+  private func reread(saving: Bool) -> Bool {
+    guard let latest = copies.seal.latest else {
+      return false
+    }
+    guard latest != serial else {
       return true
     }
-    let choice = Self.choose(latest: latest, keeping: keeping, file: file, seal: seal)
+    let (_, choice) = copies.choose(recording: saving)
     switch choice.start {
     case .list(let macs, let read):
       list = macs
-      serial = read
+      serial = saving && choice.behind ? copies.repair(macs, readAt: read) ?? read : read
       lossStands = false
-      if choice.behind, let saved = Self.repair(macs, readAt: max(latest, read), keeping, file, seal) {
-        serial = saved
-      }
       return true
     // As a Keychain that couldn't say at launch says now: no list was ever saved.
     case .empty:
@@ -180,8 +189,8 @@ public actor PairedMacsStore {
       serial = latest
       return true
     // Only read: the next read tries again.
-    case .unconfirmed(let macs):
-      list = macs
+    case .unconfirmed:
+      list = PairedMacs()
       serial = nil
       return false
     // No Mac in a list given up is let in; the loss is said at the next launch.
@@ -189,46 +198,6 @@ public actor PairedMacsStore {
       list = PairedMacs()
       Log.trust.error("The newest paired list couldn't be trusted")
       return false
-    }
-  }
-
-  // Reads the serial before either copy, as a save records it after both, so no copy is taken for older than it is.
-  private static func choose(latest: UInt64?, keeping: ListKeeping, file: ListFile?, seal: Seal) -> ListChoice {
-    guard let latest else {
-      return .unconfirmed
-    }
-    let fromFile = file?.read(seal: seal, latest: latest)
-    let kept = ListReading(keeping.read(), seal: seal, latest: latest)
-    let choice = ListChoice(latest: latest, kept: kept, file: fromFile)
-    // A list saved while its serial couldn't be kept raises the serial to its own.
-    if case .list(_, let serial) = choice.start, serial > latest {
-      seal.record(serial)
-    }
-    return choice
-  }
-
-  // Saves `macs`, read under `read`, again in both copies when one is behind, unless another copy of Echo saved since,
-  // which the next read repairs instead: that save may be a change `macs` lacks.
-  private static func repair(
-    _ macs: PairedMacs,
-    readAt read: UInt64,
-    _ keeping: ListKeeping,
-    _ file: ListFile?,
-    _ seal: Seal
-  ) -> UInt64? {
-    guard seal.latest == read else {
-      return nil
-    }
-    return save(macs, keeping: keeping, file: file, seal: seal)
-  }
-
-  // Saves `macs` in both copies; nil when the Keychain couldn't keep it, and neither copy changed.
-  private static func save(_ macs: PairedMacs, keeping: ListKeeping, file: ListFile?, seal: Seal) -> UInt64? {
-    do throws(LinkError) {
-      return try macs.save(to: keeping, copyingTo: file, seal: seal)
-    } catch {
-      Log.trust.error("The paired list couldn't be saved to both copies")
-      return nil
     }
   }
 }

@@ -1,6 +1,8 @@
 import EchoHost
 import EchoLink
+import EchoTestSupport
 import Foundation
+import Security
 import Testing
 
 @testable import EchoApp
@@ -29,6 +31,72 @@ final class EchoControllerTests {
       arrivals: folder.appending(path: "Arriving", directoryHint: .isDirectory),
       kept: folder.appending(path: "Dropped", directoryHint: .isDirectory)
     )
+  }
+
+  // Echo with a key and the paired list `keeping` holds under `seal`.
+  private func keyed(_ keeping: ListKeeping, seal: Seal, keyMoved: Bool = false) throws -> EchoController {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
+    let key = try #require(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
+    let identity = try #require(Identity(privateKey: key, name: "home", counter: .unsaved()))
+    let store = PairedMacsStore(keeping: keeping, seal: seal)
+    let preferences = Preferences(try #require(UserDefaults(suiteName: Self.suite)))
+    return EchoController(
+      thisMac: .success(ThisMac(name: "home", identity: identity, store: store, keyMoved: keyMoved)),
+      tailnet: Tailnet { [] },
+      nearby: Nearby { [] },
+      preferences: preferences,
+      hidden: HiddenWindows(),
+      makeViewer: { thisMac, onChange in
+        ViewerController(
+          thisMac: thisMac,
+          preferences: preferences,
+          pane: PicturePane(preferences: preferences, leftOut: HiddenWindows()),
+          present: {},
+          download: {},
+          onChange: onChange
+        )
+      },
+      arrivals: folder.appending(path: "Arriving", directoryHint: .isDirectory),
+      kept: folder.appending(path: "Dropped", directoryHint: .isDirectory)
+    )
+  }
+
+  // A seal under which a list was saved, so a place that holds none has lost it.
+  private func sealAfterSave() async throws -> Seal {
+    let seal = TestSeal.make()
+    let work = PairedMac(
+      name: "work",
+      address: "work",
+      key: KeyHash(bytes: Data(repeating: 1, count: 32)),
+      mayConnectHere: true
+    )
+    try await PairedMacsStore(keeping: .unsaved(), seal: seal)
+      .remember(work)
+    return seal
+  }
+
+  @Test("a paired list lost before launch is said as Echo opens")
+  func listLost() async throws {
+    let echo = try keyed(.unsaved(), seal: try await sealAfterSave())
+    #expect(echo.problem == .listLost)
+  }
+
+  @Test("Done on a lost list lets it go, so the next launch no longer says it")
+  func listLostSeen() async throws {
+    let (keeping, seal) = (ListKeeping.unsaved(), try await sealAfterSave())
+    let echo = try keyed(keeping, seal: seal)
+    echo.send(.pairAgainSeen)
+    #expect(echo.problem == nil)
+    await eventually { PairedMacsStore(keeping: keeping, seal: seal).loss == nil }
+  }
+
+  @Test("a key made anew asks to pair again, and lets the list the old key signed go at once")
+  func keyMoved() async throws {
+    let (keeping, seal) = (ListKeeping.unsaved(), try await sealAfterSave())
+    let echo = try keyed(keeping, seal: seal, keyMoved: true)
+    #expect(echo.problem == .pairAgain)
+    await eventually { PairedMacsStore(keeping: keeping, seal: seal).loss == nil }
   }
 
   private func idle(stopsUnderway: Int = 0, drainingVisits: Int = 0) -> Bool {

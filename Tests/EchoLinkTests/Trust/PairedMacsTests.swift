@@ -73,7 +73,7 @@ struct PairedMacsTests {
     let keeping = ListKeeping.unsaved()
     #expect(throws: LinkError.pairedMacsUnsaved) {
       try PairedMacs([work])
-        .save(to: keeping, seal: unreadable)
+        .save(to: keeping, seal: unreadable, after: unreadable.latest ?? 0)
     }
     #expect(keeping.read() == .absent)
   }

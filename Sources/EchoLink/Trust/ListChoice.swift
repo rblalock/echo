@@ -7,14 +7,15 @@ struct ListChoice: Equatable {
     case list(PairedMacs, serial: UInt64)
     /// No Macs, as none were ever saved.
     case empty
-    /// While the Keychain can't say what it holds: the file's list, or none, only read, and no change saved.
-    case unconfirmed(PairedMacs)
+    /// No Macs while the Keychain can't say what it holds, and no change saved: a file can't stand in for a Keychain
+    /// copy that may be newer than it, as one that forgot a Mac.
+    case unconfirmed
     /// No Macs, in place of a saved list that was lost; the copies stay as they are until a change is saved.
     case lost(ListLoss)
   }
 
   /// While the Keychain can't say the newest serial, when neither copy can be checked.
-  static let unconfirmed = ListChoice(start: .unconfirmed(PairedMacs()), behind: false)
+  static let unanswered = ListChoice(start: .unconfirmed, behind: false)
 
   /// What Echo goes by.
   let start: Start
@@ -36,18 +37,23 @@ struct ListChoice: Equatable {
     // A file can't stand in for a Keychain copy that may be newer than the serial says, as one saved by a copy of Echo
     // that stopped before recording its serial.
     if kept == .unknown {
-      self.init(start: .unconfirmed(file?.trusted?.macs ?? PairedMacs()), behind: false)
+      self = .unanswered
       return
     }
     // The file first: at equal serials, two copies of Echo saved at once, and the file holds the later save, as a
     // save writes the Keychain before the file and an older Echo writes only the file.
     let readings = (file.map { [$0] } ?? []) + [kept]
     let trusted = readings.compactMap(\.trusted)
-    if let newest = trusted.max(by: { $0.serial < $1.serial }) {
-      let behind = readings.contains { $0.trusted?.serial != newest.serial || $0.trusted?.macs != newest.macs }
+    let highest = trusted.map(\.serial)
+      .max()
+    if let newest = trusted.first(where: { $0.serial == highest }) {
+      // A copy that couldn't be read now likely can't be written either: it is left for a launch that can read it.
+      let behind = readings.contains {
+        $0 != .unknown && ($0.trusted?.serial != newest.serial || $0.trusted?.macs != newest.macs)
+      }
       self.init(start: .list(newest.macs, serial: newest.serial), behind: behind)
     } else if readings.contains(.unknown) {
-      self = .unconfirmed
+      self = .unanswered
     } else if readings.contains(.refused) {
       self.init(start: .lost(.damaged), behind: false)
     } else if latest > 0 {

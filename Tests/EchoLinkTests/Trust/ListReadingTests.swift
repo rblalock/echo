@@ -23,7 +23,7 @@ struct ListReadingTests {
     let seal = TestSeal.make()
     let before = try sealed(work, by: seal)
     let latest = try PairedMacs()
-      .save(to: .unsaved(), seal: seal)
+      .save(to: .unsaved(), seal: seal, after: seal.latest ?? 0)
     #expect(ListReading(sealed: before, seal: seal, latest: latest) == .refused)
     #expect(ListReading(sealed: before, seal: seal, latest: latest - 1) == .trusted(work, serial: latest - 1))
   }
@@ -39,7 +39,7 @@ struct ListReadingTests {
 
   private func sealed(_ macs: PairedMacs, by seal: Seal) throws -> Data {
     let keeping = ListKeeping.unsaved()
-    try macs.save(to: keeping, seal: seal)
+    try macs.save(to: keeping, seal: seal, after: seal.latest ?? 0)
     guard case .found(let data) = keeping.read() else {
       throw LinkError.pairedMacsUnsaved
     }
