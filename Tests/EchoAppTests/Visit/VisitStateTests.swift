@@ -73,6 +73,27 @@ struct VisitStateTests {
     #expect(state.connected(watching(first)).ask == nil)
   }
 
+  @Test("a display chosen and then changed back is never asked for again as its late confirmation comes")
+  func olderChoiceConfirmedLate() {
+    var state = VisitState()
+    _ = state.connected(watching(first))
+    _ = state.choose(display: 1)
+    _ = state.choose(display: 0)
+    #expect(state.connected(watching(second)).ask == nil)
+  }
+
+  @Test("a chosen display gone from the Mac gives way to the one the session shows")
+  func chosenDisplayGone() {
+    var state = VisitState()
+    _ = state.connected(watching(first))
+    _ = state.choose(display: 1)
+    var unplugged = watching(first)
+    unplugged.displays = [first]
+    state.retry(from: watching(second))
+    state.startSession()
+    #expect(state.connected(unplugged).ask == DisplayAsk(display: first, newSession: false, actualSize: false))
+  }
+
   @Test("a new session asks for its size even when the window's is unchanged, and 100% is shown again")
   func newSessionAsksForItsSize() {
     var state = VisitState()

@@ -131,12 +131,17 @@ struct VisitState {
   mutating func connected(_ watching: Watching) -> (ask: DisplayAsk?, notes: (clipboard: Bool, files: Bool)) {
     let before = watched
     var ask: DisplayAsk?
-    if let chosenDisplay, watching.display?.id != chosenDisplay, requested != chosenDisplay,
-      let display = watching.displays.first(where: { $0.id == chosenDisplay })
-    {
-      // The display the person chose, asked for once by this session, which starts on the Mac's first.
-      requested = chosenDisplay
-      ask = DisplayAsk(display: display, newSession: true, actualSize: false)
+    // The display the person chose, while it is there and not yet shown: nothing else is asked for over it meanwhile,
+    // such as an earlier choice confirmed late.
+    let awaited = chosenDisplay.flatMap { id in
+      watching.display?.id == id ? nil : watching.displays.first { $0.id == id }
+    }
+    if let awaited {
+      // Asked for once by this session, which starts on the Mac's first; then waited for.
+      if requested != awaited.id {
+        requested = awaited.id
+        ask = DisplayAsk(display: awaited, newSession: true, actualSize: false)
+      }
     } else if let display = watching.display, display != before?.display || before == nil {
       // A new session, as after a reconnect, needs the size even when the window's is unchanged.
       requested = display.id
