@@ -1,3 +1,4 @@
+import AppKit
 import EchoLink
 import EchoViewer
 import EchoWire
@@ -20,6 +21,7 @@ final class ViewerInput {
   private let clipboard: Clipboard
   private let pasting: (ClipboardCopy) async -> PasteHold.Step
   private let send: (InputMessage) -> Void
+  private let held: () -> NSEvent.ModifierFlags
   private var waiting: [Held]?
   // Counts each ⌘V read and each let go that cut one short, so a ⌘V whose wait was cut sends nothing when it ends.
   private var holds = 0
@@ -30,14 +32,17 @@ final class ViewerInput {
   /// - Parameters:
   ///   - clipboard: This Mac's clipboard.
   ///   - pasting: Sends copied files or a picture, and returns how the ⌘V's wait for them ended.
+  ///   - held: The modifier flags the person holds now.
   ///   - send: Sends a message to the shared Mac.
   init(
     clipboard: Clipboard = Clipboard(skipsCurrent: false),
     pasting: @escaping (ClipboardCopy) async -> PasteHold.Step = { _ in .missed },
+    held: @escaping () -> NSEvent.ModifierFlags = { NSEvent.modifierFlags },
     send: @escaping (InputMessage) -> Void
   ) {
     self.clipboard = clipboard
     self.pasting = pasting
+    self.held = held
     self.send = send
   }
 
@@ -112,8 +117,9 @@ final class ViewerInput {
       return false
     }
     send(.key(key))
-    // Its own key up may have gone before it, with the input after it: this one keeps the V from staying down there.
-    if let up = Key(code: key.code, down: false, modifiers: key.modifiers) {
+    // Its own key up may have gone before it, with the input after it: this one keeps the V from staying down there,
+    // with the modifiers held now, so the ⌘ let go of meanwhile doesn't make the next click there a ⌘-click.
+    if let up = InputMapping.key(code: key.code, down: false, flags: held()) {
       send(.key(up))
     }
     return true

@@ -77,7 +77,8 @@ struct ViewerInputTests {
   private func input(
     ending step: PasteHold.Step,
     _ recorder: Recorder<InputMessage>,
-    _ pasted: Recorder<ClipboardCopy>
+    _ pasted: Recorder<ClipboardCopy>,
+    holding held: NSEvent.ModifierFlags = .command
   ) -> ViewerInput {
     ViewerInput(
       clipboard: Clipboard(pasteboard) { .alwaysAllow },
@@ -85,8 +86,40 @@ struct ViewerInputTests {
         pasted.record(copy)
         return step
       },
+      held: { held },
       send: { recorder.record($0) }
     )
+  }
+
+  @Test("a late paste lets its V go with the modifiers held now, so a ⌘ let go meanwhile is let go there too")
+  func lateUpLetsGo() async throws {
+    let up = try await lateUp(holding: [])
+    #expect(up == .key(try #require(Key(code: 9, down: false, modifiers: []))))
+  }
+
+  @Test("a late paste never lets its V go with Fn held, which would stick on the other Mac")
+  func lateUpWithoutFn() async throws {
+    let up = try await lateUp(holding: [.command, .function])
+    #expect(up == .key(try #require(Key(code: 9, down: false, modifiers: .command))))
+  }
+
+  // The last message a ⌘V sends as its late paste lands, with `held` held by then.
+  private func lateUp(holding held: NSEvent.ModifierFlags) async throws -> InputMessage? {
+    let recorder = Recorder<InputMessage>()
+    let input = input(ending: .late, recorder, Recorder<ClipboardCopy>(), holding: held)
+    pasteboard.clearContents()
+    pasteboard.writeObjects([URL(filePath: "/tmp/a.pdf") as NSURL])
+    let paste = try #require(Key(code: 9, down: true, modifiers: .command))
+    let up = try #require(Key(code: 9, down: false, modifiers: .command))
+    input.paste(paste)
+    input.input(.key(up))
+    await eventually { recorder.all.count == 1 }
+    input.paste(paste)
+    input.input(.key(up))
+    await eventually { recorder.all.count == 2 }
+    #expect(input.latePasteEnded(Self.onClipboard))
+    pasteboard.releaseGlobally()
+    return recorder.all.last
   }
 
   @Test("a ⌘V pressed while a late paste goes waits for it, the input after it going on, and goes once as it lands")
