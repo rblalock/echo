@@ -12,7 +12,8 @@ extension Identity {
   /// new key is made and the old one deleted, and Macs paired before must pair again.
   ///
   /// - Parameter name: The name the certificate carries.
-  /// - Returns: The identity, and whether the key was made anew in place of one in the login keychain.
+  /// - Returns: The identity, and whether the key was made anew in place of one in the login keychain that had saved a
+  ///   list of paired Macs.
   /// - Throws: ``LinkError/identityUnavailable`` when the Keychain can't give or keep the key.
   public static func keychain(name: String) throws(LinkError) -> (identity: Identity, moved: Bool) {
     try keychain(name: name, in: .available)
@@ -29,12 +30,21 @@ extension Identity {
     else {
       throw .identityUnavailable
     }
-    // Every launch in the data protection keychain clears what the login keychain still holds, so an old key or
-    // serial a failed delete left behind never stays under Echo's name.
+    // Asked only when the key moved, and before it is deleted: Macs were paired with the old key if it saved a list.
+    let moved = stored == nil && left != nil && savedList(in: .login)
+    // Every launch in the data protection keychain clears what the login keychain still holds, so an old key, list
+    // or serial a failed delete left behind never stays under Echo's name.
     if place == .dataProtection {
       forgetLogin()
     }
-    return (identity, stored == nil && left != nil)
+    return (identity, moved)
+  }
+
+  // Whether a list of paired Macs was saved in `place`; a serial that can't be read counts, so the person hears why
+  // Macs paired before no longer connect.
+  private static func savedList(in place: KeychainPlace) -> Bool {
+    let counter = SealCounter.keychain(in: place)
+    return counter.read() != 0
   }
 
   private static func storedKey(in place: KeychainPlace) throws(LinkError) -> SecKey? {
@@ -88,8 +98,8 @@ extension Identity {
     return key
   }
 
-  // The login keychain's key and serial, once the data protection keychain holds new ones: left there, another program
-  // could still use the old key's name.
+  // The login keychain's key, list and serial, once the data protection keychain holds new ones: left there, another
+  // program could still use the old key's name.
   private static func forgetLogin() {
     // Named as the login keychain's, so it can never reach the new key of the same tag in the data protection one.
     let key: [CFString: Any] = [
@@ -103,5 +113,6 @@ extension Identity {
       Log.trust.error("The login keychain's old key wasn't deleted: \(status, privacy: .public)")
     }
     SealCounter.forget(in: .login)
+    ListKeeping.forget(in: .login)
   }
 }

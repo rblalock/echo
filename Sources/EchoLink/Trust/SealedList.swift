@@ -1,6 +1,6 @@
 import Foundation
 
-/// The saved file: the list's own bytes, the serial it was saved under, and this Mac's signature of both.
+/// The saved list: the list's own bytes, the serial it was saved under, and this Mac's signature of both.
 struct SealedList: Codable {
   // Signed first, so the signature can't be taken for one of the key's others.
   private static let label = Data("echo paired macs v1".utf8)

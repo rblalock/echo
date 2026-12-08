@@ -25,16 +25,19 @@ struct PreferencesTests {
     #expect(first.systemShortcuts)
     #expect(!first.showStats)
     #expect(!first.pairAgain)
+    #expect(!first.listLost)
     #expect(first.checksForUpdates)
     first.checksForUpdates = false
     first.showStats = true
     first.pairAgain = true
+    first.listLost = true
     first.noteAsked(.accessibility)
     first.looks.thisMac = MacLook(name: "Desk", icon: .iMac)
     let again = Preferences(defaults)
     #expect(again.looks.thisMac == MacLook(name: "Desk", icon: .iMac))
     #expect(again.showStats)
     #expect(again.pairAgain)
+    #expect(again.listLost)
     #expect(again.asked == [.accessibility])
     #expect(!again.checksForUpdates)
   }

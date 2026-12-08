@@ -8,6 +8,8 @@ enum Problem: Equatable, CustomStringConvertible {
   case reopenFailed
   /// This Mac's key was made anew, so the Macs paired before must pair again.
   case pairAgain
+  /// The saved list of paired Macs was lost, so the Macs paired before must pair again.
+  case listLost
 
   /// The sentence Setup and Settings show.
   var description: String {
@@ -15,6 +17,7 @@ enum Problem: Equatable, CustomStringConvertible {
     case .link(let error): error.description
     case .reopenFailed: MenuWords.reopenFailed
     case .pairAgain: LinkError.keyMoved.description
+    case .listLost: MenuWords.listLost
     }
   }
 }

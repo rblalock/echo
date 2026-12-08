@@ -47,10 +47,7 @@ struct ViewerAndSharedMacTests {
     let session = ViewerSession(
       identity: try #require(Self.identity()),
       name: "Home",
-      store: PairedMacsStore(
-        file: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString),
-        seal: seal
-      ),
+      store: PairedMacsStore(keeping: .unsaved(), seal: seal),
       clock: ManualClock(),
       copied: { copied.record($0) },
       report: { _ in },
@@ -152,7 +149,7 @@ struct ViewerAndSharedMacTests {
       locks: locks,
       finish: { report.finish() }
     )
-    let hostStore = PairedMacsStore(file: Self.file(), seal: seal)
+    let hostStore = PairedMacsStore(keeping: .unsaved(), seal: TestSeal.make())
     let states = Recorder<HostState>()
     let service = HostService(
       identity: hostIdentity,
@@ -165,7 +162,7 @@ struct ViewerAndSharedMacTests {
     )
     await service.rename("Desk")
     async let served: Void = service.serve(host)
-    let viewerStore = PairedMacsStore(file: Self.file(), seal: seal)
+    let viewerStore = PairedMacsStore(keeping: .unsaved(), seal: TestSeal.make())
     let session = ViewerSession(
       identity: viewerIdentity,
       name: "Home",
@@ -243,7 +240,7 @@ struct ViewerAndSharedMacTests {
     let session = ViewerSession(
       identity: try #require(Self.identity()),
       name: "Home",
-      store: PairedMacsStore(file: Self.file(), seal: seal),
+      store: PairedMacsStore(keeping: .unsaved(), seal: seal),
       clock: ManualClock(),
       copied: { _ in },
       transfers: transfers,
@@ -359,7 +356,7 @@ struct ViewerAndSharedMacTests {
     let session = ViewerSession(
       identity: try #require(Self.identity()),
       name: "Home",
-      store: PairedMacsStore(file: Self.file(), seal: seal),
+      store: PairedMacsStore(keeping: .unsaved(), seal: seal),
       clock: ManualClock(),
       copied: { _ in },
       offered: { fetches.offer($0, from: $1, writes: true) },
@@ -546,7 +543,7 @@ struct ViewerAndSharedMacTests {
       let session = ViewerSession(
         identity: try #require(Self.identity()),
         name: "Home",
-        store: PairedMacsStore(file: Self.file(), seal: seal),
+        store: PairedMacsStore(keeping: .unsaved(), seal: seal),
         clock: ManualClock(),
         copied: { _ in },
         transfers: transfers,
@@ -622,7 +619,7 @@ struct ViewerAndSharedMacTests {
     let first = ViewerSession(
       identity: try #require(Self.identity()),
       name: "Home",
-      store: PairedMacsStore(file: Self.file(), seal: seal),
+      store: PairedMacsStore(keeping: .unsaved(), seal: seal),
       clock: clock,
       copied: { _ in },
       transfers: transfers,
@@ -659,7 +656,7 @@ struct ViewerAndSharedMacTests {
     let second = ViewerSession(
       identity: try #require(Self.identity()),
       name: "Home",
-      store: PairedMacsStore(file: Self.file(), seal: seal),
+      store: PairedMacsStore(keeping: .unsaved(), seal: seal),
       clock: ManualClock(),
       copied: { _ in },
       transfers: transfers,
@@ -686,12 +683,6 @@ struct ViewerAndSharedMacTests {
     _ = await watching
     #expect(target.node("/in/big") == .file(big, runs: false))
     #expect(beforeCut > 0 && beforeCut < big.count && written.withLock { $0 } == big.count)
-  }
-
-  private static func file() -> URL {
-    FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
   }
 
   private static func identity() -> Identity? {

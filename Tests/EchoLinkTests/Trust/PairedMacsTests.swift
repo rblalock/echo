@@ -65,138 +65,17 @@ struct PairedMacsTests {
     #expect(read.mayControl)
   }
 
-  @Test("the saved list reads back, and no file reads as no Macs")
-  func file() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
-    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    #expect(try PairedMacs.load(from: url, seal: seal) == PairedMacs())
-    let macs = PairedMacs([work])
-    try macs.save(to: url, seal: seal)
-    #expect(try PairedMacs.load(from: url, seal: seal) == PairedMacs([work]))
-  }
-
-  @Test("a damaged file is set aside and the list starts over, so Echo keeps working")
-  func damaged() async throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let url = folder.appending(path: "paired.json")
-    try Data("{".utf8)
-      .write(to: url)
-    let store = PairedMacsStore(file: url, seal: seal)
-    #expect(store.startedOver)
-    #expect(await store.macs.isEmpty)
-    #expect(FileManager.default.fileExists(atPath: folder.appending(path: "paired.damaged.json").path))
-  }
-
-  @Test("a change that can't be saved leaves the list as it was")
-  func unsaved() async throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let store = PairedMacsStore(file: folder.appending(path: "paired.json"), seal: seal)
-    try await store.remember(work)
-    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
-    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
-    await #expect(throws: LinkError.pairedMacsUnsaved) {
-      try await store.stopOpening(work.key)
-    }
-    #expect(await store.macs == [work])
-  }
-
-  @Test("a list another program wrote, or changed, isn't trusted: it is set aside and the list starts over")
-  func unsigned() throws {
-    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let url = folder.appending(path: "paired.json")
-    let other = PairedMacs([work])
-    try other.save(to: url, seal: TestSeal.make())
-    #expect(throws: LinkError.pairedMacsUnreadable) {
-      try PairedMacs.load(from: url, seal: seal)
-    }
-    let store = PairedMacsStore(file: url, seal: seal)
-    #expect(store.startedOver)
-  }
-
-  @Test("an older copy of the list, such as the one from before a Mac was forgotten, can't be put back")
-  func rolledBack() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
-    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    let withWork = PairedMacs([work])
-    try withWork.save(to: url, seal: seal)
-    let before = try Data(contentsOf: url)
-    let forgotten = PairedMacs()
-    try forgotten.save(to: url, seal: seal)
-    try before.write(to: url)
-    #expect(throws: LinkError.pairedMacsUnreadable) {
-      try PairedMacs.load(from: url, seal: seal)
-    }
-  }
-
-  @Test("a list saved before lists had serials is read once and saved again with one, and can't come back after")
-  func unnumbered() throws {
-    let url = FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
-    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    let fresh = TestSeal.make()
-    let encoder = JSONEncoder()
-    let list = try encoder.encode(PairedMacs([work]))
-    let old = try encoder.encode(UnnumberedList(list: list, seal: try #require(fresh.sign(list))))
-    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try old.write(to: url)
-    #expect(try PairedMacs.load(from: url, seal: fresh) == PairedMacs([work]))
-    try old.write(to: url)
-    #expect(throws: LinkError.pairedMacsUnreadable) {
-      try PairedMacs.load(from: url, seal: fresh)
-    }
-  }
-
-  @Test("while the Keychain can't say the newest serial, a signed list still loads, and nothing is saved over it")
+  @Test("while the Keychain can't say the newest serial, nothing is saved, so no older serial is written over it")
   func unknownSerial() throws {
     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeySizeInBits: 256]
     let key = try #require(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
-    let working = try #require(Seal(privateKey: key, counter: .unsaved()))
     let unreadable = try #require(Seal(privateKey: key, counter: SealCounter(read: { nil }, write: { _ in })))
-    let url = FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
-    defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-    let saved = PairedMacs([work])
-    try saved.save(to: url, seal: working)
-    #expect(try PairedMacs.load(from: url, seal: unreadable) == saved)
-    let emptied = PairedMacs()
+    let keeping = ListKeeping.unsaved()
     #expect(throws: LinkError.pairedMacsUnsaved) {
-      try emptied.save(to: url, seal: unreadable)
+      try PairedMacs([work])
+        .save(to: keeping, seal: unreadable)
     }
-  }
-
-  @Test("a Mac forgotten in another running copy is neither let in nor written back by this one")
-  func anotherCopy() async throws {
-    let file = FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
-    defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-    let home = PairedMac(
-      name: "home",
-      address: "home",
-      key: KeyHash(bytes: Data(repeating: 2, count: 32)),
-      mayConnectHere: true
-    )
-    let forgetting = PairedMacsStore(file: file, seal: seal)
-    try await forgetting.remember(PairedMac(name: "work", address: "work", key: work.key, mayConnectHere: true))
-    let reading = PairedMacsStore(file: file, seal: seal)
-    let changing = PairedMacsStore(file: file, seal: seal)
-    try await forgetting.stopAllowing(work.key)
-    #expect(await reading.mac(with: work.key)?.mayConnectHere == false)
-    try await changing.remember(home)
-    let reread = PairedMacsStore(file: file, seal: seal)
-    #expect(await reread.mac(with: work.key)?.mayConnectHere == false)
-    #expect(await reread.mac(with: home.key) != nil)
+    #expect(keeping.read() == .absent)
   }
 
   @Test("forgetting one direction of a two-way pair keeps the other; a Mac with nothing left goes")

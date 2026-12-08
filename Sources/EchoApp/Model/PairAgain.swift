@@ -1,14 +1,19 @@
+import EchoLink
+
 /// When this Mac says that the Macs paired before must pair again.
 enum PairAgain {
-  /// Whether a launch starts saying it: this Mac's key was made anew and the list paired with the old one was lost
-  /// with it. A Mac that never had a list has no Mac to pair again.
+  /// What a launch starts saying, if anything: that this Mac's key was made anew, which also ends a list saved with
+  /// the old one, else that the saved list was lost.
   ///
   /// - Parameters:
-  ///   - keyMoved: Whether this Mac's key was made anew.
-  ///   - listLost: Whether the saved list couldn't be read and was set aside.
-  /// - Returns: Whether to start saying it.
-  static func starts(keyMoved: Bool, listLost: Bool) -> Bool {
-    keyMoved && listLost
+  ///   - keyMoved: Whether this Mac's key was made anew in place of one Macs were paired with.
+  ///   - loss: Why the saved list was given up, if it was.
+  /// - Returns: The problem to say, or nil.
+  static func starts(keyMoved: Bool, loss: ListLoss?) -> Problem? {
+    if keyMoved {
+      return .pairAgain
+    }
+    return loss == nil ? nil : .listLost
   }
 
   /// Whether it is still said: across launches until a Mac is paired, so the reason for an empty list is never lost.

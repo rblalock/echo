@@ -244,15 +244,19 @@ struct PanelPresenterTests {
     #expect(state.problemLine == nil)
   }
 
-  @Test("the Macs to pair again are a callout with Show Macs and Done")
+  @Test("the Macs to pair again, for a new key or a lost list, are a callout with why, Show Macs and Done")
   func pairAgain() {
-    let state = panel(problem: .pairAgain)
-    #expect(state.callout?.title == MenuWords.pairAgainTitle)
-    #expect(
-      state.callout?.actions == [
-        .init(title: MenuWords.showMacs, event: .showMacs), .init(title: MenuWords.done, event: .pairAgainSeen),
-      ]
-    )
+    let reasons = [(Problem.pairAgain, MenuWords.pairAgainDetail), (.listLost, MenuWords.listLostDetail)]
+    for (problem, why) in reasons {
+      let state = panel(problem: problem)
+      #expect(state.callout?.title == MenuWords.pairAgainTitle)
+      #expect(state.callout?.detail == why)
+      #expect(
+        state.callout?.actions == [
+          .init(title: MenuWords.showMacs, event: .showMacs), .init(title: MenuWords.done, event: .pairAgainSeen),
+        ]
+      )
+    }
   }
 
   @Test("a failed reopen is a callout with Quit Echo; a key or list problem stays one line")
@@ -260,7 +264,7 @@ struct PanelPresenterTests {
     let reopen = panel(problem: .reopenFailed)
     #expect(reopen.callout?.title == MenuWords.couldntReopen)
     #expect(reopen.callout?.actions == [.init(title: MenuWords.quit, event: .quit)])
-    for error in [LinkError.identityUnavailable, .pairedMacsUnreadable, .pairedMacsUnsaved] {
+    for error in [LinkError.identityUnavailable, .pairedMacsUnsaved] {
       let state = panel(problem: .link(error))
       #expect(state.callout == nil)
       #expect(state.problemLine == error.description)

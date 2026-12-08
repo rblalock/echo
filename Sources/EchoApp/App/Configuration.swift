@@ -11,7 +11,7 @@ struct Configuration {
 
   /// This Mac's name, as the other Mac shows it.
   let name: String
-  /// Where the paired Macs are kept.
+  /// Where a copy of the paired Macs is kept for older builds of Echo, which read only the file.
   let pairedMacsFile: URL
   /// Where files another Mac drops on this one arrive, before they go where they were let go; emptied at launch and
   /// as each session ends.

@@ -7,7 +7,8 @@ struct ThisMac {
   let name: String
   let identity: Identity
   let store: PairedMacsStore
-  /// Whether this Mac's key was made anew where only Echo can reach it, so the Macs paired before must pair again.
+  /// Whether this Mac's key was made anew where only Echo can reach it, in place of one Macs were paired with, so they
+  /// must pair again.
   let keyMoved: Bool
   // Its local host name, which other Macs on the network dial.
   private let localHost: String?
@@ -19,7 +20,7 @@ struct ThisMac {
   init(_ configuration: Configuration) throws(LinkError) {
     name = configuration.name
     (identity, keyMoved) = try Identity.keychain(name: configuration.name)
-    store = PairedMacsStore(file: configuration.pairedMacsFile, seal: identity.seal)
+    store = PairedMacsStore(keeping: .keychain(), seal: identity.seal, file: configuration.pairedMacsFile)
     localHost = configuration.localHost
   }
 

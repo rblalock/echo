@@ -623,12 +623,7 @@ struct HostServiceTests {
       SecKeyCreateRandomKey(attributes as CFDictionary, nil)
         .flatMap { Identity(privateKey: $0, name: "work", counter: .unsaved()) }
     )
-    let store = PairedMacsStore(
-      file: FileManager.default.temporaryDirectory
-        .appending(path: UUID().uuidString)
-        .appending(path: "paired.json"),
-      seal: TestSeal.make()
-    )
+    let store = PairedMacsStore(keeping: .unsaved(), seal: TestSeal.make())
     let clock = ManualClock()
     let states = Recorder<HostState>()
     let service = HostService(

@@ -1,14 +1,16 @@
+import EchoLink
 import Testing
 
 @testable import EchoApp
 
 @MainActor
 struct PairAgainTests {
-  @Test("a Mac whose key was made anew says to pair again only when it lost a list of Macs paired with the old one")
+  @Test("a launch says a key made anew over a lost list, either loss of the list, and nothing when all was read")
   func starts() {
-    #expect(PairAgain.starts(keyMoved: true, listLost: true))
-    #expect(!PairAgain.starts(keyMoved: true, listLost: false))
-    #expect(!PairAgain.starts(keyMoved: false, listLost: true))
+    #expect(PairAgain.starts(keyMoved: true, loss: .missing) == .pairAgain)
+    #expect(PairAgain.starts(keyMoved: false, loss: .missing) == .listLost)
+    #expect(PairAgain.starts(keyMoved: false, loss: .damaged) == .listLost)
+    #expect(PairAgain.starts(keyMoved: false, loss: nil) == nil)
   }
 
   @Test("this Mac says to pair again until a Mac is paired, and not after")

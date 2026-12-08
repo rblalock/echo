@@ -56,11 +56,22 @@ enum MenuWords {
   static let tryAgain = String(localized: "Try Again", comment: "Panel: starts sharing again after it couldn't start")
   static let pairAgainTitle = String(
     localized: "Pair your Macs again",
-    comment: "Panel: the title of the problem when this Mac's key was made anew"
+    comment: "Panel: the title of the problem when the Macs paired before must pair again"
   )
   static let pairAgainDetail = String(
     localized: "Echo keeps this Mac's key safer now, so earlier pairings ended.",
     comment: "Panel: why the Macs paired before must pair again"
+  )
+  static let listLostDetail = String(
+    localized: "This Mac's list of paired Macs was lost, so earlier pairings ended.",
+    comment: "Panel: why the Macs paired before must pair again, when the saved list was gone or couldn't be trusted"
+  )
+  static let listLost = String(
+    localized: """
+      This Mac's list of paired Macs was lost, so Echo started a new one. On each Mac paired with this one, forget \
+      this Mac in Settings, then pair again.
+      """,
+    comment: "Setup and Settings: the saved list of paired Macs was gone or couldn't be trusted at launch"
   )
   static let showMacs = String(localized: "Show Macs", comment: "Panel: opens Settings at the Macs")
   static let done = String(localized: "Done", comment: "Panel: puts away that the Macs must pair again")

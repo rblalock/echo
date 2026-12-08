@@ -4,8 +4,6 @@ import Foundation
 public enum LinkError: Error, Equatable, Sendable, CustomStringConvertible {
   /// This Mac's key couldn't be read from or made in the Keychain.
   case identityUnavailable
-  /// The saved list of paired Macs couldn't be read.
-  case pairedMacsUnreadable
   /// This Mac's key was made anew where only Echo can reach it, so the Macs paired with the old one must pair again.
   case keyMoved
   /// The list of paired Macs couldn't be saved.
@@ -41,11 +39,6 @@ public enum LinkError: Error, Equatable, Sendable, CustomStringConvertible {
         localized:
           "Echo couldn't read or make this Mac's key in the Keychain. Restart this Mac and log in, then open Echo again.",
         comment: "This Mac's key can't be made"
-      )
-    case .pairedMacsUnreadable:
-      String(
-        localized: "Echo couldn't read the list of paired Macs, so it started a new one. Pair your Macs again.",
-        comment: "The paired list was set aside"
       )
     case .keyMoved:
       String(

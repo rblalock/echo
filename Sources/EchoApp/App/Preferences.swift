@@ -12,6 +12,7 @@ final class Preferences {
     static let controlShortcut = "controlShortcut"
     static let setupDone = "setupDone"
     static let pairAgain = "pairAgain"
+    static let listLost = "listLost"
     static let asked = "askedFor."
     static let guideMark = "guideMark"
     static let sidebarHidden = "sidebarHidden"
@@ -76,6 +77,12 @@ final class Preferences {
     didSet { defaults.set(pairAgain, forKey: Key.pairAgain) }
   }
 
+  /// Whether the saved list of paired Macs was lost, so the Macs paired before must pair again: said until one is
+  /// paired.
+  var listLost: Bool {
+    didSet { defaults.set(listLost, forKey: Key.listLost) }
+  }
+
   /// Whether the person hid the main window's sidebar, which the next launch remembers.
   var sidebarHidden: Bool {
     didSet { defaults.set(sidebarHidden, forKey: Key.sidebarHidden) }
@@ -128,6 +135,7 @@ final class Preferences {
       .flatMap { $0.refusal(macOSKeeps: macOSKeeps) == nil ? $0 : nil } ?? .standard
     setupDone = defaults.bool(forKey: Key.setupDone)
     pairAgain = defaults.bool(forKey: Key.pairAgain)
+    listLost = defaults.bool(forKey: Key.listLost)
     sidebarHidden = defaults.bool(forKey: Key.sidebarHidden)
     let opened = defaults.dictionary(forKey: Key.lastOpened) as? [String: Double] ?? [:]
     lastOpened = opened.mapValues(Date.init(timeIntervalSinceReferenceDate:))

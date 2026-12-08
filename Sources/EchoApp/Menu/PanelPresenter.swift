@@ -101,14 +101,9 @@ enum PanelPresenter {
         actions: [.init(title: MenuWords.tryAgain, event: .share(true), isPrimary: true)]
       )
     case .pairAgain:
-      PanelCallout(
-        title: MenuWords.pairAgainTitle,
-        detail: MenuWords.pairAgainDetail,
-        actions: [
-          .init(title: MenuWords.showMacs, event: .showMacs),
-          .init(title: MenuWords.done, event: .pairAgainSeen),
-        ]
-      )
+      pairAgain(because: MenuWords.pairAgainDetail)
+    case .listLost:
+      pairAgain(because: MenuWords.listLostDetail)
     case .reopenFailed:
       PanelCallout(
         title: MenuWords.couldntReopen,
@@ -118,6 +113,17 @@ enum PanelPresenter {
     case .link:
       nil
     }
+  }
+
+  private static func pairAgain(because detail: String) -> PanelCallout {
+    PanelCallout(
+      title: MenuWords.pairAgainTitle,
+      detail: detail,
+      actions: [
+        .init(title: MenuWords.showMacs, event: .showMacs),
+        .init(title: MenuWords.done, event: .pairAgainSeen),
+      ]
+    )
   }
 
   private static func line(_ problem: Problem) -> String? {

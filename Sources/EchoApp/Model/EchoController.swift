@@ -36,7 +36,7 @@ final class EchoController {
   private(set) var failure: Problem?
   /// What went wrong, else that the Macs paired before must pair again.
   var problem: Problem? {
-    failure ?? (preferences.pairAgain ? .pairAgain : nil)
+    failure ?? (preferences.pairAgain ? .pairAgain : nil) ?? (preferences.listLost ? .listLost : nil)
   }
   private(set) var prompt = PromptChoice()
   /// Whether Echo is opening a new copy of itself, so Reopen isn't asked twice.
@@ -166,15 +166,19 @@ final class EchoController {
         // Unstructured: reads the paired Macs again after a connection moved on.
         Task { await self?.refreshMacs() }
       }
-      // Unstructured: reads the saved list once, at launch.
-      Task {
-        if PairAgain.starts(keyMoved: thisMac.keyMoved, listLost: thisMac.store.startedOver) {
-          preferences.pairAgain = true
-        } else if thisMac.store.startedOver {
-          failure = .link(.pairedMacsUnreadable)
-        }
-        await refreshMacs()
+      // Set at launch: a lost list is left as it was, so each launch says it again until the person has heard.
+      switch PairAgain.starts(keyMoved: thisMac.keyMoved, loss: thisMac.store.loss) {
+      case .pairAgain?:
+        preferences.pairAgain = true
+        // Unstructured: a list signed with the old key is no use to the new one, so it is let go at once.
+        Task { await thisMac.store.acceptLoss() }
+      case .listLost?:
+        preferences.listLost = true
+      default:
+        break
       }
+      // Unstructured: reads the saved list once, at launch.
+      Task { await refreshMacs() }
     case .failure(let error):
       self.thisMac = nil
       failure = .link(error)
@@ -233,6 +237,9 @@ final class EchoController {
       }
     case .pairAgainSeen:
       preferences.pairAgain = false
+      preferences.listLost = false
+      // Unstructured: the person has heard, so later launches stop saying it.
+      Task { await thisMac?.store.acceptLoss() }
     }
   }
 
@@ -578,6 +585,11 @@ final class EchoController {
     // Set only when it changes: each set writes the user defaults.
     if owed != preferences.pairAgain {
       preferences.pairAgain = owed
+    }
+    let lost = PairAgain.stays(preferences.listLost, paired: macs.count)
+    // Set only when it changes: each set writes the user defaults.
+    if lost != preferences.listLost {
+      preferences.listLost = lost
     }
   }
 }

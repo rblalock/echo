@@ -146,7 +146,7 @@ struct ViewerSessionTests {
   @Test("a Mac that doesn't let this one in is not remembered")
   func notRemembered() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
-    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    let store = PairedMacsStore(keeping: .unsaved(), seal: seal)
     let session = try makeSession(store: store, dial: { _, _, _, _, _ in viewer }, report: { _ in })
     async let refuse: Void = {
       _ = try? await host.control.receive()
@@ -182,7 +182,7 @@ struct ViewerSessionTests {
   @Test("a Mac paired under one address is known under another, by the key its handshake proved")
   func knownByKey() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
-    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    let store = PairedMacsStore(keeping: .unsaved(), seal: seal)
     try await store.remember(PairedMac(name: "work", address: "work", key: hostKey, mayConnectHere: false))
     let reports = Mutex<[ViewerState]>([])
     let session = try makeSession(
@@ -209,7 +209,7 @@ struct ViewerSessionTests {
 
   @Test("a Mac paired at this address is dialled for its key even when none is given, as on a reconnect after pairing")
   func pinnedAfterPairing() async throws {
-    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    let store = PairedMacsStore(keeping: .unsaved(), seal: seal)
     try await store.remember(PairedMac(name: "work", address: "work", key: hostKey, mayConnectHere: false))
     let asked = Mutex<KeyHash?>(nil)
     let session = try makeSession(
@@ -277,7 +277,7 @@ struct ViewerSessionTests {
   @Test("a session on a standby lets go of everything first, and input queued before it got in never goes")
   func standbyStartsWithLetGo() async throws {
     let (standby, host, close) = Link.memoryPair(viewer: viewerKey, host: hostKey)
-    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    let store = PairedMacsStore(keeping: .unsaved(), seal: seal)
     try await store.remember(PairedMac(name: "work", address: "work", key: hostKey, mayConnectHere: false))
     let session = try makeSession(store: store) { _ in }
     session.send(.key(try #require(Key(code: 1, down: true, modifiers: []))))
@@ -319,7 +319,7 @@ struct ViewerSessionTests {
     let (standby, _, closeStandby) = Link.memoryPair(viewer: viewerKey, host: standbyKey)
     let dials = Mutex(0)
     let clock = ManualClock()
-    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    let store = PairedMacsStore(keeping: .unsaved(), seal: seal)
     try await store.remember(PairedMac(name: "work", address: "work", key: hostKey, mayConnectHere: false))
     let session = try makeSession(
       clock: clock,
@@ -361,7 +361,7 @@ struct ViewerSessionTests {
       host: hostKey,
       quiet: { quieted.withLock { $0 += 1 } }
     )
-    let store = PairedMacsStore(file: Self.file(), seal: seal)
+    let store = PairedMacsStore(keeping: .unsaved(), seal: seal)
     try await store.remember(PairedMac(name: "work", address: "work", key: hostKey, mayConnectHere: false))
     let isIn = Mutex(false)
     let session = try makeSession(
@@ -403,17 +403,11 @@ struct ViewerSessionTests {
     return ViewerSession(
       identity: identity,
       name: "Home",
-      store: store ?? PairedMacsStore(file: Self.file(), seal: seal),
+      store: store ?? PairedMacsStore(keeping: .unsaved(), seal: seal),
       clock: clock,
       copied: { _ in },
       report: report,
       dial: dial
     )
-  }
-
-  private static func file() -> URL {
-    FileManager.default.temporaryDirectory
-      .appending(path: UUID().uuidString)
-      .appending(path: "paired.json")
   }
 }

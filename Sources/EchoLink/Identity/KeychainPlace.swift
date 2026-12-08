@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Where Echo keeps this Mac's key and the paired list's serial. The data protection keychain lets only apps signed
+/// Where Echo keeps this Mac's key, the paired list and its serial. The data protection keychain lets only apps signed
 /// into Echo's keychain access group reach them, so no other program running as the person can delete or replace them;
 /// macOS gives it only to an app whose provisioning profile grants that group. Without one, the login keychain, which
 /// guards using the key but not deleting it or adding another under its name.
