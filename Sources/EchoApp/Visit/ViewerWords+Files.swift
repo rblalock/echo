@@ -126,6 +126,18 @@ extension ViewerWords {
     )
   }
 
+  static func missed(_ count: Int) -> String {
+    count == 1
+      ? String(
+        localized: "1 item the app didn't hand over wasn't sent.",
+        comment: "Viewer: an app that promised a dropped file never handed it over"
+      )
+      : String(
+        localized: "\(count) items the app didn't hand over weren't sent.",
+        comment: "Viewer: an app that promised dropped files never handed them over"
+      )
+  }
+
   static func linksLeftOut(_ count: Int) -> String {
     count == 1
       ? String(

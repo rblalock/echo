@@ -14,6 +14,8 @@ public struct FileDrop: Sendable {
   public var purpose: FilePurpose
   /// Where they are read, when not from the disk: a copied picture's bytes.
   public var source: FileSource?
+  /// How many items dropped with them never reached this Mac, as an app that promised them didn't hand them over.
+  public var missed: Int
   /// Called once its transfer is over, however it went: to remove copies made for it, as of promised files.
   public var finished: @Sendable () -> Void
   // The paste whose ⌘V waits for it, by its number; nil for a drop.
@@ -27,6 +29,7 @@ public struct FileDrop: Sendable {
   ///   - y: Down the shown display.
   ///   - purpose: Why they go.
   ///   - source: Where they are read, when not from the disk.
+  ///   - missed: How many items dropped with them never reached this Mac.
   ///   - finished: Called once its transfer is over.
   public init(
     files: [URL],
@@ -34,6 +37,7 @@ public struct FileDrop: Sendable {
     y: UInt16,
     purpose: FilePurpose = .dropped,
     source: FileSource? = nil,
+    missed: Int = 0,
     finished: @escaping @Sendable () -> Void = {}
   ) {
     self.files = files
@@ -41,6 +45,7 @@ public struct FileDrop: Sendable {
     self.y = y
     self.purpose = purpose
     self.source = source
+    self.missed = missed
     self.finished = finished
   }
 }

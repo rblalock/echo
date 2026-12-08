@@ -158,7 +158,13 @@ extension ViewerPresenter {
   ) -> CornerCardState {
     let file = report.name
     let count = report.count
-    let leftOut = report.linksLeftOut > 0 ? ViewerWords.linksLeftOut(report.linksLeftOut) : nil
+    // What didn't go with the rest: items the app never handed over, and links out of a folder.
+    let notes = [
+      report.missed > 0 ? ViewerWords.missed(report.missed) : nil,
+      report.linksLeftOut > 0 ? ViewerWords.linksLeftOut(report.linksLeftOut) : nil,
+    ]
+    .compactMap(\.self)
+    let leftOut = notes.isEmpty ? nil : notes.joined(separator: " ")
     switch end {
     case .landed(let landing):
       let landed = landing.name.isEmpty ? file : landing.name

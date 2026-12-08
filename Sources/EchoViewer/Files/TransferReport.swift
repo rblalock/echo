@@ -27,6 +27,8 @@ public struct TransferReport: Equatable, Sendable {
   public var waiting: Int
   /// Links left out of the folders sent, as what they point at didn't go.
   public var linksLeftOut: Int
+  /// Items dropped with the files that never reached this Mac, so weren't sent.
+  public var missed: Int
   /// Why the files go: dropped, or pasted.
   public var purpose: FilePurpose
   /// For a paste, how its ⌘V waits for it; nil for a drop.
@@ -39,6 +41,7 @@ public struct TransferReport: Equatable, Sendable {
     stage: Stage,
     waiting: Int = 0,
     linksLeftOut: Int = 0,
+    missed: Int = 0,
     purpose: FilePurpose = .dropped,
     hold: PasteHold? = nil
   ) {
@@ -47,6 +50,7 @@ public struct TransferReport: Equatable, Sendable {
     self.stage = stage
     self.waiting = waiting
     self.linksLeftOut = linksLeftOut
+    self.missed = missed
     self.purpose = purpose
     self.hold = hold
   }

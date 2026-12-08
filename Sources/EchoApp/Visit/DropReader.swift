@@ -27,15 +27,15 @@ enum DropReader {
   /// Receives promised files into a new folder of Echo's own.
   ///
   /// - Parameter promises: The promises.
-  /// - Returns: The files that came, and the folder to remove once they are sent; nil when none came.
-  static func receive(_ promises: [NSFilePromiseReceiver]) async -> (files: [URL], folder: URL)? {
+  /// - Returns: The files that came, the folder to remove once they are sent, and how many promised never came; nil
+  ///   when none came.
+  static func receive(_ promises: [NSFilePromiseReceiver]) async -> (files: [URL], folder: URL, missed: Int)? {
     let folder = FileManager.default.temporaryDirectory
       .appending(path: "Echo Promised", directoryHint: .isDirectory)
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil else {
       return nil
     }
-    let expected = promises.reduce(0) { $0 + max(1, $1.fileNames.count) }
     let (results, result) = AsyncStream<URL?>.makeStream()
     let queue = OperationQueue()
     for promise in promises {
@@ -48,6 +48,27 @@ enum DropReader {
       try? await Task.sleep(for: Self.patience)
       result.finish()
     }
+    // A promise names its files only once they are asked for, and an older one may name several, so they are counted
+    // as they come.
+    let (files, missed) = await gather(results) {
+      promises.reduce(0) { $0 + max(1, $1.fileNames.count) }
+    }
+    patience.cancel()
+    guard !files.isEmpty else {
+      try? FileManager.default.removeItem(at: folder)
+      return nil
+    }
+    return (files, folder, missed)
+  }
+
+  /// Collects what an app hands over, each file or a failure, until as many came as it promised by then, or the
+  /// results end.
+  ///
+  /// - Parameters:
+  ///   - results: Each file handed over, or nil for one that failed.
+  ///   - promised: How many files were promised, as known so far.
+  /// - Returns: The files, and how many promised never came.
+  static func gather(_ results: AsyncStream<URL?>, promised: () -> Int) async -> (files: [URL], missed: Int) {
     var files: [URL] = []
     var heard = 0
     for await url in results {
@@ -55,15 +76,10 @@ enum DropReader {
       if let url {
         files.append(url)
       }
-      if heard == expected {
+      if heard >= promised() {
         break
       }
     }
-    patience.cancel()
-    guard !files.isEmpty else {
-      try? FileManager.default.removeItem(at: folder)
-      return nil
-    }
-    return (files, folder)
+    return (files, max(0, promised() - files.count))
   }
 }

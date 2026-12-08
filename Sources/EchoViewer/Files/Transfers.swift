@@ -394,6 +394,7 @@ public actor Transfers {
     let walk = FileWalk(drop.files, source: source)
     shown.name = walk.roots.first ?? shown.name
     shown.linksLeftOut = walk.linksLeftOut
+    shown.missed = drop.missed
     shown.bytes = walk.bytes
     if let unreadable = walk.unreadable {
       shown.name = unreadable

@@ -199,7 +199,7 @@ final class VisitFiles {
         return
       }
       self.transfers.add(
-        FileDrop(files: received.files, x: x, y: y) {
+        FileDrop(files: received.files, x: x, y: y, missed: received.missed) {
           try? FileManager.default.removeItem(at: received.folder)
         }
       )

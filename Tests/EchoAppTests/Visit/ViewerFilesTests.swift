@@ -104,6 +104,19 @@ struct ViewerFilesTests {
     #expect(ViewerPresenter.transfer(handed, to: "work", control: .allowed).cancel == nil)
   }
 
+  @Test("the end says what an app never handed over wasn't sent, beside links left out")
+  func missedSaid() {
+    let report = TransferReport(
+      name: "a.jpg",
+      count: 3,
+      stage: .ended(.landed(FileLanding(outcome: .saved, name: "a.jpg"))),
+      linksLeftOut: 3,
+      missed: 1
+    )
+    let card = ViewerPresenter.transfer(report, to: "work", control: .allowed)
+    #expect(card.detail == ViewerWords.missed(1) + " " + ViewerWords.linksLeftOut(3))
+  }
+
   @Test("the end says dropped, saved in that folder, or shown in Finder with what to do, never Downloads")
   func endings() {
     func ended(_ outcome: FileOutcome, count: Int = 1, links: Int = 0) -> CornerCardState {
