@@ -17,8 +17,8 @@ public struct FetchReport: Equatable, Sendable {
     /// A picture came whole, but something was copied here meanwhile, so it was left off the clipboard, as a picture
     /// has nowhere else to go.
     case leftOffClipboard
-    /// Dragged out of the picture, and put where the drop asked, in the folder of this name.
-    case placed(in: String)
+    /// Dragged out of the picture, and put where the drop asked, all of it or some.
+    case placed(DragPlacement)
     /// Over.
     case ended(FileEnd)
 

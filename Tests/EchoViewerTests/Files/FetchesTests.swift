@@ -140,10 +140,11 @@ struct FetchesTests {
     let item = try #require(DragItem(.file, named: "report.pdf"))
     let drag = try #require(DragOffered(id: 2, items: [item]))
     let delivered = Recorder<[URL]>()
+    let placement = try #require(DragPlacement(folder: "Projects", first: "report.pdf", placed: 1, asked: 1))
     let delivery = DragDelivery(
       deliver: { urls in
         delivered.record(urls)
-        return "Projects"
+        return placement
       },
       failed: { Issue.record("a placed drag's promises failed") }
     )
@@ -153,7 +154,31 @@ struct FetchesTests {
     #expect(end == .landed(FileLanding(outcome: .saved, name: "report.pdf")))
     #expect(delivered.all == [[URL(filePath: "/in/report.pdf")]])
     #expect(fake.events.all.isEmpty)
-    await eventually { reports.last??.stage == .placed(in: "Projects") }
+    await eventually { reports.last??.stage == .placed(placement) }
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
+  @Test("a drag placed only in part tells the other Mac it wasn't saved, and says how much was placed")
+  func dragPlacedInPart() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let fake = FakeBringing()
+    let reports = Recorder<FetchReport?>()
+    let fetches = Fetches(bringing: fake.bringing, pause: ManualClock.never, elapsed: { .zero }, report: reports.record)
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let session = fetches.begin()
+    let serving = Task { await fetches.serve(viewer, as: session) }
+    let items = [try #require(DragItem(.file, named: "report.pdf")), try #require(DragItem(.file, named: "movie.mov"))]
+    let drag = try #require(DragOffered(id: 2, items: items))
+    let placement = try #require(DragPlacement(folder: "Projects", first: "report.pdf", placed: 1, asked: 2))
+    let delivery = DragDelivery(deliver: { _ in placement }, failed: {})
+    fetches.fetch(drag: drag, from: session, delivery: delivery)
+    let urls = [URL(filePath: "/d/report.pdf"), URL(filePath: "/d/movie.mov")]
+    let end = try await Self.send(drag: drag, urls, on: try #require(await streams.next()))
+    #expect(end == .failed(.couldntWrite))
+    await eventually { reports.last??.stage == .placed(placement) }
     close()
     serving.cancel()
     await serving.value

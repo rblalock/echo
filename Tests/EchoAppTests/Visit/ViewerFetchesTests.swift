@@ -47,9 +47,20 @@ struct ViewerFetchesTests {
     let offer = try #require(FileOffer(purpose: .dragged, items: 1, bytes: 100, name: "a.mov"))
     let counting = Self.card(FetchReport(drag, counted: offer, stage: .getting(taken: 40, of: 100)))
     #expect(counting.percent == CornerCardWords.percent(40))
-    let placed = Self.card(FetchReport(drag, counted: offer, stage: .placed(in: "Projects")))
+    let placement = try #require(DragPlacement(folder: "Projects", first: "a.mov", placed: 1, asked: 1))
+    let placed = Self.card(FetchReport(drag, counted: offer, stage: .placed(placement)))
     #expect(placed.line == ViewerWords.placed("a.mov", items: 1, in: "Projects"))
     #expect(placed.mark == .done)
+  }
+
+  @Test("a drag placed only in part says how many of the items asked for went, as a problem")
+  func draggedInPart() throws {
+    let items = [try #require(DragItem(.file, named: "a.mov")), try #require(DragItem(.file, named: "b.mov"))]
+    let drag = try #require(DragOffered(id: 2, items: items))
+    let placement = try #require(DragPlacement(folder: "Projects", first: "a.mov", placed: 1, asked: 2))
+    let card = Self.card(FetchReport(drag, counted: nil, stage: .placed(placement)))
+    #expect(card.line == ViewerWords.placedSome(1, of: 2, in: "Projects"))
+    #expect(card.mark == .problem)
   }
 
   @Test("an offer over the limit shows its size and Bring, with Cancel to put it away")

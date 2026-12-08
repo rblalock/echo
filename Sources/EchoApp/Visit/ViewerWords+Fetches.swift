@@ -66,6 +66,18 @@ extension ViewerWords {
       )
   }
 
+  static func placedSome(_ placed: Int, of asked: Int, in folder: String) -> String {
+    placed == 1
+      ? String(
+        localized: "1 of \(asked) items is in \(folder).",
+        comment: "Viewer: only one of the files dragged out of the picture could be put where they were dropped"
+      )
+      : String(
+        localized: "\(placed) of \(asked) items are in \(folder).",
+        comment: "Viewer: only some of the files dragged out of the picture could be put where they were dropped"
+      )
+  }
+
   static func copiedFrom(_ name: String) -> String {
     String(
       localized: "Copied from \(name). Press ⌘V to paste.",

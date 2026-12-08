@@ -62,7 +62,7 @@ nonisolated final class PromisedFiles: NSObject, NSFilePromiseProviderDelegate, 
         start(DragDelivery(deliver: { self.deliver($0) }, failed: { self.fail() }))
       }
     case .keep(let item):
-      completionHandler(Self.move(item, to: url) ? nil : CocoaError(.fileWriteFileExists))
+      completionHandler(Self.move(item, to: url))
     case .fail:
       completionHandler(CocoaError(.fileWriteUnknown))
     }
@@ -72,21 +72,29 @@ nonisolated final class PromisedFiles: NSObject, NSFilePromiseProviderDelegate, 
     queue
   }
 
-  // What came, whole: each promise asked for is kept now, and one asked for later as it is asked. The name of the
-  // folder the first went to, or nil when none could go where it was asked.
-  private func deliver(_ arrived: [URL]) -> String? {
-    var placed: URL?
-    for promise in keeping.withLock({ $0.arrive(arrived) }) {
-      let moved = promise.item.map { Self.move($0, to: promise.place) } ?? false
-      if moved, placed == nil {
-        placed = promise.place
+  // What came, whole: each promise asked for is kept now, and one asked for later as it is asked. What was placed of
+  // those asked for, or nil when none could go where it was asked.
+  private func deliver(_ arrived: [URL]) -> DragPlacement? {
+    let promises = keeping.withLock { $0.arrive(arrived) }
+    var placed: [URL] = []
+    for promise in promises {
+      let failure = promise.item.map { Self.move($0, to: promise.place) } ?? CocoaError(.fileWriteUnknown)
+      if failure == nil {
+        placed.append(promise.place)
       }
-      promise.handler(moved ? nil : CocoaError(.fileWriteFileExists))
+      promise.handler(failure)
     }
-    guard let folder = placed?.deletingLastPathComponent() else {
+    guard let first = placed.first else {
       return nil
     }
-    return FileManager.default.displayName(atPath: folder.path(percentEncoded: false))
+    let folder = first.deletingLastPathComponent()
+      .path(percentEncoded: false)
+    return DragPlacement(
+      folder: FileManager.default.displayName(atPath: folder),
+      first: first.lastPathComponent,
+      placed: placed.count,
+      asked: promises.count
+    )
   }
 
   // The fetch ended without what came: every promise asked for fails, now or as it is asked.
@@ -103,8 +111,13 @@ nonisolated final class PromisedFiles: NSObject, NSFilePromiseProviderDelegate, 
     return index
   }
 
-  // Moves an item whole to where a place asked, never over anything there.
-  private static func move(_ item: URL, to place: URL) -> Bool {
-    (try? FileManager.default.moveItem(at: item, to: place)) != nil
+  // Moves an item whole to where a place asked, never over anything there: why it couldn't, or nil once it went.
+  private static func move(_ item: URL, to place: URL) -> (any Error)? {
+    do {
+      try FileManager.default.moveItem(at: item, to: place)
+      return nil
+    } catch {
+      return error
+    }
   }
 }

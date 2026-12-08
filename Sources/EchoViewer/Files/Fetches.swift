@@ -753,8 +753,9 @@ public actor Fetches {
     return .ended(.landed(landing))
   }
 
-  // A drag's items whole: each moved to the place the drop gave its promise, and the other Mac told it was saved. What
-  // came must be the items offered, by name and in order, or nothing of it is placed.
+  // A drag's items whole: each moved to the place the drop gave its promise, and the other Mac told it was saved, or
+  // that it wasn't when any item asked for couldn't go there. What came must be the items offered, by name and in
+  // order, or nothing of it is placed.
   private func place(
     _ files: [URL],
     roots: [String],
@@ -766,12 +767,14 @@ public actor Fetches {
       try? await stream.send(.failed(.badEntry))
       return .ended(.failed(.badEntry))
     }
-    guard let folder = await delivery.deliver(files) else {
+    guard let placement = await delivery.deliver(files) else {
       try? await stream.send(.failed(.couldntWrite))
       return .ended(.failed(.couldntWrite))
     }
-    try? await stream.send(.landed(FileLanding(outcome: .saved, name: roots.first ?? "")))
-    return .placed(in: folder)
+    let told: FileMessage =
+      placement.isWhole ? .landed(FileLanding(outcome: .saved, name: placement.first)) : .failed(.couldntWrite)
+    try? await stream.send(told)
+    return .placed(placement)
   }
 
   // A picture whole: on the clipboard as the PNG it must be, unless something was copied here since, when it has

@@ -39,8 +39,12 @@ extension ViewerPresenter {
       return going(line, taken, of: total, cancel: ViewerWords.cancelTransfer)
     case .paused(let taken, let total):
       return going(ViewerWords.waitingForConnection, taken, of: total, cancel: ViewerWords.cancelTransfer)
-    case .placed(let folder):
-      return CornerCardState(line: ViewerWords.placed(report.name, items: report.items, in: folder), mark: .done)
+    case .placed(let placement) where placement.isWhole:
+      let line = ViewerWords.placed(placement.first, items: UInt32(placement.placed), in: placement.folder)
+      return CornerCardState(line: line, mark: .done)
+    case .placed(let placement):
+      let line = ViewerWords.placedSome(placement.placed, of: placement.asked, in: placement.folder)
+      return CornerCardState(line: line, mark: .problem)
     case .ended(let end):
       return ended(end, report, from: name, size: size, control: control)
     }
