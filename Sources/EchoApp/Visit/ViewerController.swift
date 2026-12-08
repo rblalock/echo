@@ -56,6 +56,7 @@ final class ViewerController {
   @ObservationIgnored private let preferences: Preferences
   @ObservationIgnored private let rule: ReconnectRule
   @ObservationIgnored private let arriving: () -> ArrivalFolder
+  @ObservationIgnored private let dial: ViewerSession.Dial
   @ObservationIgnored private let onChange: () -> Void
   @ObservationIgnored private let download: () -> Void
   @ObservationIgnored private let present: () -> Void
@@ -73,7 +74,7 @@ final class ViewerController {
   // Bumped by a click on the picture while watching, so Control bounces once.
   @ObservationIgnored private var pulse = 0
   @ObservationIgnored private var session: ViewerSession?
-  @ObservationIgnored private var input: ViewerInput?
+  @ObservationIgnored private(set) var input: ViewerInput?
   @ObservationIgnored private var task: Task<Void, Never>?
   @ObservationIgnored private var delay: Task<Void, Never>?
   @ObservationIgnored private var noting: Task<Void, Never>?
@@ -86,7 +87,7 @@ final class ViewerController {
   @ObservationIgnored private var connects = 0
   @ObservationIgnored private var renderer: PictureRenderer?
   // The visit's files: dropped, pasted and how each transfer goes.
-  @ObservationIgnored private var files: VisitFiles?
+  @ObservationIgnored private(set) var files: VisitFiles?
   // The visit just disconnected, for the moment its last copy may still arrive, if control was taken in it.
   @ObservationIgnored private var leaving: Int?
   // A visit says the control shortcut and routes keys by it, and names both Macs as the person named them, so a new
@@ -108,6 +109,7 @@ final class ViewerController {
   ///   - pane: The picture and what sits on it, which every visit uses in turn.
   ///   - rule: When a dropped link is tried again.
   ///   - arriving: A folder for one visit's brought files, where they arrive and are kept.
+  ///   - dial: How each link is reached: Echo's port at the Mac's address, unless a test says otherwise.
   ///   - present: Brings the main window forward, where a visit shows.
   ///   - download: Checks for the newer Echo in the main window, or opens the page it is downloaded from.
   ///   - onChange: Called after a visit moves on, so the paired Macs can be read again.
@@ -117,6 +119,7 @@ final class ViewerController {
     pane: PicturePane,
     rule: ReconnectRule = ReconnectRule(),
     arriving: @escaping () -> ArrivalFolder = { .refusing },
+    dial: @escaping ViewerSession.Dial = ViewerSession.dialDirectly,
     present: @escaping () -> Void,
     download: @escaping () -> Void,
     onChange: @escaping () -> Void
@@ -126,6 +129,7 @@ final class ViewerController {
     self.pane = pane
     self.rule = rule
     self.arriving = arriving
+    self.dial = dial
     self.present = present
     self.download = download
     self.onChange = onChange
@@ -168,35 +172,7 @@ final class ViewerController {
     visiting = address
     // A new visit starts from nothing of the last: watching, fitted and drawing.
     state = VisitState(showsStats: preferences.showStats)
-    let serial = visits
-    let bringing = Bringing(folder: arriving()) { [weak self] files, since in
-      await self?.place(files, since: since, from: serial) ?? false
-    }
-    let files = VisitFiles(
-      takesDrops: { [weak self] in self.map { ViewerPresenter.takesDrops($0.current) } ?? false },
-      bringing: bringing,
-      changed: { [weak self] in self?.redraw() }
-    )
-    files.covered = covered
-    files.isKey = isKey
-    self.files = files
-    connects += 1
-    let opened = connects
-    // Input reaches only the visit it was made for, so a late send from one left behind never reaches the next.
-    let input = ViewerInput(
-      pasting: { [transfers = files.transfers] in await VisitFiles.paste($0, on: transfers) },
-      send: { [weak self, fetches = files.fetches] message in
-        guard let self, self.connects == opened else {
-          return
-        }
-        if case .letGo = message {
-          fetches.letGo(since: self.input?.count ?? 0)
-        }
-        self.session?.send(message)
-      }
-    )
-    files.input = input
-    self.input = input
+    beginFiles(for: visits)
     pulse = 0
     present()
     renderer = PictureRenderer(layer: pane.metalLayer)
@@ -327,30 +303,8 @@ final class ViewerController {
     pane.endDrag()
     input?.input(.letGo(LetGo()))
     answer(false)
-    let task = task
     leaving = state.tookControl ? visit?.serial : nil
-    let left = leaving
-    let (fetches, folder) = (files?.fetches, files?.folder)
-    fetches?.leave()
-    drainingVisits += 1
-    // Unstructured: the old session ends a moment later, or once a copy that came by itself has come; a new visit
-    // doesn't wait for it.
-    Task { [weak self] in
-      try? await Task.sleep(for: Self.lastCopy)
-      await withTaskGroup(of: Void.self) { group in
-        group.addTask { await fetches?.settled() }
-        group.addTask { try? await Task.sleep(for: Self.lastFetch - Self.lastCopy) }
-        await group.next()
-        group.cancelAll()
-      }
-      task?.cancel()
-      await task?.value
-      folder?.clear()
-      self?.drainingVisits -= 1
-      if self?.leaving == left {
-        self?.leaving = nil
-      }
-    }
+    drain(files, session: task, left: leaving)
     self.task = nil
     delay?.cancel()
     noting?.cancel()
@@ -368,6 +322,73 @@ final class ViewerController {
     state = VisitState(showsStats: preferences.showStats)
     connection = .idle
     onChange()
+  }
+
+  // A visit's files, what it brings here and its input, made fresh for it, so a visit opened again or paired again
+  // never sends on a closed queue, and what one brings lands only while it is the visit shown. Input reaches only the
+  // files it was made with, so a late send from one left behind never reaches the next.
+  private func beginFiles(for serial: Int) {
+    let bringing = Bringing(folder: arriving()) { [weak self] files, since in
+      await self?.place(files, since: since, from: serial) ?? false
+    }
+    let files = VisitFiles(
+      takesDrops: { [weak self] in self.map { ViewerPresenter.takesDrops($0.current) } ?? false },
+      bringing: bringing,
+      changed: { [weak self] in self?.redraw() }
+    )
+    files.covered = covered
+    files.isKey = isKey
+    self.files = files
+    connects += 1
+    let opened = connects
+    let input = ViewerInput(
+      pasting: { [transfers = files.transfers] in await VisitFiles.paste($0, on: transfers) },
+      send: { [weak self, fetches = files.fetches] message in
+        guard let self, self.connects == opened else {
+          return
+        }
+        if case .letGo = message {
+          fetches.letGo(since: self.input?.count ?? 0)
+        }
+        self.session?.send(message)
+      }
+    )
+    files.input = input
+    self.input = input
+  }
+
+  // The ended visit's files give way to fresh ones as it is opened again, its brought files kept until its last fetch
+  // is done, as when a visit is left.
+  private func renewFiles(for serial: Int) {
+    files?.end()
+    drain(files, session: nil, left: nil)
+    beginFiles(for: serial)
+  }
+
+  // Lets the files of a visit left go once a copy that came by itself as it was left has come, then its session, then
+  // what it brought, so a late copy still lands.
+  private func drain(_ files: VisitFiles?, session task: Task<Void, Never>?, left: Int?) {
+    let (fetches, folder) = (files?.fetches, files?.folder)
+    fetches?.leave()
+    drainingVisits += 1
+    // Unstructured: the old session ends a moment later, or once a copy that came by itself has come; a new visit
+    // doesn't wait for it.
+    Task { [weak self] in
+      try? await Task.sleep(for: Self.lastCopy)
+      await withTaskGroup(of: Void.self) { group in
+        group.addTask { await fetches?.settled() }
+        group.addTask { try? await Task.sleep(for: Self.lastFetch - Self.lastCopy) }
+        await group.next()
+        group.cancelAll()
+      }
+      task?.cancel()
+      await task?.value
+      folder?.clear()
+      self?.drainingVisits -= 1
+      if let left, self?.leaving == left {
+        self?.leaving = nil
+      }
+    }
   }
 
   // A visit shows on the pane through a gate of its own, so no session still winding down draws there later.
@@ -429,6 +450,7 @@ final class ViewerController {
       }
       state.again()
       visiting = visit?.address
+      renewFiles(for: visit?.serial ?? visits)
       beginPane()
       redraw()
       start()
@@ -491,6 +513,7 @@ final class ViewerController {
     self.visit = Visit(serial: visits, address: visit.address, name: visit.name, key: nil)
     visiting = visit.address
     state.again()
+    renewFiles(for: visits)
     beginPane()
     redraw()
     start()
@@ -674,18 +697,17 @@ final class ViewerController {
     onChange()
   }
 
-  // How each link is reached: directly, or in a debug build through the relay if one is named, each link open to the
-  // Debug menu's hold.
+  // How each link is reached: as the controller was made to, or in a debug build through the relay if one is named,
+  // each link open to the Debug menu's hold.
   private var dialling: ViewerSession.Dial {
     #if DEBUG
       return {
-        [fault, dial = relay?.dial ?? ViewerSession.dialDirectly] address, name, identity, key, limit
-          async throws(LinkError) in
+        [fault, dial = relay?.dial ?? dial] address, name, identity, key, limit async throws(LinkError) in
         try await dial(address, name, identity, key, limit)
           .held(by: fault)
       }
     #else
-      return ViewerSession.dialDirectly
+      return dial
     #endif
   }
 
