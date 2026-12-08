@@ -379,10 +379,11 @@ public actor HostService {
         for await _ in previous.done {}
       }
     }
-    // Ended from here while it waited: it never starts.
+    // Ended from here while it waited: it never starts, and ends as a session that ran does, so Stop and updates go on.
     guard ending[number] == nil else {
       await posting.finish()
       await HostSession.sayGoodbye(on: link, pause: pause)
+      over(number)
       return
     }
     let (taken, unfit) = warm.take(for: link.peer, showingPointer: showingPointer)
@@ -427,6 +428,11 @@ public actor HostService {
     } catch {
       Log.sharing.notice("A session ended: \(String(describing: error), privacy: .public)")
     }
+    over(number)
+  }
+
+  // A session over, however it ended: no longer the one running, unless a newer one took its place.
+  private func over(_ number: Int) {
     if let since = ending.removeValue(forKey: number) {
       let took = (elapsed() - since) / .milliseconds(1)
       Log.sharing.notice("A session ended here finished \(Int(took), privacy: .public) ms after")

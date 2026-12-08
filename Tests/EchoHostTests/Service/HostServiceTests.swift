@@ -379,6 +379,24 @@ struct HostServiceTests {
 
   @Test("Stop clicked while the same viewer's new session waits for the old one to let go ends the new one too")
   func stopDuringHandover() async throws {
+    let (_, told, screen, states) = try await stoppedDuringHandover()
+    #expect(told)
+    #expect(screen.starts.withLock { $0 } == 0)
+    #expect(states.last?.viewer == nil)
+  }
+
+  @Test(
+    "after Stop during a handover nothing is left running, so turning sharing off still returns",
+    .timeLimit(.minutes(1))
+  )
+  func stopAfterHandoverStop() async throws {
+    let (service, _, _, _) = try await stoppedDuringHandover()
+    await service.stop()
+  }
+
+  // The same viewer's new session waits for the old one to let go, and Stop is clicked meanwhile; both sessions are
+  // over when it returns. Gives the service, whether the viewer was told the session ended, the screen and the states.
+  private func stoppedDuringHandover() async throws -> (HostService, Bool, FakeScreen, Recorder<HostState>) {
     let hands = FakeHands(holdsFinish: true)
     let screen = FakeScreen()
     let (service, store, _, states) = try make(hands: hands, screen: screen)
@@ -409,9 +427,7 @@ struct HostServiceTests {
     await servedNewer
     older.close()
     await servedOlder
-    #expect(told)
-    #expect(screen.starts.withLock { $0 } == 0)
-    #expect(states.last?.viewer == nil)
+    return (service, told, screen, states)
   }
 
   @Test("turning sharing off stops a picture kept for a viewer that may yet come back")
