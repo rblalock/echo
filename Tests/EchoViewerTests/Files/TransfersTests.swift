@@ -70,6 +70,27 @@ struct TransfersTests {
     await serving.value
   }
 
+  @Test("a file that can't be read once offered is named by what was dropped that holds it, not by the first")
+  func unreadableNamed() async throws {
+    let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)
+    let tree = Self.tree()
+    let reports = Recorder<TransferReport>()
+    let transfers = Transfers(source: tree.source, pause: { _ in }, report: { reports.record($0) })
+    var streams = host.fileStreams()
+      .makeAsyncIterator()
+    let serving = Task { await transfers.serve(viewer) }
+    transfers.add(FileDrop(files: [URL(filePath: "/d/a.txt"), URL(filePath: "/d/b.txt")], x: 1, y: 2))
+    let stream = try #require(await streams.next())
+    // Emptied after it was offered, so its byte can't be read.
+    tree.put(.file(Data(), runs: false), at: "/d/b.txt")
+    _ = try await Self.land(stream)
+    await eventually { reports.all.contains { $0.stage == .ended(.failed(.couldntRead)) } }
+    #expect(reports.all.last { $0.stage == .ended(.failed(.couldntRead)) }?.name == "b.txt")
+    close()
+    serving.cancel()
+    await serving.value
+  }
+
   @Test("a drop missing items an app never handed over says so as it ends")
   func missedReported() async throws {
     let (viewer, host, close) = Link.memoryPair(viewer: keys.viewer, host: keys.host)

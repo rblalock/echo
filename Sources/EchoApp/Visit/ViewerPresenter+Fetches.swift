@@ -71,7 +71,7 @@ extension ViewerPresenter {
     case .refused(let refusal):
       return problem(refused(refusal, report, from: name, size: size, control: control))
     case .failed(let failure):
-      return problem(failed(failure, file: file, from: name))
+      return problem(failed(failure, file: file, of: report.items, from: name))
     case .cut, .dropped:
       return problem(ViewerWords.droppedNotBrought(file))
     case .notOpened:
@@ -101,9 +101,11 @@ extension ViewerPresenter {
     }
   }
 
-  private static func failed(_ failure: FileFailure, file: String, from name: String) -> String {
+  // The other Mac says only that a read failed, not which item: one of many is named as one of them.
+  private static func failed(_ failure: FileFailure, file: String, of items: UInt32, from name: String) -> String {
     switch failure {
     case .cancelled: ViewerWords.fetchCancelled
+    case .couldntRead where items > 1: ViewerWords.couldntReadOneThere(name)
     case .couldntRead: ViewerWords.couldntReadThere(name, file)
     case .couldntWrite, .noRoom: ViewerWords.couldntSave(file)
     case .badEntry: ViewerWords.notBrought(file, name)

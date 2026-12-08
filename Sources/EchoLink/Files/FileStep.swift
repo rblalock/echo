@@ -17,9 +17,9 @@ enum FileStep: Sendable, Equatable {
   case plain([Part], size: Int)
   /// A block's header and its packed bytes, and how many bytes of files it holds.
   case packed(FileBlock, Data, files: Int)
-  /// A file couldn't be read, or ended before its size: the transfer fails here, after the steps handed on before; the
-  /// block being filled is dropped, as nothing of a failed transfer is kept.
-  case unreadable
+  /// A file couldn't be read, or ended before its size, in what was dropped of this name: the transfer fails here,
+  /// after the steps handed on before; the block being filled is dropped, as nothing of a failed transfer is kept.
+  case unreadable(root: String?)
 
   /// The bytes it holds, which the way ahead bounds.
   var size: Int {

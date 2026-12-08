@@ -90,6 +90,7 @@ public enum FileSending {
   ///   - cancelling: Handed the call that cancels this transfer; a cancel after done changes nothing.
   ///   - lingering: Waits as long as the receiver is given to end its direction once the transfer is over.
   ///   - progress: Told the bytes of files handed to the link so far; the pace is told the bytes on the wire.
+  ///   - unreadable: Told the name of what was dropped that holds a file that couldn't be read, as the transfer fails.
   /// - Returns: How it ended.
   public static func send(
     _ walk: FileWalk,
@@ -99,7 +100,8 @@ public enum FileSending {
     pace: Pace,
     cancelling: (@escaping @Sendable () -> Void) -> Void,
     lingering: @escaping @Sendable () async -> Void,
-    progress: @escaping @Sendable (_ handed: UInt64) -> Void
+    progress: @escaping @Sendable (_ handed: UInt64) -> Void,
+    unreadable: @escaping @Sendable (_ root: String) -> Void = { _ in }
   ) async -> FileEnd {
     do {
       try await stream.send(.offer(offer))
@@ -127,7 +129,8 @@ public enum FileSending {
       pace: pace,
       cancelling: cancelling,
       lingering: lingering,
-      progress: progress
+      progress: progress,
+      unreadable: unreadable
     )
   }
 
@@ -145,6 +148,7 @@ public enum FileSending {
   ///   - cancelling: Handed the call that cancels this transfer; a cancel after done changes nothing.
   ///   - lingering: Waits as long as the receiver is given to end its direction once the transfer is over.
   ///   - progress: Told the bytes of files the receiver holds or was handed so far, from where it goes on.
+  ///   - unreadable: Told the name of what was dropped that holds a file that couldn't be read, as the transfer fails.
   /// - Returns: How it ended: landed too when it had before the link went, and refused when the receiver holds nothing
   ///   of it or won't take it now.
   public static func resume(
@@ -155,7 +159,8 @@ public enum FileSending {
     pace: Pace,
     cancelling: (@escaping @Sendable () -> Void) -> Void,
     lingering: @escaping @Sendable () async -> Void,
-    progress: @escaping @Sendable (_ handed: UInt64) -> Void
+    progress: @escaping @Sendable (_ handed: UInt64) -> Void,
+    unreadable: @escaping @Sendable (_ root: String) -> Void = { _ in }
   ) async -> FileEnd {
     let start: FileMaking.Start
     do {
@@ -187,7 +192,8 @@ public enum FileSending {
       pace: pace,
       cancelling: cancelling,
       lingering: lingering,
-      progress: progress
+      progress: progress,
+      unreadable: unreadable
     )
   }
 
@@ -201,7 +207,8 @@ public enum FileSending {
     pace: Pace,
     cancelling: (@escaping @Sendable () -> Void) -> Void,
     lingering: @escaping @Sendable () async -> Void,
-    progress: @escaping @Sendable (_ handed: UInt64) -> Void
+    progress: @escaping @Sendable (_ handed: UInt64) -> Void,
+    unreadable: @escaping @Sendable (_ root: String) -> Void
   ) async -> FileEnd {
     let (heard, hear) = AsyncStream<Heard>.makeStream()
     cancelling { hear.yield(.cancelled) }
@@ -227,7 +234,13 @@ public enum FileSending {
         return .made
       }
       group.addTask {
-        var sender = Sender(stream: stream, heard: heard.makeAsyncIterator(), pace: pace, progress: progress)
+        var sender = Sender(
+          stream: stream,
+          heard: heard.makeAsyncIterator(),
+          pace: pace,
+          progress: progress,
+          unreadable: unreadable
+        )
         let end = await sender.send(ahead.taker())
         ahead.close()
         Log.files.notice("Files timed, sending \(sender.times.sending, privacy: .public)")
@@ -273,6 +286,7 @@ public enum FileSending {
     var heard: AsyncStream<Heard>.Iterator
     let pace: Pace
     let progress: @Sendable (UInt64) -> Void
+    let unreadable: @Sendable (String) -> Void
     var credit = SideCredit()
     // When the next piece is due by the pace.
     var due: ContinuousClock.Instant?
@@ -283,12 +297,14 @@ public enum FileSending {
       stream: SideStream<FileMessage>,
       heard: AsyncStream<Heard>.Iterator,
       pace: Pace,
-      progress: @escaping @Sendable (UInt64) -> Void
+      progress: @escaping @Sendable (UInt64) -> Void,
+      unreadable: @escaping @Sendable (String) -> Void
     ) {
       self.stream = stream
       self.heard = heard
       self.pace = pace
       self.progress = progress
+      self.unreadable = unreadable
     }
 
     mutating func send(_ taker: FileAhead.Taker) async -> FileEnd {
@@ -349,7 +365,10 @@ public enum FileSending {
         let before = handed
         let handing: (Int) -> UInt64 = { before + UInt64(files) * UInt64($0) / UInt64(block.packed) }
         return await cut(bytes, packed: true, handing: handing)
-      case .unreadable:
+      case .unreadable(let root):
+        if let root {
+          unreadable(root)
+        }
         return await fail(.couldntRead, on: stream)
       }
     }

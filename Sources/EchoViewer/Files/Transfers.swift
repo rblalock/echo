@@ -418,7 +418,7 @@ public actor Transfers {
     else {
       return (.failed(.couldntRead), nil)
     }
-    let end = await send(walk, &shown, on: link) { stream, pace, cancelling, lingering, progress in
+    let end = await send(walk, &shown, on: link) { stream, pace, cancelling, lingering, progress, unreadable in
       await FileSending.send(
         walk,
         as: offer,
@@ -427,7 +427,8 @@ public actor Transfers {
         pace: pace,
         cancelling: cancelling,
         lingering: lingering,
-        progress: progress
+        progress: progress,
+        unreadable: unreadable
       )
     }
     return (end, (walk, offer, source))
@@ -440,7 +441,7 @@ public actor Transfers {
     on link: Link
   ) async -> FileEnd {
     let message = FileResume(offer: cut.offer)
-    return await send(cut.walk, &shown, on: link) { stream, pace, cancelling, lingering, progress in
+    return await send(cut.walk, &shown, on: link) { stream, pace, cancelling, lingering, progress, unreadable in
       do {
         try await stream.send(.resume(message))
       } catch {
@@ -454,7 +455,8 @@ public actor Transfers {
         pace: pace,
         cancelling: cancelling,
         lingering: lingering,
-        progress: progress
+        progress: progress,
+        unreadable: unreadable
       )
     }
   }
@@ -469,7 +471,8 @@ public actor Transfers {
       _ pace: FileSending.Pace,
       _ cancelling: (@escaping @Sendable () -> Void) -> Void,
       _ lingering: @escaping @Sendable () async -> Void,
-      _ progress: @escaping @Sendable (UInt64) -> Void
+      _ progress: @escaping @Sendable (UInt64) -> Void,
+      _ unreadable: @escaping @Sendable (String) -> Void
     ) async -> FileEnd
   ) async -> FileEnd {
     let stream: SideStream<FileMessage>
@@ -487,6 +490,7 @@ public actor Transfers {
       }
     update(&shown, .sending(sent: before, of: walk.bytes))
     let pause = pause
+    let unreadableRoot = Mutex<String?>(nil)
     let end = await sending(
       stream,
       pacing.begin(pause: pause, cancelled: { [weak self] in self?.isCancelled ?? true }),
@@ -495,8 +499,13 @@ public actor Transfers {
         self?.over()
         try? await pause(Self.lingering)
       },
-      { [weak self] sent in self?.sent(sent, of: walk.bytes) }
+      { [weak self] sent in self?.sent(sent, of: walk.bytes) },
+      { root in unreadableRoot.withLock { $0 = root } }
     )
+    // A file that couldn't be read is named by what was dropped that holds it, not by the first dropped.
+    if let root = unreadableRoot.withLock({ $0 }) {
+      shown.name = root
+    }
     let (over, handed) = queue.withLock { ($0.over ?? .now, $0.handed) }
     await stream.end()
     pacing.ended(end, handed: handed, of: walk.bytes, over: over)

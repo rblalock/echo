@@ -134,6 +134,13 @@ extension ViewerWords {
     )
   }
 
+  static func couldntReadOneThere(_ name: String) -> String {
+    String(
+      localized: "\(name) couldn't read one of the files.",
+      comment: "Viewer: the other Mac couldn't read one of several files copied there"
+    )
+  }
+
   static func couldntSave(_ file: String) -> String {
     String(
       localized: "This Mac couldn't save \(file). Nothing was kept.",

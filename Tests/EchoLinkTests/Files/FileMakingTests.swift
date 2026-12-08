@@ -142,7 +142,7 @@ struct FileMakingTests {
     let stopped = await Self.steps(["/d"], from: shrank) {
       shrank.put(.file(start.prefix(1_000), runs: false), at: "/d/a")
     }
-    #expect(stopped == [.unreadable])
+    #expect(stopped == [.unreadable(root: "d")])
     let grew = FileTree(["/d": .folder, "/d/a": .file(start, runs: false)])
     let steps = await Self.steps(["/d/a"], from: grew) {
       grew.put(.file(start + start, runs: false), at: "/d/a")

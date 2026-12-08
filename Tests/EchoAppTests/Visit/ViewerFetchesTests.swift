@@ -63,6 +63,13 @@ struct ViewerFetchesTests {
     #expect(card.mark == .problem)
   }
 
+  @Test("a read that failed there among several files names none of them, as the other Mac says only that one failed")
+  func couldntReadOneOfMany() throws {
+    let offered = try #require(FilesOffered(id: 1, purpose: .pastedFiles, items: 3, bytes: 300, name: "a.mov"))
+    let card = Self.card(FetchReport(offered, stage: .ended(.failed(.couldntRead))))
+    #expect(card.line == ViewerWords.couldntReadOneThere("work"))
+  }
+
   @Test("an offer over the limit shows its size and Bring, with Cancel to put it away")
   func asking() throws {
     let card = Self.card(try Self.report(.asking))

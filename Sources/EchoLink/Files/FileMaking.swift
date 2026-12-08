@@ -107,7 +107,7 @@ struct FileMaking {
     defer { resumed?.file.close() }
     if let start {
       guard let (step, file) = goOn(from: start) else {
-        _ = await maker.hand(.unreadable)
+        _ = await maker.hand(.unreadable(root: root(of: start.item)))
         return tally
       }
       resumed = file
@@ -124,7 +124,7 @@ struct FileMaking {
       }
       let opened = resumed.take() ?? fresh(item)
       guard let (file, offset) = opened else {
-        _ = await maker.hand(.unreadable)
+        _ = await maker.hand(.unreadable(root: item.entry.path.parts.first))
         return tally
       }
       defer { file.close() }
@@ -136,7 +136,7 @@ struct FileMaking {
         let room = FileBlock.longest - filled - Framing.headerSize
         let count = Int(min(UInt64(min(room, FileData.longest)), left))
         guard let piece = Self.read(count, from: file), let data = FileData(piece) else {
-          _ = await maker.hand(.unreadable)
+          _ = await maker.hand(.unreadable(root: item.entry.path.parts.first))
           return tally
         }
         left -= UInt64(count)
@@ -148,6 +148,11 @@ struct FileMaking {
     }
     _ = await flush(into: &maker)
     return tally
+  }
+
+  // The name of what was dropped that holds the item at `index`, if the walk has one there.
+  private func root(of index: Int) -> String? {
+    walk.items.indices.contains(index) ? walk.items[index].entry.path.parts.first : nil
   }
 
   // Where a transfer taken up goes on: the step that says so, with the bytes of files held before it, and the file the
