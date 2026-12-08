@@ -117,7 +117,8 @@ public struct LinkListener: Sendable {
       try await connection.inboundStreams { stream in
         // A stream whose lane byte never came, as a probe that hangs up at once leaves, is kept, as are those of a lane
         // this version doesn't know, which end that stream only, so a later viewer's extra lanes don't end the link.
-        guard let lane = try? Lane(byte: try await stream.receive(as: UInt8.self).content) else {
+        // Read as bytes: a stream that ends empty hands back none, which Network's typed receive traps on.
+        guard let byte = try? await stream.receive(exactly: 1).content.first, let lane = try? Lane(byte: byte) else {
           EndedConnections.keep(stream)
           return
         }
