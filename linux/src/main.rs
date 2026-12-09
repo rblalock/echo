@@ -8,6 +8,7 @@ mod render;
 mod session;
 mod tailscale;
 mod transport;
+mod unlock;
 mod wire;
 
 use crate::identity::{Identity, PairedStore, default_viewer_name};
@@ -72,10 +73,42 @@ enum Commands {
         /// Start without grabbing Wayland/Hyprland compositor shortcuts
         #[arg(long)]
         no_grab: bool,
+        /// If the Mac is locked (or at LoginWindow), unlock it over Apple Screen Sharing (VNC/ARD) first
+        #[arg(long)]
+        unlock: bool,
+        /// macOS username for --unlock (defaults to $USER or interactive prompt)
+        #[arg(long)]
+        user: Option<String>,
         /// Display name shown to the Mac during pairing/session (defaults to system hostname)
         #[arg(long)]
         name: Option<String>,
         /// Auto-confirm pairing code locally (you still must click Allow on the Mac)
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Unlock a locked Mac via Apple Screen Sharing (VNC/ARD port 5900), then open Echo
+    Unlock {
+        /// Target Mac name, DNS name, or IP address
+        target: String,
+        /// macOS username (defaults to interactive prompt with $USER)
+        #[arg(long)]
+        user: Option<String>,
+        /// Only unlock the Mac; do not open the Echo viewer window afterward
+        #[arg(long)]
+        no_connect: bool,
+        /// Skip the Echo lock-state check and force sending the unlock sequence over VNC/ARD
+        #[arg(long)]
+        force: bool,
+        /// Which Linux key acts as macOS Command when opening Echo
+        #[arg(long, value_enum, default_value = "super")]
+        cmd_key: CmdArg,
+        /// Start Echo without grabbing Wayland/Hyprland compositor shortcuts
+        #[arg(long)]
+        no_grab: bool,
+        /// Display name shown to the Mac during pairing/session (defaults to system hostname)
+        #[arg(long)]
+        name: Option<String>,
+        /// Auto-confirm pairing code locally
         #[arg(long)]
         yes: bool,
     },
@@ -106,9 +139,45 @@ fn main() -> Result<()> {
             target,
             cmd_key,
             no_grab,
+            unlock,
+            user,
             name,
             yes,
-        } => cmd_connect(&target, cmd_key.into(), !no_grab, name, yes),
+        } => {
+            if unlock {
+                cmd_unlock(
+                    &target,
+                    user.as_deref(),
+                    true,
+                    false,
+                    cmd_key.into(),
+                    !no_grab,
+                    name,
+                    yes,
+                )
+            } else {
+                cmd_connect(&target, cmd_key.into(), !no_grab, name, yes, false)
+            }
+        }
+        Commands::Unlock {
+            target,
+            user,
+            no_connect,
+            force,
+            cmd_key,
+            no_grab,
+            name,
+            yes,
+        } => cmd_unlock(
+            &target,
+            user.as_deref(),
+            !no_connect,
+            force,
+            cmd_key.into(),
+            !no_grab,
+            name,
+            yes,
+        ),
     }
 }
 
@@ -155,12 +224,135 @@ fn cmd_forget(target: &str) -> Result<()> {
     Ok(())
 }
 
+enum LockProbe {
+    Unlocked,
+    Locked,
+    Unreachable,
+}
+
+async fn probe_echo_lock_state(
+    dial_addr: &str,
+    identity: &Identity,
+    pinned_key: crate::identity::KeyHash,
+    viewer_name: &str,
+) -> LockProbe {
+    let Ok(mut link) =
+        EchoLink::dial(dial_addr, identity, Some(pinned_key), Duration::from_secs(3)).await
+    else {
+        return LockProbe::Unreachable;
+    };
+    let admit_res = link
+        .admit(viewer_name, true, |_, _| async { false })
+        .await;
+    if admit_res.is_err() {
+        link.connection.close(0u32.into(), b"probe");
+        return LockProbe::Unreachable;
+    }
+
+    // Echo's HostSession immediately sends Notice::Locked on connect if the Mac is locked;
+    // when unlocked, it sends Displays and no Notice::Locked.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(700);
+    let mut locked = false;
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            break;
+        }
+        match tokio::time::timeout(
+            deadline - now,
+            transport::recv_control(&mut link.control_rx, wire::Lane::Control.max_body_len()),
+        )
+        .await
+        {
+            Ok(Ok(wire::ControlMessage::Notice(wire::Notice::Locked))) => {
+                locked = true;
+                break;
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+    link.connection.close(0u32.into(), b"probe done");
+    if locked {
+        LockProbe::Locked
+    } else {
+        LockProbe::Unlocked
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_unlock(
+    target: &str,
+    user: Option<&str>,
+    then_connect: bool,
+    force: bool,
+    cmd_mode: CmdKeyMode,
+    grab_shortcuts: bool,
+    name_override: Option<String>,
+    auto_yes: bool,
+) -> Result<()> {
+    let viewer_name = name_override.clone().unwrap_or_else(default_viewer_name);
+    let identity = Identity::load_or_create(&viewer_name)?;
+    let store = PairedStore::load()?;
+    let (dial_addr, stable_addr) = tailscale::resolve_target(target);
+    let pinned_key = store
+        .key_for_address(&stable_addr)
+        .or_else(|| store.key_for_address(&dial_addr))
+        .or_else(|| store.key_for_address(target));
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("creating tokio runtime")?;
+
+    let mut need_unlock = true;
+    let mut wait_for_echo_startup = false;
+
+    if !force && let Some(key) = pinned_key {
+        info!("Checking whether {stable_addr} is locked before touching VNC...");
+        match rt.block_on(probe_echo_lock_state(&dial_addr, &identity, key, &viewer_name)) {
+            LockProbe::Unlocked => {
+                info!("{stable_addr} is already unlocked — skipping VNC unlock.");
+                need_unlock = false;
+            }
+            LockProbe::Locked => {
+                info!("{stable_addr} is locked — proceeding with Apple Screen Sharing (ARD) unlock.");
+            }
+            LockProbe::Unreachable => {
+                info!(
+                    "Echo is not reachable on {stable_addr}:7678 (Mac may be at LoginWindow) — proceeding with Apple Screen Sharing (ARD) unlock."
+                );
+                wait_for_echo_startup = true;
+            }
+        }
+    }
+
+    if need_unlock {
+        let (username, password) = unlock::prompt_credentials(&stable_addr, user)?;
+        rt.block_on(unlock::unlock_via_ard(&dial_addr, &username, password))?;
+    }
+
+    if then_connect {
+        cmd_connect(
+            target,
+            cmd_mode,
+            grab_shortcuts,
+            name_override,
+            auto_yes,
+            wait_for_echo_startup,
+        )
+    } else {
+        Ok(())
+    }
+}
+
 fn cmd_connect(
     target: &str,
     cmd_mode: CmdKeyMode,
     grab_shortcuts: bool,
     name_override: Option<String>,
     auto_yes: bool,
+    retry_for_startup: bool,
 ) -> Result<()> {
     let viewer_name = name_override.unwrap_or_else(default_viewer_name);
     let identity = Identity::load_or_create(&viewer_name)?;
@@ -185,7 +377,29 @@ fn cmd_connect(
         .context("creating tokio runtime")?;
 
     let (link, mac_name) = rt.block_on(async {
-        let mut link = EchoLink::dial(&dial_addr, &identity, pinned_key, Duration::from_secs(6)).await?;
+        let mut link = if retry_for_startup {
+            let mut last_err = None;
+            let mut connected = None;
+            for attempt in 1..=15 {
+                match EchoLink::dial(&dial_addr, &identity, pinned_key, Duration::from_secs(3)).await {
+                    Ok(l) => {
+                        connected = Some(l);
+                        break;
+                    }
+                    Err(e) => {
+                        last_err = Some(e);
+                        info!("Waiting for Echo to start on {stable_addr} (attempt {attempt}/15)...");
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                }
+            }
+            match connected {
+                Some(l) => l,
+                None => return Err(last_err.unwrap()),
+            }
+        } else {
+            EchoLink::dial(&dial_addr, &identity, pinned_key, Duration::from_secs(6)).await?
+        };
         let knows_mac = store.contains_key(link.peer_key);
 
         let mac_name = link

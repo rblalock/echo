@@ -46,12 +46,25 @@ echo-linux list
 # Connect (and pair on first run) using Tailscale short name, DNS name, or IP
 echo-linux connect <mac-name>
 
+# Unlock a locked Mac via Apple Screen Sharing (VNC/ARD port 5900), then open Echo
+# (Automatically checks Echo first and skips VNC if the Mac is already unlocked!)
+echo-linux unlock <mac-name>
+# or
+echo-linux connect <mac-name> --unlock
+
 # Start without grabbing Wayland/Hyprland shortcuts (optional: map Alt -> Command instead)
 echo-linux connect <mac-name> --no-grab --cmd-key alt
 
 # Forget a paired Mac locally
 echo-linux forget <mac-name>
 ```
+
+### Unlocking a Locked Mac (`unlock`)
+
+Echo intentionally blocks remote input on the macOS lock screen. `echo-linux unlock <mac>` solves this cleanly:
+1. First probes Echo over QUIC — if the Mac is already unlocked, it **skips VNC completely** (never prompts for your password and never risks typing it into an open app).
+2. If the Mac is locked (or at the LoginWindow after a reboot), it prompts for your macOS username and password (TTY echo disabled, never stored or logged, wiped from memory), authenticates over Apple Screen Sharing (**RFB 3.8 + ARD type 30**, port `5900`), unlocks the screen, disconnects VNC, and drops straight into your low-latency 4:4:4 Echo session.
+3. Requires **Screen Sharing** (or **Remote Management**) enabled in macOS *System Settings → General → Sharing*.
 
 ### Omarchy / Hyprland Tips
 
