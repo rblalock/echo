@@ -1,10 +1,64 @@
 //! GPU YCbCr 4:4:4 -> RGB renderer using wgpu (Vulkan) with exact BT.709 math matching PictureShader.swift.
 
 use crate::decode::DecodedPicture;
+use crate::overlay::RasterizedPill;
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
 use winit::window::Window;
+
+const OVERLAY_WGSL: &str = r#"
+struct OverlayUniforms {
+    rect_ndc: vec4<f32>, // x0, y0 (top-left NDC), x1, y1 (bottom-right NDC)
+    opacity: f32,
+    _pad0: f32,
+    _pad1: f32,
+    _pad2: f32,
+};
+
+@group(0) @binding(0) var tex_overlay: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var<uniform> ou: OverlayUniforms;
+
+struct OVsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn ovs_main(@builtin(vertex_index) idx: u32) -> OVsOut {
+    let x0 = ou.rect_ndc.x;
+    let y0 = ou.rect_ndc.y;
+    let x1 = ou.rect_ndc.z;
+    let y1 = ou.rect_ndc.w;
+    var pts = array<vec2<f32>, 6>(
+        vec2<f32>(x0, y0),
+        vec2<f32>(x1, y0),
+        vec2<f32>(x0, y1),
+        vec2<f32>(x1, y0),
+        vec2<f32>(x1, y1),
+        vec2<f32>(x0, y1),
+    );
+    var uvs = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(0.0, 1.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    var out: OVsOut;
+    out.pos = vec4<f32>(pts[idx], 0.0, 1.0);
+    out.uv = uvs[idx];
+    return out;
+}
+
+@fragment
+fn ofs_main(in: OVsOut) -> @location(0) vec4<f32> {
+    let c = textureSample(tex_overlay, samp, in.uv);
+    return vec4<f32>(c.rgb, c.a * ou.opacity);
+}
+"#;
 
 const SHADER_WGSL: &str = r#"
 struct Uniforms {
@@ -97,6 +151,25 @@ impl Uniforms {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct OverlayUniforms {
+    rect_ndc: [f32; 4],
+    opacity: f32,
+    _pad: [f32; 3],
+}
+
+impl OverlayUniforms {
+    fn as_bytes(&self) -> &[u8] {
+        unsafe {
+            std::slice::from_raw_parts(
+                (self as *const Self).cast::<u8>(),
+                std::mem::size_of::<Self>(),
+            )
+        }
+    }
+}
+
 /// Rect of the aspect-fitted picture inside the window surface (in physical pixels).
 #[derive(Debug, Clone, Copy)]
 pub struct PictureRect {
@@ -122,6 +195,13 @@ pub struct Renderer {
     pic_size: (u32, u32),
     uv_size: (u32, u32),
     full_range: bool,
+    overlay_pipeline: wgpu::RenderPipeline,
+    overlay_bgl: wgpu::BindGroupLayout,
+    overlay_uniform_buf: wgpu::Buffer,
+    overlay_tex: Option<wgpu::Texture>,
+    overlay_bg: Option<wgpu::BindGroup>,
+    overlay_tex_size: (u32, u32),
+    overlay_opacity: f32,
 }
 
 impl Renderer {
@@ -269,6 +349,73 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
+        let overlay_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("echo-overlay-shader"),
+            source: wgpu::ShaderSource::Wgsl(OVERLAY_WGSL.into()),
+        });
+        let overlay_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("echo-overlay-bgl"),
+            entries: &[
+                tex_entry(0),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let overlay_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("echo-overlay-pl"),
+            bind_group_layouts: &[&overlay_bgl],
+            push_constant_ranges: &[],
+        });
+        let overlay_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("echo-overlay-pipeline"),
+            layout: Some(&overlay_pl),
+            vertex: wgpu::VertexState {
+                module: &overlay_shader,
+                entry_point: Some("ovs_main"),
+                buffers: &[],
+                compilation_options: Default::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &overlay_shader,
+                entry_point: Some("ofs_main"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let overlay_uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("echo-overlay-uniforms"),
+            contents: OverlayUniforms {
+                rect_ndc: [0.0, 0.0, 0.0, 0.0],
+                opacity: 0.0,
+                _pad: [0.0; 3],
+            }
+            .as_bytes(),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
         Ok(Self {
             surface,
             device,
@@ -285,6 +432,13 @@ impl Renderer {
             pic_size: (0, 0),
             uv_size: (0, 0),
             full_range: false,
+            overlay_pipeline,
+            overlay_bgl,
+            overlay_uniform_buf,
+            overlay_tex: None,
+            overlay_bg: None,
+            overlay_tex_size: (0, 0),
+            overlay_opacity: 0.0,
         })
     }
 
@@ -409,6 +563,91 @@ impl Renderer {
             .write_buffer(&self.uniform_buf, 0, uniforms.as_bytes());
     }
 
+    pub fn upload_overlay(&mut self, pill: &RasterizedPill) {
+        if pill.width == 0 || pill.height == 0 {
+            return;
+        }
+        if self.overlay_tex_size != (pill.width, pill.height) || self.overlay_bg.is_none() {
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("echo-overlay-tex"),
+                size: wgpu::Extent3d {
+                    width: pill.width,
+                    height: pill.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("echo-overlay-bg"),
+                layout: &self.overlay_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.overlay_uniform_buf.as_entire_binding(),
+                    },
+                ],
+            });
+            self.overlay_tex = Some(tex);
+            self.overlay_bg = Some(bg);
+            self.overlay_tex_size = (pill.width, pill.height);
+        }
+        if let Some(tex) = &self.overlay_tex {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &pill.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(pill.width * 4),
+                    rows_per_image: Some(pill.height),
+                },
+                wgpu::Extent3d {
+                    width: pill.width,
+                    height: pill.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+
+    pub fn set_overlay_layout(&mut self, x: f32, y: f32, w: u32, h: u32, opacity: f32) {
+        self.overlay_opacity = opacity;
+        if opacity <= 0.001 || w == 0 || h == 0 {
+            return;
+        }
+        let sw = self.config.width.max(1) as f32;
+        let sh = self.config.height.max(1) as f32;
+        let x0 = (x / sw) * 2.0 - 1.0;
+        let x1 = ((x + w as f32) / sw) * 2.0 - 1.0;
+        let y0 = 1.0 - (y / sh) * 2.0;
+        let y1 = 1.0 - ((y + h as f32) / sh) * 2.0;
+        let u = OverlayUniforms {
+            rect_ndc: [x0, y0, x1, y1],
+            opacity,
+            _pad: [0.0; 3],
+        };
+        self.queue
+            .write_buffer(&self.overlay_uniform_buf, 0, u.as_bytes());
+    }
+
     pub fn draw(&mut self) -> Result<()> {
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
@@ -451,6 +690,14 @@ impl Renderer {
             if let Some(bg) = &self.bind_group {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, bg, &[]);
+                pass.draw(0..6, 0..1);
+            }
+
+            if self.overlay_opacity > 0.001
+                && let Some(obg) = &self.overlay_bg
+            {
+                pass.set_pipeline(&self.overlay_pipeline);
+                pass.set_bind_group(0, obg, &[]);
                 pass.draw(0..6, 0..1);
             }
         }

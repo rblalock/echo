@@ -6,6 +6,7 @@ description = "Native Linux viewer client for Echo (Mac screen sharing over Tail
 license = "MIT"
 
 [dependencies]
+ab_glyph = "0.2"
 aes = "0.8"
 anyhow = "1.0"
 bytes = "1.10"

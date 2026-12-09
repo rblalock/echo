@@ -6,6 +6,7 @@ mod inhibit;
 mod keymap;
 mod keyring;
 mod launcher;
+mod overlay;
 mod render;
 mod session;
 mod tailscale;
@@ -16,6 +17,7 @@ mod wire;
 use crate::identity::{Identity, PairedStore, default_viewer_name};
 use crate::inhibit::ShortcutInhibitor;
 use crate::keymap::{CmdKeyMode, is_cmd_v, modifier_bit_for_key, to_echo_modifiers, to_macos_keycode};
+use crate::overlay::{OverlayAction, OverlayView, TopOverlay};
 use crate::render::Renderer;
 use crate::session::{FrameSlot, SessionCommand, StatusInfo, UiEvent, spawn_session};
 use crate::transport::EchoLink;
@@ -33,7 +35,7 @@ use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, Window
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{ModifiersState, PhysicalKey};
 use winit::platform::wayland::WindowAttributesExtWayland;
-use winit::window::{Window, WindowAttributes, WindowId};
+use winit::window::{CursorIcon, Fullscreen, Window, WindowAttributes, WindowId};
 
 #[derive(Parser)]
 #[command(
@@ -620,6 +622,9 @@ fn cmd_connect(
         focused: true,
         last_status: None,
         last_title_update: Instant::now() - Duration::from_secs(10),
+        overlay: TopOverlay::new(),
+        show_detailed_stats: false,
+        pointer_in_overlay: false,
     };
 
     event_loop.run_app(&mut app)?;
@@ -649,9 +654,80 @@ struct ViewerApp {
     focused: bool,
     last_status: Option<StatusInfo>,
     last_title_update: Instant,
+    overlay: TopOverlay,
+    show_detailed_stats: bool,
+    pointer_in_overlay: bool,
 }
 
 impl ViewerApp {
+    fn sync_overlay_and_draw(&mut self) {
+        let Some(win) = &self.window else {
+            return;
+        };
+        let scale = win.scale_factor();
+        let is_fs = win.fullscreen().is_some();
+        let grab_supported = self.inhibitor.is_some();
+        let grab_active = self.inhibitor.as_ref().is_some_and(|i| i.is_active());
+        let view = OverlayView::from_state(
+            &self.mac_name,
+            self.last_status.as_ref(),
+            grab_active,
+            grab_supported,
+            is_fs,
+            self.cmd_mode,
+            self.show_detailed_stats,
+            scale,
+        );
+        if let Some(pill) = self.overlay.prepare_texture(&view)
+            && let Some(renderer) = &mut self.renderer
+        {
+            renderer.upload_overlay(&pill);
+        }
+        if let Some(renderer) = &mut self.renderer {
+            let (sw, _sh) = renderer.surface_size();
+            let (px, py) = self.overlay.pill_origin(sw, scale);
+            let (pw, ph) = self.overlay.pill_size();
+            renderer.set_overlay_layout(px, py, pw, ph, self.overlay.eased_opacity());
+            if let Err(e) = renderer.draw() {
+                warn!("render error: {e:#}");
+            }
+        }
+    }
+
+    fn update_control_flow(&self, event_loop: &ActiveEventLoop) {
+        if let Some(wake) = self.overlay.next_wake() {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        if let Some(win) = &self.window {
+            if win.fullscreen().is_some() {
+                win.set_fullscreen(None);
+            } else {
+                win.set_fullscreen(Some(Fullscreen::Borderless(None)));
+            }
+        }
+        self.overlay.flash_toast(Duration::from_millis(1800));
+        self.sync_overlay_and_draw();
+    }
+
+    fn toggle_cmd_key(&mut self) {
+        self.cmd_mode = match self.cmd_mode {
+            CmdKeyMode::Super => CmdKeyMode::Alt,
+            CmdKeyMode::Alt => CmdKeyMode::Super,
+        };
+        self.send_input(InputMessage::LetGo);
+        self.overlay.flash_toast(Duration::from_millis(1800));
+        self.last_title_update = Instant::now() - Duration::from_secs(10);
+        if let Some(status) = self.last_status.clone() {
+            self.update_title(&status);
+        }
+        self.sync_overlay_and_draw();
+    }
+
     fn sync_inhibitor(&mut self) {
         let want = self.grab_enabled && self.focused;
         if let Some(inh) = &mut self.inhibitor {
@@ -669,10 +745,12 @@ impl ViewerApp {
             "Wayland shortcut grab: {}",
             if self.grab_enabled { "ON (shortcuts -> Mac)" } else { "OFF (shortcuts -> Linux)" }
         );
+        self.overlay.flash_toast(Duration::from_millis(2000));
         self.last_title_update = Instant::now() - Duration::from_secs(10);
         if let Some(status) = self.last_status.clone() {
             self.update_title(&status);
         }
+        self.sync_overlay_and_draw();
     }
     fn normalized_pointer(&self) -> (u16, u16) {
         let Some(renderer) = &self.renderer else {
@@ -771,6 +849,8 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         }
         self.window = Some(window);
         self.renderer = Some(renderer);
+        self.sync_overlay_and_draw();
+        self.update_control_flow(event_loop);
 
         if let Some(link) = self.pending_link.take() {
             let tx = spawn_session(
@@ -785,6 +865,15 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         }
     }
 
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.overlay.is_animating() {
+            if self.overlay.tick() {
+                self.sync_overlay_and_draw();
+            }
+        }
+        self.update_control_flow(event_loop);
+    }
+
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UiEvent) {
         match event {
             UiEvent::PictureReady => {
@@ -792,20 +881,22 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                     && let Some(renderer) = &mut self.renderer
                 {
                     renderer.upload_picture(&pic);
-                    if let Err(e) = renderer.draw() {
-                        warn!("render error: {e:#}");
-                    }
+                    self.sync_overlay_and_draw();
                 }
             }
             UiEvent::StatusUpdate(info) => {
                 self.last_status = Some(info.clone());
                 self.update_title(&info);
+                if self.overlay.opacity() > 0.01 {
+                    self.sync_overlay_and_draw();
+                }
             }
             UiEvent::Disconnected(reason) => {
                 info!("Disconnected: {reason}");
                 event_loop.exit();
             }
         }
+        self.update_control_flow(event_loop);
     }
 
     fn window_event(
@@ -825,8 +916,8 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                 if new_size.width > 0 && new_size.height > 0 {
                     if let Some(renderer) = &mut self.renderer {
                         renderer.resize(new_size.width, new_size.height);
-                        let _ = renderer.draw();
                     }
+                    self.sync_overlay_and_draw();
                     if let Some(tx) = &self.cmd_tx {
                         let _ = tx.send(SessionCommand::Resize {
                             width: new_size.width,
@@ -836,9 +927,15 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                 }
             }
             WindowEvent::RedrawRequested => {
-                if let Some(renderer) = &mut self.renderer {
-                    let _ = renderer.draw();
+                self.sync_overlay_and_draw();
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.pointer_in_overlay = false;
+                self.overlay.on_cursor_left();
+                if let Some(win) = &self.window {
+                    win.set_cursor(CursorIcon::Default);
                 }
+                self.update_control_flow(event_loop);
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
@@ -847,27 +944,91 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                 if !focused {
                     // Release all held keys/buttons on Mac AND trigger Mac clipboard sync back to Linux!
                     self.buttons_mask = 0;
+                    self.pointer_in_overlay = false;
+                    self.overlay.on_cursor_left();
                     self.send_input(InputMessage::LetGo);
                 }
                 self.last_title_update = Instant::now() - Duration::from_secs(10);
                 if let Some(status) = self.last_status.clone() {
                     self.update_title(&status);
                 }
+                self.sync_overlay_and_draw();
+                self.update_control_flow(event_loop);
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
-                let (x, y) = self.normalized_pointer();
-                self.send_input(InputMessage::Pointer {
-                    x,
-                    y,
-                    buttons: self.buttons_mask,
-                    sent: 0,
-                });
+                let (win_w, scale) = match (&self.renderer, &self.window) {
+                    (Some(r), Some(w)) => (r.surface_size().0, w.scale_factor()),
+                    _ => (0, 1.0),
+                };
+                let (in_pill, changed) =
+                    self.overlay
+                        .on_cursor_moved(position.x, position.y, win_w, scale);
+                self.pointer_in_overlay = in_pill;
+                if let Some(win) = &self.window {
+                    let hit_btn = in_pill
+                        && self
+                            .overlay
+                            .hit_test_click(position.x, position.y, win_w, scale)
+                            .flatten()
+                            .is_some();
+                    win.set_cursor(if hit_btn {
+                        CursorIcon::Pointer
+                    } else {
+                        CursorIcon::Default
+                    });
+                }
+                if changed {
+                    self.sync_overlay_and_draw();
+                    self.update_control_flow(event_loop);
+                }
+                // Don't forward mouse moves to the Mac while hovering the Echo control pill
+                // (unless mid-drag from the Mac).
+                if !in_pill || self.buttons_mask != 0 {
+                    let (x, y) = self.normalized_pointer();
+                    self.send_input(InputMessage::Pointer {
+                        x,
+                        y,
+                        buttons: self.buttons_mask,
+                        sent: 0,
+                    });
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                let down = state == ElementState::Pressed;
+                if button == MouseButton::Left
+                    && self.buttons_mask == 0
+                    && let (Some(r), Some(w)) = (&self.renderer, &self.window)
+                    && let Some(hit) = self.overlay.hit_test_click(
+                        self.cursor_pos.0,
+                        self.cursor_pos.1,
+                        r.surface_size().0,
+                        w.scale_factor(),
+                    )
+                {
+                    if down && let Some(action) = hit {
+                        match action {
+                            OverlayAction::ToggleGrab => self.toggle_grab(),
+                            OverlayAction::ToggleFullscreen => self.toggle_fullscreen(),
+                            OverlayAction::ToggleCmdKey => self.toggle_cmd_key(),
+                            OverlayAction::ToggleStats => {
+                                self.show_detailed_stats = !self.show_detailed_stats;
+                                self.sync_overlay_and_draw();
+                            }
+                            OverlayAction::Close => {
+                                if let Some(tx) = &self.cmd_tx {
+                                    let _ = tx.send(SessionCommand::Disconnect);
+                                }
+                                event_loop.exit();
+                            }
+                        }
+                    }
+                    self.update_control_flow(event_loop);
+                    return;
+                }
                 let (btn_num, mask) = match button {
                     MouseButton::Left => (0u8, pointer_buttons::LEFT),
                     MouseButton::Right => (1u8, pointer_buttons::RIGHT),
@@ -876,7 +1037,6 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                     MouseButton::Forward => (4u8, pointer_buttons::OTHER),
                     MouseButton::Other(n) => ((n as u8).min(31), pointer_buttons::OTHER),
                 };
-                let down = state == ElementState::Pressed;
                 if down {
                     self.buttons_mask |= mask;
                     let now = Instant::now();
@@ -904,6 +1064,9 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                 });
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.pointer_in_overlay {
+                    return;
+                }
                 let (dx, dy, lines) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
                         ((x * 100.0).round() as i32, (y * 100.0).round() as i32, true)
