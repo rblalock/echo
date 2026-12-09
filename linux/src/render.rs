@@ -210,21 +210,42 @@ impl Renderer {
         let width = size.width.max(1);
         let height = size.height.max(1);
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
-            ..Default::default()
-        });
-
-        let surface = instance
-            .create_surface(window)
-            .context("creating wgpu window surface")?;
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .context("no compatible GPU adapter found")?;
+        // Prefer pure Vulkan first (avoids initializing an unused Mesa EGL/Wayland display
+        // context alongside Vulkan); fall back to GL only if no Vulkan adapter exists.
+        let (surface, adapter) = {
+            let vk_instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::VULKAN,
+                ..Default::default()
+            });
+            let vk_surface = vk_instance.create_surface(window.clone()).ok();
+            let vk_adapter = vk_surface.as_ref().and_then(|s| {
+                pollster::block_on(vk_instance.request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: Some(s),
+                    force_fallback_adapter: false,
+                }))
+            });
+            if let (Some(surface), Some(adapter)) = (vk_surface, vk_adapter) {
+                (surface, adapter)
+            } else {
+                let gl_instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                    backends: wgpu::Backends::GL,
+                    ..Default::default()
+                });
+                let surface = gl_instance
+                    .create_surface(window)
+                    .context("creating wgpu window surface")?;
+                let adapter = pollster::block_on(gl_instance.request_adapter(
+                    &wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::HighPerformance,
+                        compatible_surface: Some(&surface),
+                        force_fallback_adapter: false,
+                    },
+                ))
+                .context("no compatible GPU adapter found")?;
+                (surface, adapter)
+            }
+        };
 
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {

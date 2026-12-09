@@ -639,12 +639,13 @@ struct ViewerApp {
     mac_name: String,
     cmd_mode: CmdKeyMode,
     grab_enabled: bool,
+    // Drop Wayland-bound resources (inhibitor, GPU surface) strictly before `window` and `EventLoop`.
     inhibitor: Option<ShortcutInhibitor>,
+    renderer: Option<Renderer>,
+    window: Option<Arc<Window>>,
     rctrl_tap_candidate: bool,
     frame_slot: Arc<FrameSlot>,
     proxy: winit::event_loop::EventLoopProxy<UiEvent>,
-    window: Option<Arc<Window>>,
-    renderer: Option<Renderer>,
     cmd_tx: Option<mpsc::UnboundedSender<SessionCommand>>,
     modifiers: ModifiersState,
     cursor_pos: (f64, f64),
@@ -660,6 +661,14 @@ struct ViewerApp {
 }
 
 impl ViewerApp {
+    /// Tears down all Wayland-bound objects (shortcut inhibitor, wgpu surface, window) while
+    /// `EventLoop`'s `wl_display` is still alive, preventing Wayland use-after-free on exit.
+    fn teardown_wayland(&mut self) {
+        self.inhibitor = None;
+        self.renderer = None;
+        self.window = None;
+    }
+
     fn sync_overlay_and_draw(&mut self) {
         let Some(win) = &self.window else {
             return;
@@ -865,6 +874,13 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         }
     }
 
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(SessionCommand::Disconnect);
+        }
+        self.teardown_wayland();
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.overlay.is_animating() {
             if self.overlay.tick() {
@@ -910,6 +926,7 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                 if let Some(tx) = &self.cmd_tx {
                     let _ = tx.send(SessionCommand::Disconnect);
                 }
+                self.teardown_wayland();
                 event_loop.exit();
             }
             WindowEvent::Resized(new_size) => {
@@ -1022,6 +1039,7 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                                 if let Some(tx) = &self.cmd_tx {
                                     let _ = tx.send(SessionCommand::Disconnect);
                                 }
+                                self.teardown_wayland();
                                 event_loop.exit();
                             }
                         }
