@@ -1,7 +1,7 @@
 //! Maps Linux/winit physical KeyCodes and modifiers to macOS Carbon virtual keycodes (`kVK_*`).
 
 use crate::wire::modifiers;
-use winit::keyboard::{KeyCode, ModifiersState};
+use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, NamedKey};
 
 /// How Linux modifiers map to macOS Command / Option.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -191,6 +191,79 @@ pub fn is_cmd_v(mac_code: u16, echo_mods: u8) -> bool {
     mac_code == 0x09 && (echo_mods & modifiers::COMMAND != 0)
 }
 
+/// Resolves a `winit` key event to `(macos_keycode, modifier_bit)`.
+///
+/// Uses `logical_key` for modifiers (and Escape) so XKB remaps such as `altwin:swap_lalt_lwin`,
+/// `ctrl:nocaps`, and `caps:escape` send the intended macOS modifier keycode and clear the
+/// matching modifier bit on release. Falls back to `physical` for regular keys so macOS applies
+/// its own layout to character keys.
+pub fn resolve_key(
+    physical: KeyCode,
+    logical: &Key,
+    location: KeyLocation,
+    cmd_mode: CmdKeyMode,
+) -> Option<(u16, Option<u8>)> {
+    let is_right = match location {
+        KeyLocation::Right => true,
+        KeyLocation::Left => false,
+        _ => matches!(
+            physical,
+            KeyCode::ShiftRight | KeyCode::ControlRight | KeyCode::AltRight | KeyCode::SuperRight
+        ),
+    };
+    if let Key::Named(named) = logical {
+        let resolved = match named {
+            NamedKey::Super | NamedKey::Meta => {
+                let code = match (cmd_mode, is_right) {
+                    (CmdKeyMode::Super, false) => 0x37, // kVK_Command
+                    (CmdKeyMode::Super, true) => 0x36,  // kVK_RightCommand
+                    (CmdKeyMode::Alt, false) => 0x3A,   // kVK_Option
+                    (CmdKeyMode::Alt, true) => 0x3D,    // kVK_RightOption
+                };
+                let bit = match cmd_mode {
+                    CmdKeyMode::Super => modifiers::COMMAND,
+                    CmdKeyMode::Alt => modifiers::OPTION,
+                };
+                Some((code, Some(bit)))
+            }
+            NamedKey::Alt => {
+                let code = match (cmd_mode, is_right) {
+                    (CmdKeyMode::Super, false) => 0x3A, // kVK_Option
+                    (CmdKeyMode::Super, true) => 0x3D,  // kVK_RightOption
+                    (CmdKeyMode::Alt, false) => 0x37,   // kVK_Command
+                    (CmdKeyMode::Alt, true) => 0x36,    // kVK_RightCommand
+                };
+                let bit = match cmd_mode {
+                    CmdKeyMode::Super => modifiers::OPTION,
+                    CmdKeyMode::Alt => modifiers::COMMAND,
+                };
+                Some((code, Some(bit)))
+            }
+            NamedKey::Control => Some((if is_right { 0x3E } else { 0x3B }, Some(modifiers::CONTROL))),
+            NamedKey::Shift => Some((if is_right { 0x3C } else { 0x38 }, Some(modifiers::SHIFT))),
+            NamedKey::CapsLock => Some((0x39, Some(modifiers::CAPS_LOCK))),
+            NamedKey::Escape => Some((0x35, None)),
+            _ => None,
+        };
+        if resolved.is_some() {
+            return resolved;
+        }
+    }
+    to_macos_keycode(physical, cmd_mode).map(|c| (c, modifier_bit_for_key(physical, cmd_mode)))
+}
+
+/// Returns the left-side macOS virtual keycode for a single Echo modifier bit, used when
+/// reconciling `WindowEvent::ModifiersChanged` against the Mac's held modifier state.
+pub fn macos_keycode_for_modifier_bit(bit: u8) -> Option<u16> {
+    match bit {
+        modifiers::SHIFT => Some(0x38),   // kVK_Shift
+        modifiers::CONTROL => Some(0x3B), // kVK_Control
+        modifiers::OPTION => Some(0x3A),  // kVK_Option
+        modifiers::COMMAND => Some(0x37), // kVK_Command
+        _ => None,
+    }
+}
+
 /// Returns the Echo modifier bit corresponding to a physical modifier key, so modifier key
 /// press/release events carry exact flags even before `winit`'s `ModifiersChanged` fires.
 pub fn modifier_bit_for_key(code: KeyCode, cmd_mode: CmdKeyMode) -> Option<u8> {
@@ -208,5 +281,44 @@ pub fn modifier_bit_for_key(code: KeyCode, cmd_mode: CmdKeyMode) -> Option<u8> {
             CmdKeyMode::Super => modifiers::COMMAND,
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn xkb_swapped_lalt_to_super_maps_to_macos_command() {
+        // With `altwin:swap_lalt_lwin`, physical AltLeft produces logical NamedKey::Super.
+        let resolved = resolve_key(
+            KeyCode::AltLeft,
+            &Key::Named(NamedKey::Super),
+            KeyLocation::Left,
+            CmdKeyMode::Super,
+        );
+        assert_eq!(resolved, Some((0x37, Some(modifiers::COMMAND))));
+    }
+
+    #[test]
+    fn xkb_swapped_lwin_to_alt_maps_to_macos_option() {
+        let resolved = resolve_key(
+            KeyCode::SuperLeft,
+            &Key::Named(NamedKey::Alt),
+            KeyLocation::Left,
+            CmdKeyMode::Super,
+        );
+        assert_eq!(resolved, Some((0x3A, Some(modifiers::OPTION))));
+    }
+
+    #[test]
+    fn xkb_ctrl_nocaps_maps_to_macos_control() {
+        let resolved = resolve_key(
+            KeyCode::CapsLock,
+            &Key::Named(NamedKey::Control),
+            KeyLocation::Left,
+            CmdKeyMode::Super,
+        );
+        assert_eq!(resolved, Some((0x3B, Some(modifiers::CONTROL))));
     }
 }

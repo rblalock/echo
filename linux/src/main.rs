@@ -19,13 +19,15 @@ mod wire;
 use crate::gui_launcher::{LauncherController, LauncherEvent};
 use crate::identity::{Identity, PairedStore, default_viewer_name};
 use crate::inhibit::ShortcutInhibitor;
-use crate::keymap::{CmdKeyMode, is_cmd_v, modifier_bit_for_key, to_echo_modifiers, to_macos_keycode};
+use crate::keymap::{
+    CmdKeyMode, is_cmd_v, macos_keycode_for_modifier_bit, resolve_key, to_echo_modifiers,
+};
 use crate::overlay::{OverlayAction, OverlayView, TopOverlay};
 use crate::render::{Renderer, ScaleMode};
 use crate::session::{FrameSlot, SessionCommand, StatusInfo, UiEvent, spawn_session};
 use crate::transport::EchoLink;
 use crate::unlock::UnlockHold;
-use crate::wire::{InputMessage, ScrollMomentum, ScrollPhase, pointer_buttons};
+use crate::wire::{InputMessage, ScrollMomentum, ScrollPhase, modifiers, pointer_buttons};
 
 pub(crate) enum AppEvent {
     Launcher(LauncherEvent),
@@ -277,6 +279,7 @@ fn cmd_launch_gui() -> Result<()> {
         proxy,
         cmd_tx: None,
         modifiers: ModifiersState::empty(),
+        remote_modifiers: 0,
         cursor_pos: (0.0, 0.0),
         buttons_mask: 0,
         last_click: None,
@@ -690,6 +693,7 @@ fn cmd_connect(
         proxy,
         cmd_tx: None,
         modifiers: ModifiersState::empty(),
+        remote_modifiers: 0,
         cursor_pos: (0.0, 0.0),
         buttons_mask: 0,
         last_click: None,
@@ -728,6 +732,7 @@ struct ViewerApp {
     proxy: winit::event_loop::EventLoopProxy<AppEvent>,
     cmd_tx: Option<mpsc::UnboundedSender<SessionCommand>>,
     modifiers: ModifiersState,
+    remote_modifiers: u8,
     cursor_pos: (f64, f64),
     buttons_mask: u8,
     last_click: Option<(Instant, u8, (f64, f64))>,
@@ -898,9 +903,65 @@ impl ViewerApp {
         ((fx * 65535.0).round() as u16, (fy * 65535.0).round() as u16)
     }
 
-    fn send_input(&self, msg: InputMessage) {
+    fn send_input(&mut self, msg: InputMessage) {
+        match &msg {
+            InputMessage::Key { modifiers, .. } => self.remote_modifiers = *modifiers,
+            InputMessage::LetGo => self.remote_modifiers = 0,
+            _ => {}
+        }
         if let Some(tx) = &self.cmd_tx {
             let _ = tx.send(SessionCommand::Input(msg));
+        }
+    }
+
+    /// Reconciles the Mac's held modifier state (`EchoHost`'s `InputState.modifiers`) with Linux's
+    /// actual `ModifiersState`, so modifiers can never stick across XKB remaps (`altwin:swap_lalt_lwin`,
+    /// `ctrl:nocaps`) or compositor-intercepted key releases.
+    fn sync_remote_modifiers(&mut self, allow_press: bool) {
+        let mut target = to_echo_modifiers(self.modifiers, self.cmd_mode);
+        if self.rctrl_tap_candidate {
+            target &= !modifiers::CONTROL;
+        }
+        let bits = [
+            modifiers::COMMAND,
+            modifiers::OPTION,
+            modifiers::CONTROL,
+            modifiers::SHIFT,
+        ];
+        // Always release modifiers that Linux says are no longer held.
+        let released = self.remote_modifiers & !target;
+        if released != 0 {
+            for bit in bits {
+                if released & bit != 0
+                    && let Some(code) = macos_keycode_for_modifier_bit(bit)
+                {
+                    let next = self.remote_modifiers & !bit;
+                    self.send_input(InputMessage::Key {
+                        code,
+                        down: false,
+                        modifiers: next,
+                        sent: 0,
+                    });
+                }
+            }
+        }
+        if allow_press {
+            let pressed = target & !self.remote_modifiers;
+            if pressed != 0 {
+                for bit in bits {
+                    if pressed & bit != 0
+                        && let Some(code) = macos_keycode_for_modifier_bit(bit)
+                    {
+                        let next = self.remote_modifiers | bit;
+                        self.send_input(InputMessage::Key {
+                            code,
+                            down: true,
+                            modifiers: next,
+                            sent: 0,
+                        });
+                    }
+                }
+            }
         }
     }
 
@@ -1059,6 +1120,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 if let Some(conn) = connected {
                     // Transition seamlessly from launcher -> live 4:4:4 Echo viewer in the SAME window!
                     self.launcher = None;
+                    self.modifiers = ModifiersState::empty();
+                    self.remote_modifiers = 0;
                     self.mac_name = conn.mac_name;
                     self.unlock_hold = conn.unlock_hold;
                     if let Some(win) = &self.window {
@@ -1228,6 +1291,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.modifiers = mods.state();
+                self.sync_remote_modifiers(false);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
@@ -1346,6 +1410,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 } else {
                     self.buttons_mask &= !mask;
                 }
+                self.sync_remote_modifiers(true);
                 let (x, y) = self.normalized_pointer();
                 self.send_input(InputMessage::Click {
                     button: btn_num,
@@ -1360,6 +1425,7 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 if self.pointer_in_overlay {
                     return;
                 }
+                self.sync_remote_modifiers(true);
                 let (dx, dy, lines) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
                         ((x * 100.0).round() as i32, (y * 100.0).round() as i32, true)
@@ -1383,6 +1449,8 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                 event:
                     KeyEvent {
                         physical_key: PhysicalKey::Code(code),
+                        logical_key,
+                        location,
                         state,
                         repeat,
                         ..
@@ -1419,9 +1487,11 @@ impl ApplicationHandler<AppEvent> for ViewerApp {
                     return;
                 }
 
-                if let Some(mac_code) = to_macos_keycode(code, self.cmd_mode) {
+                if let Some((mac_code, mod_bit)) =
+                    resolve_key(code, &logical_key, location, self.cmd_mode)
+                {
                     let mut echo_mods = to_echo_modifiers(self.modifiers, self.cmd_mode);
-                    if let Some(bit) = modifier_bit_for_key(code, self.cmd_mode) {
+                    if let Some(bit) = mod_bit {
                         if down {
                             echo_mods |= bit;
                         } else {
