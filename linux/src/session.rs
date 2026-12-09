@@ -35,7 +35,12 @@ impl MonoClock {
 /// Commands sent from the winit UI thread into the async QUIC session.
 pub enum SessionCommand {
     Input(InputMessage),
+    /// Requests a viewport size (`0, 0` requests full native Mac display pixels for 1:1 mode).
     Resize { width: u32, height: u32 },
+    /// Cycles to the next display on a multi-monitor Mac.
+    NextDisplay,
+    /// Smart bidirectional clipboard sync (pushes new Linux clipboard or pulls Mac clipboard).
+    SyncClipboard,
     DropFile { path: PathBuf, x: u16, y: u16 },
     Disconnect,
 }
@@ -44,6 +49,7 @@ pub enum SessionCommand {
 pub enum UiEvent {
     PictureReady,
     StatusUpdate(StatusInfo),
+    ClipboardSynced(String),
     Disconnected(String),
 }
 
@@ -51,6 +57,9 @@ pub enum UiEvent {
 pub struct StatusInfo {
     pub mac_name: String,
     pub display_size: Option<(u32, u32)>,
+    pub display_index: usize,
+    pub display_count: usize,
+    pub display_name: Option<String>,
     pub rtt_ms: Option<f64>,
     pub decode_ms: Option<f64>,
     pub fps: f32,
@@ -154,6 +163,9 @@ async fn run_session(
     let status_state = Arc::new(Mutex::new(StatusInfo {
         mac_name: mac_name.clone(),
         display_size: None,
+        display_index: 0,
+        display_count: 1,
+        display_name: None,
         rtt_ms: None,
         decode_ms: None,
         fps: 0.0,
@@ -261,30 +273,49 @@ async fn run_session(
     });
 
     // 5) Control reader task
+    let displays_state = Arc::new(Mutex::new(Vec::<DisplayInfo>::new()));
     let active_display = Arc::new(Mutex::new(None::<u32>));
     let win_size = Arc::new(Mutex::new(initial_size));
+    let last_mac_clip = Arc::new(Mutex::new(None::<String>));
+    let last_pushed_clip = Arc::new(Mutex::new(None::<String>));
     let ctrl_clock = clock.clone();
     let ctrl_tx_for_reader = ctrl_tx_ch.clone();
     let ctrl_rtt = rtt_ns.clone();
     let ctrl_status = status_state.clone();
     let ctrl_proxy = event_proxy.clone();
+    let ctrl_displays = displays_state.clone();
     let ctrl_display = active_display.clone();
     let ctrl_winsize = win_size.clone();
+    let ctrl_mac_clip = last_mac_clip.clone();
     let control_reader = tokio::spawn(async move {
         loop {
             let msg = recv_control(&mut control_rx, Lane::Control.max_body_len()).await?;
             match msg {
                 ControlMessage::Displays(list) => {
-                    if let Some(first) = list.first() {
+                    if let Ok(mut ds) = ctrl_displays.lock() {
+                        *ds = list.clone();
+                    }
+                    // Keep current display if it still exists; otherwise pick the primary (first).
+                    let current_id = ctrl_display.lock().ok().and_then(|g| *g);
+                    let chosen_idx = current_id
+                        .and_then(|id| list.iter().position(|d| d.id == id))
+                        .unwrap_or(0);
+                    if let Some(chosen) = list.get(chosen_idx) {
                         info!(
                             "Mac displays ({}): using '{}' ({}x{} px)",
                             list.len(),
-                            first.name,
-                            first.pixel_width,
-                            first.pixel_height
+                            chosen.name,
+                            chosen.pixel_width,
+                            chosen.pixel_height
                         );
+                        if let Ok(mut s) = ctrl_status.lock() {
+                            s.display_index = chosen_idx;
+                            s.display_count = list.len();
+                            s.display_name = Some(chosen.name.clone());
+                            let _ = ctrl_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                        }
                         set_display_and_send_viewport(
-                            first,
+                            chosen,
                             &ctrl_display,
                             &ctrl_winsize,
                             &ctrl_tx_for_reader,
@@ -330,7 +361,13 @@ async fn run_session(
                 }
                 ControlMessage::Clipboard(text) => {
                     debug!("Received {} bytes of clipboard text from Mac", text.len());
+                    if let Ok(mut last) = ctrl_mac_clip.lock() {
+                        *last = Some(text.clone());
+                    }
                     std::thread::spawn(move || clipboard::write_text(&text));
+                    let _ = ctrl_proxy.send_event(UiEvent::ClipboardSynced(
+                        "Pulled Mac clipboard".to_owned(),
+                    ));
                 }
                 ControlMessage::Notice(notice) => {
                     let text = match notice {
@@ -426,13 +463,23 @@ async fn run_session(
     let cmd_clock = clock.clone();
     let cmd_outbox = outbox.clone();
     let cmd_ctrl = ctrl_tx_ch.clone();
+    let cmd_displays = displays_state.clone();
     let cmd_display = active_display.clone();
     let cmd_winsize = win_size.clone();
+    let cmd_status = status_state.clone();
+    let cmd_proxy = event_proxy.clone();
+    let cmd_mac_clip = last_mac_clip.clone();
+    let cmd_pushed_clip = last_pushed_clip.clone();
     let cmd_conn = connection.clone();
     let cmd_task = tokio::spawn(async move {
         while let Some(cmd) = cmd_rx.recv().await {
             match cmd {
                 SessionCommand::Input(msg) => {
+                    if let InputMessage::Clipboard(ref text) = msg
+                        && let Ok(mut p) = cmd_pushed_clip.lock()
+                    {
+                        *p = Some(text.clone());
+                    }
                     cmd_outbox.push(msg.stamp(cmd_clock.now_ns()));
                 }
                 SessionCommand::Resize { width, height } => {
@@ -442,9 +489,71 @@ async fn run_session(
                     if let Ok(Some(display)) = cmd_display.lock().map(|g| *g) {
                         let _ = cmd_ctrl.send(ControlMessage::Viewport {
                             display,
-                            width: width.max(1),
-                            height: height.max(1),
+                            width,
+                            height,
                         });
+                    }
+                }
+                SessionCommand::NextDisplay => {
+                    let list = cmd_displays.lock().ok().map(|g| g.clone()).unwrap_or_default();
+                    if list.len() > 1 {
+                        let current_id = cmd_display.lock().ok().and_then(|g| *g);
+                        let cur_idx = current_id
+                            .and_then(|id| list.iter().position(|d| d.id == id))
+                            .unwrap_or(0);
+                        let next_idx = (cur_idx + 1) % list.len();
+                        let next = &list[next_idx];
+                        info!(
+                            "Switching to display {}/{}: '{}' ({}x{} px)",
+                            next_idx + 1,
+                            list.len(),
+                            next.name,
+                            next.pixel_width,
+                            next.pixel_height
+                        );
+                        if let Ok(mut s) = cmd_status.lock() {
+                            s.display_index = next_idx;
+                            s.display_count = list.len();
+                            s.display_name = Some(next.name.clone());
+                            let _ = cmd_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                        }
+                        set_display_and_send_viewport(next, &cmd_display, &cmd_winsize, &cmd_ctrl);
+                    }
+                }
+                SessionCommand::SyncClipboard => {
+                    let local_text = tokio::task::spawn_blocking(clipboard::read_text)
+                        .await
+                        .ok()
+                        .flatten();
+                    let should_push = match local_text.as_deref() {
+                        Some(t) if !t.is_empty() => {
+                            let same_as_mac = cmd_mac_clip
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .as_deref()
+                                == Some(t);
+                            let same_as_pushed = cmd_pushed_clip
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .as_deref()
+                                == Some(t);
+                            !same_as_mac && !same_as_pushed
+                        }
+                        _ => false,
+                    };
+                    if should_push && let Some(text) = local_text {
+                        if let Ok(mut p) = cmd_pushed_clip.lock() {
+                            *p = Some(text.clone());
+                        }
+                        cmd_outbox.push(InputMessage::Clipboard(text));
+                        let _ = cmd_proxy.send_event(UiEvent::ClipboardSynced(
+                            "Pushed clipboard -> Mac".to_owned(),
+                        ));
+                    } else {
+                        // Trigger Mac HostSession to read its clipboard and send ControlMessage::Clipboard.
+                        cmd_outbox.push(InputMessage::LetGo);
                     }
                 }
                 SessionCommand::DropFile { path, x, y } => {
@@ -496,8 +605,8 @@ fn set_display_and_send_viewport(
         .unwrap_or((display.pixel_width, display.pixel_height));
     let _ = ctrl_tx.send(ControlMessage::Viewport {
         display: display.id,
-        width: w.max(1),
-        height: h.max(1),
+        width: w,
+        height: h,
     });
 }
 

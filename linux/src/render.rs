@@ -62,9 +62,11 @@ fn ofs_main(in: OVsOut) -> @location(0) vec4<f32> {
 
 const SHADER_WGSL: &str = r#"
 struct Uniforms {
-    scale: vec2<f32>,
+    rect_ndc: vec4<f32>, // x0, y0 (top-left NDC), x1, y1 (bottom-right NDC)
     full_range: u32,
-    _pad: u32,
+    _pad0: u32,
+    _pad1: u32,
+    _pad2: u32,
 };
 
 @group(0) @binding(0) var tex_y: texture_2d<f32>;
@@ -80,14 +82,17 @@ struct VsOut {
 
 @vertex
 fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
-    // Fullscreen quad (two triangles, 6 vertices) scaled for aspect-fit letterboxing.
+    let x0 = u.rect_ndc.x;
+    let y0 = u.rect_ndc.y;
+    let x1 = u.rect_ndc.z;
+    let y1 = u.rect_ndc.w;
     var corners = array<vec2<f32>, 6>(
-        vec2<f32>(-1.0,  1.0),
-        vec2<f32>( 1.0,  1.0),
-        vec2<f32>(-1.0, -1.0),
-        vec2<f32>( 1.0,  1.0),
-        vec2<f32>( 1.0, -1.0),
-        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(x0, y0),
+        vec2<f32>(x1, y0),
+        vec2<f32>(x0, y1),
+        vec2<f32>(x1, y0),
+        vec2<f32>(x1, y1),
+        vec2<f32>(x0, y1),
     );
     var uvs = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
@@ -98,7 +103,7 @@ fn vs_main(@builtin(vertex_index) idx: u32) -> VsOut {
         vec2<f32>(0.0, 1.0),
     );
     var out: VsOut;
-    out.pos = vec4<f32>(corners[idx] * u.scale, 0.0, 1.0);
+    out.pos = vec4<f32>(corners[idx], 0.0, 1.0);
     out.uv = uvs[idx];
     return out;
 }
@@ -135,9 +140,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Uniforms {
-    scale: [f32; 2],
+    rect_ndc: [f32; 4],
     full_range: u32,
-    _pad: u32,
+    _pad: [u32; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScaleMode {
+    /// Fit the Mac display cleanly inside the window (1 stream pixel = 1 screen pixel).
+    Fit,
+    /// Native 1:1 Mac pixels (centered if smaller than window, smooth cursor pan if larger).
+    Native1to1,
 }
 
 impl Uniforms {
@@ -195,6 +208,8 @@ pub struct Renderer {
     pic_size: (u32, u32),
     uv_size: (u32, u32),
     full_range: bool,
+    scale_mode: ScaleMode,
+    pan_norm: (f64, f64),
     overlay_pipeline: wgpu::RenderPipeline,
     overlay_bgl: wgpu::BindGroupLayout,
     overlay_uniform_buf: wgpu::Buffer,
@@ -360,9 +375,9 @@ impl Renderer {
         });
 
         let initial_uniforms = Uniforms {
-            scale: [1.0, 1.0],
+            rect_ndc: [-1.0, 1.0, 1.0, -1.0],
             full_range: 0,
-            _pad: 0,
+            _pad: [0; 3],
         };
         let uniform_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("echo-uniforms"),
@@ -453,6 +468,8 @@ impl Renderer {
             pic_size: (0, 0),
             uv_size: (0, 0),
             full_range: false,
+            scale_mode: ScaleMode::Fit,
+            pan_norm: (0.5, 0.5),
             overlay_pipeline,
             overlay_bgl,
             overlay_uniform_buf,
@@ -477,6 +494,35 @@ impl Renderer {
         (self.config.width, self.config.height)
     }
 
+    pub fn set_scale_mode(&mut self, mode: ScaleMode) {
+        self.scale_mode = mode;
+        self.update_uniforms();
+    }
+
+    /// Updates cursor-driven pan for `ScaleMode::Native1to1` when the native Mac frame is larger
+    /// than the local window. Returns true if the viewport shifted and needs a redraw.
+    pub fn update_pan_for_cursor(&mut self, cx: f64, cy: f64) -> bool {
+        if self.scale_mode != ScaleMode::Native1to1 {
+            return false;
+        }
+        let win_w = self.config.width.max(1) as f64;
+        let win_h = self.config.height.max(1) as f64;
+        let (pw, ph) = (self.pic_size.0 as f64, self.pic_size.1 as f64);
+        if pw <= win_w && ph <= win_h {
+            return false;
+        }
+        // Gentle 8% edge margin so every corner (Apple menu, Dock, menu bar) is easily reachable.
+        let margin = 0.08;
+        let nx = (((cx / win_w) - margin) / (1.0 - 2.0 * margin)).clamp(0.0, 1.0);
+        let ny = (((cy / win_h) - margin) / (1.0 - 2.0 * margin)).clamp(0.0, 1.0);
+        let changed = (nx - self.pan_norm.0).abs() > 0.0005 || (ny - self.pan_norm.1).abs() > 0.0005;
+        self.pan_norm = (nx, ny);
+        if changed {
+            self.update_uniforms();
+        }
+        changed
+    }
+
     pub fn picture_rect(&self) -> PictureRect {
         let win_w = self.config.width as f64;
         let win_h = self.config.height as f64;
@@ -487,6 +533,26 @@ impl Renderer {
                 y: 0.0,
                 width: win_w,
                 height: win_h,
+            };
+        }
+        if self.scale_mode == ScaleMode::Native1to1 {
+            let w = pw as f64;
+            let h = ph as f64;
+            let x = if w <= win_w {
+                (win_w - w) * 0.5
+            } else {
+                -(w - win_w) * self.pan_norm.0
+            };
+            let y = if h <= win_h {
+                (win_h - h) * 0.5
+            } else {
+                -(h - win_h) * self.pan_norm.1
+            };
+            return PictureRect {
+                x,
+                y,
+                width: w,
+                height: h,
             };
         }
         let pic_aspect = pw as f64 / ph as f64;
@@ -573,12 +639,16 @@ impl Renderer {
 
     fn update_uniforms(&mut self) {
         let rect = self.picture_rect();
-        let sx = (rect.width / self.config.width.max(1) as f64) as f32;
-        let sy = (rect.height / self.config.height.max(1) as f64) as f32;
+        let sw = self.config.width.max(1) as f32;
+        let sh = self.config.height.max(1) as f32;
+        let x0 = (rect.x as f32 / sw) * 2.0 - 1.0;
+        let x1 = ((rect.x + rect.width) as f32 / sw) * 2.0 - 1.0;
+        let y0 = 1.0 - (rect.y as f32 / sh) * 2.0;
+        let y1 = 1.0 - ((rect.y + rect.height) as f32 / sh) * 2.0;
         let uniforms = Uniforms {
-            scale: [sx, sy],
+            rect_ndc: [x0, y0, x1, y1],
             full_range: u32::from(self.full_range),
-            _pad: 0,
+            _pad: [0; 3],
         };
         self.queue
             .write_buffer(&self.uniform_buf, 0, uniforms.as_bytes());

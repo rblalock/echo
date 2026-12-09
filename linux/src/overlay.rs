@@ -4,6 +4,7 @@
 //! normal video playback), and fades smoothly in/out via a single GPU quad in `render.rs`.
 
 use crate::keymap::CmdKeyMode;
+use crate::render::ScaleMode;
 use crate::session::StatusInfo;
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont};
 use std::fs;
@@ -14,8 +15,11 @@ use std::time::{Duration, Instant};
 pub enum OverlayAction {
     ToggleGrab,
     ToggleFullscreen,
+    ToggleScaleMode,
     ToggleCmdKey,
     ToggleStats,
+    NextDisplay,
+    SyncClipboard,
     Close,
 }
 
@@ -35,8 +39,12 @@ pub struct OverlayView {
     pub grab_active: bool,
     pub grab_supported: bool,
     pub fullscreen: bool,
+    pub scale_mode: ScaleMode,
     pub cmd_mode: CmdKeyMode,
     pub show_detailed_stats: bool,
+    pub display_index: usize,
+    pub display_count: usize,
+    pub clip_flash: Option<String>,
     pub fps: u32,
     pub rtt_tenths_ms: Option<u32>,
     pub decode_tenths_ms: Option<u32>,
@@ -45,14 +53,17 @@ pub struct OverlayView {
 }
 
 impl OverlayView {
+    #[allow(clippy::too_many_arguments)]
     pub fn from_state(
         mac_name: &str,
         status: Option<&StatusInfo>,
         grab_active: bool,
         grab_supported: bool,
         fullscreen: bool,
+        scale_mode: ScaleMode,
         cmd_mode: CmdKeyMode,
         show_detailed_stats: bool,
+        clip_flash: Option<&str>,
         scale_factor: f64,
     ) -> Self {
         Self {
@@ -62,8 +73,12 @@ impl OverlayView {
             grab_active,
             grab_supported,
             fullscreen,
+            scale_mode,
             cmd_mode,
             show_detailed_stats,
+            display_index: status.map(|s| s.display_index).unwrap_or(0),
+            display_count: status.map(|s| s.display_count).unwrap_or(1),
+            clip_flash: clip_flash.map(ToOwned::to_owned),
             fps: status.map(|s| s.fps.round() as u32).unwrap_or(0),
             rtt_tenths_ms: status.and_then(|s| s.rtt_ms.map(|v| (v * 10.0).round() as u32)),
             decode_tenths_ms: status.and_then(|s| s.decode_ms.map(|v| (v * 10.0).round() as u32)),
@@ -397,6 +412,37 @@ fn rasterize_pill(
             tone,
         });
     }
+
+    if view.display_count > 1 {
+        segments.push(Segment::Button {
+            action: OverlayAction::NextDisplay,
+            text: format!("Display {}/{}", view.display_index + 1, view.display_count),
+            chip: None,
+            tone: ButtonTone::Neutral,
+        });
+    }
+
+    let (scale_label, scale_tone) = match view.scale_mode {
+        ScaleMode::Fit => ("Fit", ButtonTone::Neutral),
+        ScaleMode::Native1to1 => ("1:1", ButtonTone::AccentGreen),
+    };
+    segments.push(Segment::Button {
+        action: OverlayAction::ToggleScaleMode,
+        text: scale_label.to_owned(),
+        chip: None,
+        tone: scale_tone,
+    });
+
+    let (clip_label, clip_tone) = match &view.clip_flash {
+        Some(msg) => (msg.clone(), ButtonTone::AccentGreen),
+        None => ("Sync Clip".to_owned(), ButtonTone::Neutral),
+    };
+    segments.push(Segment::Button {
+        action: OverlayAction::SyncClipboard,
+        text: clip_label,
+        chip: None,
+        tone: clip_tone,
+    });
 
     let cmd_label = match view.cmd_mode {
         CmdKeyMode::Super => "Cmd: Super",

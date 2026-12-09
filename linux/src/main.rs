@@ -18,7 +18,7 @@ use crate::identity::{Identity, PairedStore, default_viewer_name};
 use crate::inhibit::ShortcutInhibitor;
 use crate::keymap::{CmdKeyMode, is_cmd_v, modifier_bit_for_key, to_echo_modifiers, to_macos_keycode};
 use crate::overlay::{OverlayAction, OverlayView, TopOverlay};
-use crate::render::Renderer;
+use crate::render::{Renderer, ScaleMode};
 use crate::session::{FrameSlot, SessionCommand, StatusInfo, UiEvent, spawn_session};
 use crate::transport::EchoLink;
 use crate::wire::{InputMessage, ScrollMomentum, ScrollPhase, pointer_buttons};
@@ -623,7 +623,9 @@ fn cmd_connect(
         last_status: None,
         last_title_update: Instant::now() - Duration::from_secs(10),
         overlay: TopOverlay::new(),
+        scale_mode: ScaleMode::Fit,
         show_detailed_stats: false,
+        clip_flash: None,
         pointer_in_overlay: false,
     };
 
@@ -656,7 +658,9 @@ struct ViewerApp {
     last_status: Option<StatusInfo>,
     last_title_update: Instant,
     overlay: TopOverlay,
+    scale_mode: ScaleMode,
     show_detailed_stats: bool,
+    clip_flash: Option<(String, Instant)>,
     pointer_in_overlay: bool,
 }
 
@@ -669,22 +673,56 @@ impl ViewerApp {
         self.window = None;
     }
 
+    fn send_current_viewport(&self) {
+        if let Some(tx) = &self.cmd_tx {
+            let (width, height) = match self.scale_mode {
+                ScaleMode::Fit => self
+                    .renderer
+                    .as_ref()
+                    .map(|r| r.surface_size())
+                    .unwrap_or((1440, 900)),
+                // 0x0 asks EchoHost's StreamSize for full native display pixels.
+                ScaleMode::Native1to1 => (0, 0),
+            };
+            let _ = tx.send(SessionCommand::Resize { width, height });
+        }
+    }
+
+    fn toggle_scale_mode(&mut self) {
+        self.scale_mode = match self.scale_mode {
+            ScaleMode::Fit => ScaleMode::Native1to1,
+            ScaleMode::Native1to1 => ScaleMode::Fit,
+        };
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_scale_mode(self.scale_mode);
+        }
+        self.send_current_viewport();
+        self.overlay.flash_toast(Duration::from_millis(1800));
+        self.sync_overlay_and_draw();
+    }
+
     fn sync_overlay_and_draw(&mut self) {
         let Some(win) = &self.window else {
             return;
         };
+        if self.clip_flash.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
+            self.clip_flash = None;
+        }
         let scale = win.scale_factor();
         let is_fs = win.fullscreen().is_some();
         let grab_supported = self.inhibitor.is_some();
         let grab_active = self.inhibitor.as_ref().is_some_and(|i| i.is_active());
+        let clip_msg = self.clip_flash.as_ref().map(|(s, _)| s.as_str());
         let view = OverlayView::from_state(
             &self.mac_name,
             self.last_status.as_ref(),
             grab_active,
             grab_supported,
             is_fs,
+            self.scale_mode,
             self.cmd_mode,
             self.show_detailed_stats,
+            clip_msg,
             scale,
         );
         if let Some(pill) = self.overlay.prepare_texture(&view)
@@ -704,7 +742,15 @@ impl ViewerApp {
     }
 
     fn update_control_flow(&self, event_loop: &ActiveEventLoop) {
-        if let Some(wake) = self.overlay.next_wake() {
+        let overlay_wake = self.overlay.next_wake();
+        let clip_wake = self.clip_flash.as_ref().map(|(_, t)| *t);
+        let next = match (overlay_wake, clip_wake) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        };
+        if let Some(wake) = next {
             event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
         } else {
             event_loop.set_control_flow(ControlFlow::Wait);
@@ -882,10 +928,16 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.overlay.is_animating() {
-            if self.overlay.tick() {
-                self.sync_overlay_and_draw();
-            }
+        let clip_expired = self
+            .clip_flash
+            .as_ref()
+            .is_some_and(|(_, until)| Instant::now() >= *until);
+        if clip_expired {
+            self.clip_flash = None;
+        }
+        let anim_changed = self.overlay.is_animating() && self.overlay.tick();
+        if anim_changed || clip_expired {
+            self.sync_overlay_and_draw();
         }
         self.update_control_flow(event_loop);
     }
@@ -907,8 +959,16 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                     self.sync_overlay_and_draw();
                 }
             }
+            UiEvent::ClipboardSynced(msg) => {
+                info!("{msg}");
+                self.clip_flash = Some(("Clip Synced".to_owned(), Instant::now() + Duration::from_millis(1400)));
+                if self.overlay.opacity() > 0.01 {
+                    self.sync_overlay_and_draw();
+                }
+            }
             UiEvent::Disconnected(reason) => {
                 info!("Disconnected: {reason}");
+                self.teardown_wayland();
                 event_loop.exit();
             }
         }
@@ -935,11 +995,8 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                         renderer.resize(new_size.width, new_size.height);
                     }
                     self.sync_overlay_and_draw();
-                    if let Some(tx) = &self.cmd_tx {
-                        let _ = tx.send(SessionCommand::Resize {
-                            width: new_size.width,
-                            height: new_size.height,
-                        });
+                    if self.scale_mode == ScaleMode::Fit {
+                        self.send_current_viewport();
                     }
                 }
             }
@@ -998,7 +1055,13 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                         CursorIcon::Default
                     });
                 }
-                if changed {
+                let mut panned = false;
+                if (!in_pill || self.buttons_mask != 0)
+                    && let Some(renderer) = &mut self.renderer
+                {
+                    panned = renderer.update_pan_for_cursor(position.x, position.y);
+                }
+                if changed || panned {
                     self.sync_overlay_and_draw();
                     self.update_control_flow(event_loop);
                 }
@@ -1030,9 +1093,24 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                         match action {
                             OverlayAction::ToggleGrab => self.toggle_grab(),
                             OverlayAction::ToggleFullscreen => self.toggle_fullscreen(),
+                            OverlayAction::ToggleScaleMode => self.toggle_scale_mode(),
                             OverlayAction::ToggleCmdKey => self.toggle_cmd_key(),
                             OverlayAction::ToggleStats => {
                                 self.show_detailed_stats = !self.show_detailed_stats;
+                                self.sync_overlay_and_draw();
+                            }
+                            OverlayAction::NextDisplay => {
+                                if let Some(tx) = &self.cmd_tx {
+                                    let _ = tx.send(SessionCommand::NextDisplay);
+                                }
+                                self.overlay.flash_toast(Duration::from_millis(1800));
+                                self.sync_overlay_and_draw();
+                            }
+                            OverlayAction::SyncClipboard => {
+                                if let Some(tx) = &self.cmd_tx {
+                                    let _ = tx.send(SessionCommand::SyncClipboard);
+                                }
+                                self.overlay.flash_toast(Duration::from_millis(1500));
                                 self.sync_overlay_and_draw();
                             }
                             OverlayAction::Close => {
