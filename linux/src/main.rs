@@ -1,6 +1,8 @@
+mod canvas;
 mod clipboard;
 mod decode;
 mod files;
+mod gui_launcher;
 mod identity;
 mod inhibit;
 mod keymap;
@@ -14,6 +16,7 @@ mod transport;
 mod unlock;
 mod wire;
 
+use crate::gui_launcher::{LauncherController, LauncherEvent};
 use crate::identity::{Identity, PairedStore, default_viewer_name};
 use crate::inhibit::ShortcutInhibitor;
 use crate::keymap::{CmdKeyMode, is_cmd_v, modifier_bit_for_key, to_echo_modifiers, to_macos_keycode};
@@ -21,7 +24,13 @@ use crate::overlay::{OverlayAction, OverlayView, TopOverlay};
 use crate::render::{Renderer, ScaleMode};
 use crate::session::{FrameSlot, SessionCommand, StatusInfo, UiEvent, spawn_session};
 use crate::transport::EchoLink;
+use crate::unlock::UnlockHold;
 use crate::wire::{InputMessage, ScrollMomentum, ScrollPhase, pointer_buttons};
+
+pub(crate) enum AppEvent {
+    Launcher(LauncherEvent),
+    Ui(UiEvent),
+}
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{self, Write};
@@ -66,8 +75,12 @@ impl From<CmdArg> for CmdKeyMode {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Interactive Omarchy/TUI picker for your Tailscale Macs (default when run with no args)
-    Launch,
+    /// Open Echo's native Wayland launcher window (default when run with no args)
+    Launch {
+        /// Use the terminal TUI picker instead of the native Echo GUI window
+        #[arg(long)]
+        tui: bool,
+    },
     /// List macOS peers on your tailnet and show pairing + saved keyring unlock status
     List,
     /// Connect to a Mac by Tailscale short name, DNS name, or IP (pairs automatically if new)
@@ -169,8 +182,9 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    match cli.command.unwrap_or(Commands::Launch) {
-        Commands::Launch => launcher::run_launcher(),
+    match cli.command.unwrap_or(Commands::Launch { tui: false }) {
+        Commands::Launch { tui: true } => launcher::run_launcher(),
+        Commands::Launch { tui: false } => cmd_launch_gui(),
         Commands::List => cmd_list(),
         Commands::Identity => cmd_identity(),
         Commands::Forget { target } => cmd_forget(&target),
@@ -233,6 +247,52 @@ fn cmd_identity() -> Result<()> {
     println!("Viewer name: {viewer_name}");
     println!("Key hash:    {}", id.key_hash.to_hex());
     println!("Data dir:    {}", dir.display());
+    Ok(())
+}
+
+fn cmd_launch_gui() -> Result<()> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("creating tokio runtime")?;
+
+    let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+
+    let launcher_ctrl = LauncherController::new(rt.handle().clone(), proxy.clone());
+    let mut app = ViewerApp {
+        rt_handle: rt.handle().clone(),
+        launcher: Some(launcher_ctrl),
+        pending_link: None,
+        unlock_hold: None,
+        mac_name: String::new(),
+        cmd_mode: CmdKeyMode::Super,
+        grab_enabled: true,
+        inhibitor: None,
+        renderer: None,
+        window: None,
+        rctrl_tap_candidate: false,
+        frame_slot: Arc::new(FrameSlot::default()),
+        proxy,
+        cmd_tx: None,
+        modifiers: ModifiersState::empty(),
+        cursor_pos: (0.0, 0.0),
+        buttons_mask: 0,
+        last_click: None,
+        click_count: 1,
+        focused: true,
+        last_status: None,
+        last_title_update: Instant::now() - Duration::from_secs(10),
+        overlay: TopOverlay::new(),
+        scale_mode: ScaleMode::Fit,
+        show_detailed_stats: false,
+        clip_flash: None,
+        pointer_in_overlay: false,
+    };
+
+    event_loop.run_app(&mut app)?;
+    app.unlock_hold = None;
     Ok(())
 }
 
@@ -610,22 +670,24 @@ fn cmd_connect(
         cmd_mode
     );
 
-    let event_loop = EventLoop::<UiEvent>::with_user_event().build()?;
+    let event_loop = EventLoop::<AppEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
 
     let mut app = ViewerApp {
         rt_handle: rt.handle().clone(),
+        launcher: None,
         pending_link: Some(link),
+        unlock_hold: None,
         mac_name,
         cmd_mode,
         grab_enabled: grab_shortcuts,
         inhibitor: None,
+        renderer: None,
+        window: None,
         rctrl_tap_candidate: false,
         frame_slot: Arc::new(FrameSlot::default()),
         proxy,
-        window: None,
-        renderer: None,
         cmd_tx: None,
         modifiers: ModifiersState::empty(),
         cursor_pos: (0.0, 0.0),
@@ -644,13 +706,16 @@ fn cmd_connect(
 
     event_loop.run_app(&mut app)?;
     // Explicitly drop the VNC unlock hold on exit (letting macOS re-lock if it was locked).
+    app.unlock_hold = None;
     drop(unlock_hold);
     Ok(())
 }
 
 struct ViewerApp {
     rt_handle: tokio::runtime::Handle,
+    launcher: Option<LauncherController>,
     pending_link: Option<EchoLink>,
+    unlock_hold: Option<UnlockHold>,
     mac_name: String,
     cmd_mode: CmdKeyMode,
     grab_enabled: bool,
@@ -660,7 +725,7 @@ struct ViewerApp {
     window: Option<Arc<Window>>,
     rctrl_tap_candidate: bool,
     frame_slot: Arc<FrameSlot>,
-    proxy: winit::event_loop::EventLoopProxy<UiEvent>,
+    proxy: winit::event_loop::EventLoopProxy<AppEvent>,
     cmd_tx: Option<mpsc::UnboundedSender<SessionCommand>>,
     modifiers: ModifiersState,
     cursor_pos: (f64, f64),
@@ -879,14 +944,23 @@ impl ViewerApp {
     }
 }
 
-impl ApplicationHandler<UiEvent> for ViewerApp {
+impl ApplicationHandler<AppEvent> for ViewerApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
+        let in_launcher = self.launcher.is_some();
+        let (title, init_logical) = if in_launcher {
+            ("Echo".to_owned(), LogicalSize::new(460.0, 440.0))
+        } else {
+            (
+                format!("Echo — {} (connecting...)", self.mac_name),
+                LogicalSize::new(1440.0, 900.0),
+            )
+        };
         let attrs = WindowAttributes::default()
-            .with_title(format!("Echo — {} (connecting...)", self.mac_name))
-            .with_inner_size(LogicalSize::new(1440.0, 900.0))
+            .with_title(title)
+            .with_inner_size(init_logical)
             .with_name("echo-linux", "echo-linux");
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
@@ -897,7 +971,7 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
             }
         };
 
-        let renderer = match Renderer::new(window.clone()) {
+        let mut renderer = match Renderer::new(window.clone()) {
             Ok(r) => r,
             Err(e) => {
                 warn!("failed to initialize GPU renderer: {e:#}");
@@ -907,6 +981,16 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         };
 
         let init_size = renderer.surface_size();
+        if let Some(launcher) = &mut self.launcher {
+            launcher.draw(&mut renderer, window.scale_factor());
+            self.window = Some(window);
+            self.renderer = Some(renderer);
+            if let Some(l) = &self.launcher {
+                l.update_control_flow(event_loop);
+            }
+            return;
+        }
+
         self.inhibitor = ShortcutInhibitor::for_window(&window);
         if self.inhibitor.is_some() {
             self.sync_inhibitor();
@@ -934,13 +1018,26 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(l) = &mut self.launcher {
+            l.cancel_inflight();
+        }
         if let Some(tx) = &self.cmd_tx {
             let _ = tx.send(SessionCommand::Disconnect);
         }
         self.teardown_wayland();
+        self.unlock_hold = None;
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some(launcher) = &mut self.launcher {
+            if launcher.on_about_to_wait()
+                && let (Some(r), Some(w)) = (&mut self.renderer, &self.window)
+            {
+                launcher.draw(r, w.scale_factor());
+            }
+            launcher.update_control_flow(event_loop);
+            return;
+        }
         let clip_expired = self
             .clip_flash
             .as_ref()
@@ -955,37 +1052,82 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         self.update_control_flow(event_loop);
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UiEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: AppEvent) {
         match event {
-            UiEvent::PictureReady => {
-                if let Some(pic) = self.frame_slot.take()
-                    && let Some(renderer) = &mut self.renderer
-                {
-                    renderer.upload_picture(&pic);
+            AppEvent::Launcher(lev) => {
+                let connected = self.launcher.as_mut().and_then(|l| l.on_event(lev));
+                if let Some(conn) = connected {
+                    // Transition seamlessly from launcher -> live 4:4:4 Echo viewer in the SAME window!
+                    self.launcher = None;
+                    self.mac_name = conn.mac_name;
+                    self.unlock_hold = conn.unlock_hold;
+                    if let Some(win) = &self.window {
+                        win.set_cursor(CursorIcon::Default);
+                        win.set_title(&format!("Echo — {}", self.mac_name));
+                        let _ = win.request_inner_size(LogicalSize::new(1440.0, 900.0));
+                        self.inhibitor = ShortcutInhibitor::for_window(win);
+                        self.sync_inhibitor();
+                    }
+                    let init_size = self
+                        .renderer
+                        .as_ref()
+                        .map(|r| r.surface_size())
+                        .unwrap_or((1440, 900));
+                    let tx = spawn_session(
+                        conn.link,
+                        self.mac_name.clone(),
+                        init_size,
+                        self.frame_slot.clone(),
+                        self.proxy.clone(),
+                        &self.rt_handle,
+                    );
+                    self.cmd_tx = Some(tx);
+                    self.overlay = TopOverlay::new();
                     self.sync_overlay_and_draw();
+                    self.update_control_flow(event_loop);
+                } else if let Some(launcher) = &mut self.launcher {
+                    if let (Some(r), Some(w)) = (&mut self.renderer, &self.window) {
+                        launcher.draw(r, w.scale_factor());
+                    }
+                    launcher.update_control_flow(event_loop);
                 }
             }
-            UiEvent::StatusUpdate(info) => {
-                self.last_status = Some(info.clone());
-                self.update_title(&info);
-                if self.overlay.opacity() > 0.01 {
-                    self.sync_overlay_and_draw();
+            AppEvent::Ui(event) => {
+                match event {
+                    UiEvent::PictureReady => {
+                        if let Some(pic) = self.frame_slot.take()
+                            && let Some(renderer) = &mut self.renderer
+                        {
+                            renderer.upload_picture(&pic);
+                            self.sync_overlay_and_draw();
+                        }
+                    }
+                    UiEvent::StatusUpdate(info) => {
+                        self.last_status = Some(info.clone());
+                        self.update_title(&info);
+                        if self.overlay.opacity() > 0.01 {
+                            self.sync_overlay_and_draw();
+                        }
+                    }
+                    UiEvent::ClipboardSynced(msg) => {
+                        info!("{msg}");
+                        self.clip_flash = Some((
+                            "Clip Synced".to_owned(),
+                            Instant::now() + Duration::from_millis(1400),
+                        ));
+                        if self.overlay.opacity() > 0.01 {
+                            self.sync_overlay_and_draw();
+                        }
+                    }
+                    UiEvent::Disconnected(reason) => {
+                        info!("Disconnected: {reason}");
+                        self.teardown_wayland();
+                        event_loop.exit();
+                    }
                 }
-            }
-            UiEvent::ClipboardSynced(msg) => {
-                info!("{msg}");
-                self.clip_flash = Some(("Clip Synced".to_owned(), Instant::now() + Duration::from_millis(1400)));
-                if self.overlay.opacity() > 0.01 {
-                    self.sync_overlay_and_draw();
-                }
-            }
-            UiEvent::Disconnected(reason) => {
-                info!("Disconnected: {reason}");
-                self.teardown_wayland();
-                event_loop.exit();
+                self.update_control_flow(event_loop);
             }
         }
-        self.update_control_flow(event_loop);
     }
 
     fn window_event(
@@ -994,6 +1136,48 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         _id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(launcher) = &mut self.launcher {
+            match event {
+                WindowEvent::CloseRequested => {
+                    launcher.cancel_inflight();
+                    self.teardown_wayland();
+                    event_loop.exit();
+                }
+                WindowEvent::Resized(sz) => {
+                    if sz.width > 0 && sz.height > 0 {
+                        if let (Some(r), Some(w)) = (&mut self.renderer, &self.window) {
+                            r.resize(sz.width, sz.height);
+                            launcher.draw(r, w.scale_factor());
+                        }
+                    }
+                }
+                WindowEvent::RedrawRequested => {
+                    if let (Some(r), Some(w)) = (&mut self.renderer, &self.window) {
+                        launcher.draw(r, w.scale_factor());
+                    }
+                }
+                other => {
+                    let (redraw, exit) = if let Some(w) = &self.window {
+                        launcher.on_window_event(&other, w)
+                    } else {
+                        (false, false)
+                    };
+                    if exit {
+                        launcher.cancel_inflight();
+                        self.teardown_wayland();
+                        event_loop.exit();
+                        return;
+                    }
+                    if redraw
+                        && let (Some(r), Some(w)) = (&mut self.renderer, &self.window)
+                    {
+                        launcher.draw(r, w.scale_factor());
+                    }
+                    launcher.update_control_flow(event_loop);
+                }
+            }
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => {
                 if let Some(tx) = &self.cmd_tx {

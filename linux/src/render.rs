@@ -739,6 +739,18 @@ impl Renderer {
             .write_buffer(&self.overlay_uniform_buf, 0, u.as_bytes());
     }
 
+    /// Draws a single full-window RGBA frame (used by the native Echo GUI launcher window).
+    pub fn draw_fullscreen_rgba(&mut self, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
+        let pill = RasterizedPill {
+            width,
+            height,
+            rgba: rgba.to_vec(),
+        };
+        self.upload_overlay(&pill);
+        self.set_overlay_layout(0.0, 0.0, self.config.width, self.config.height, 1.0);
+        self.draw()
+    }
+
     pub fn draw(&mut self) -> Result<()> {
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,

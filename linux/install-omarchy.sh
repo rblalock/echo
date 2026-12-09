@@ -62,7 +62,7 @@ cat >"$DESKTOP_FILE" <<EOF
 Version=1.0
 Name=Echo
 Comment=Mac screen sharing over Tailscale (HEVC 4:4:4 over QUIC)
-Exec=xdg-terminal-exec --app-id=TUI.float -e $BIN_DIR/echo-linux launch
+Exec=$BIN_DIR/echo-linux launch
 Terminal=false
 Type=Application
 Icon=echo-linux

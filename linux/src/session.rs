@@ -129,7 +129,7 @@ pub fn spawn_session(
     mac_name: String,
     initial_size: (u32, u32),
     frame_slot: Arc<FrameSlot>,
-    event_proxy: winit::event_loop::EventLoopProxy<UiEvent>,
+    event_proxy: winit::event_loop::EventLoopProxy<crate::AppEvent>,
     rt: &tokio::runtime::Handle,
 ) -> mpsc::UnboundedSender<SessionCommand> {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -149,7 +149,7 @@ async fn run_session(
     mac_name: String,
     initial_size: (u32, u32),
     frame_slot: Arc<FrameSlot>,
-    event_proxy: winit::event_loop::EventLoopProxy<UiEvent>,
+    event_proxy: winit::event_loop::EventLoopProxy<crate::AppEvent>,
     mut cmd_rx: mpsc::UnboundedReceiver<SessionCommand>,
 ) {
     let clock = MonoClock::new();
@@ -210,7 +210,7 @@ async fn run_session(
                         decode_us_metric.store(dt_us, Ordering::Relaxed);
                         decode_fps_metric.fetch_add(1, Ordering::Relaxed);
                         decode_slot.store(pic);
-                        let _ = decode_proxy.send_event(UiEvent::PictureReady);
+                        let _ = decode_proxy.send_event(crate::AppEvent::Ui(UiEvent::PictureReady));
                     }
                     Ok(None) => {
                         if !is_newest {
@@ -312,7 +312,7 @@ async fn run_session(
                             s.display_index = chosen_idx;
                             s.display_count = list.len();
                             s.display_name = Some(chosen.name.clone());
-                            let _ = ctrl_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                            let _ = ctrl_proxy.send_event(crate::AppEvent::Ui(UiEvent::StatusUpdate(s.clone())));
                         }
                         set_display_and_send_viewport(
                             chosen,
@@ -333,7 +333,7 @@ async fn run_session(
                     );
                     if let Ok(mut s) = ctrl_status.lock() {
                         s.display_size = Some((width, height));
-                        let _ = ctrl_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                        let _ = ctrl_proxy.send_event(crate::AppEvent::Ui(UiEvent::StatusUpdate(s.clone())));
                     }
                 }
                 ControlMessage::ClockProbe { id, sent } => {
@@ -365,9 +365,9 @@ async fn run_session(
                         *last = Some(text.clone());
                     }
                     std::thread::spawn(move || clipboard::write_text(&text));
-                    let _ = ctrl_proxy.send_event(UiEvent::ClipboardSynced(
+                    let _ = ctrl_proxy.send_event(crate::AppEvent::Ui(UiEvent::ClipboardSynced(
                         "Pulled Mac clipboard".to_owned(),
-                    ));
+                    )));
                 }
                 ControlMessage::Notice(notice) => {
                     let text = match notice {
@@ -394,7 +394,7 @@ async fn run_session(
                     info!("Mac notice: {notice:?}");
                     if let Ok(mut s) = ctrl_status.lock() {
                         s.notice = text;
-                        let _ = ctrl_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                        let _ = ctrl_proxy.send_event(crate::AppEvent::Ui(UiEvent::StatusUpdate(s.clone())));
                     }
                 }
                 ControlMessage::FilesOffered { name, items, .. } => {
@@ -453,7 +453,7 @@ async fn run_session(
                     } else {
                         None
                     };
-                    let _ = probe_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                    let _ = probe_proxy.send_event(crate::AppEvent::Ui(UiEvent::StatusUpdate(s.clone())));
                 }
             }
         }
@@ -515,7 +515,7 @@ async fn run_session(
                             s.display_index = next_idx;
                             s.display_count = list.len();
                             s.display_name = Some(next.name.clone());
-                            let _ = cmd_proxy.send_event(UiEvent::StatusUpdate(s.clone()));
+                            let _ = cmd_proxy.send_event(crate::AppEvent::Ui(UiEvent::StatusUpdate(s.clone())));
                         }
                         set_display_and_send_viewport(next, &cmd_display, &cmd_winsize, &cmd_ctrl);
                     }
@@ -548,9 +548,9 @@ async fn run_session(
                             *p = Some(text.clone());
                         }
                         cmd_outbox.push(InputMessage::Clipboard(text));
-                        let _ = cmd_proxy.send_event(UiEvent::ClipboardSynced(
+                        let _ = cmd_proxy.send_event(crate::AppEvent::Ui(UiEvent::ClipboardSynced(
                             "Pushed clipboard -> Mac".to_owned(),
-                        ));
+                        )));
                     } else {
                         // Trigger Mac HostSession to read its clipboard and send ControlMessage::Clipboard.
                         cmd_outbox.push(InputMessage::LetGo);
@@ -586,7 +586,7 @@ async fn run_session(
 
     probe_task.abort();
     connection.close(0u32.into(), b"session ended");
-    let _ = event_proxy.send_event(UiEvent::Disconnected(reason));
+    let _ = event_proxy.send_event(crate::AppEvent::Ui(UiEvent::Disconnected(reason)));
     drop(decode_thread);
 }
 
