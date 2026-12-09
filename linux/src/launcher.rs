@@ -116,13 +116,24 @@ fn launch_mac(store: &PairedStore, mac: &TailscaleMac) -> Result<()> {
     let paired = is_paired(store, mac);
     let has_keyring = keyring::saved_username(&mac.dns_name).is_some();
 
-    // If not paired yet, run pairing interactively in this terminal first so the user sees the 6-digit code.
+    // If not paired yet, run ONLY the 6-digit pairing handshake in this terminal, then hand off
+    // to a detached native Echo window so this floating terminal closes immediately afterward!
     if !paired {
         println!(
             "\n{} is not paired yet — starting interactive pairing...\n",
             mac.name
         );
-        return run_foreground_connect(&mac.name, false);
+        let exe = std::env::current_exe().context("locating echo-linux binary")?;
+        let status = Command::new(exe)
+            .args(["connect", &mac.name, "--pair-only"])
+            .status()?;
+        if !status.success() {
+            pause_before_exit();
+            return Ok(());
+        }
+        println!("✓ Paired! Launching Echo...");
+        spawn_detached_connect(&mac.name, has_keyring)?;
+        return Ok(());
     }
 
     // Paired Mac: check quickly if it is locked AND lacks saved keyring credentials.

@@ -95,6 +95,9 @@ enum Commands {
         /// Auto-confirm pairing code locally (you still must click Allow on the Mac)
         #[arg(long)]
         yes: bool,
+        /// Stop right after pairing succeeds without opening the viewer window
+        #[arg(long, hide = true)]
+        pair_only: bool,
     },
     /// Unlock a locked Mac via Apple Screen Sharing (VNC/ARD port 5900), then open Echo
     Unlock {
@@ -181,6 +184,7 @@ fn main() -> Result<()> {
             no_keyring,
             name,
             yes,
+            pair_only,
         } => {
             if unlock {
                 cmd_unlock(
@@ -195,7 +199,7 @@ fn main() -> Result<()> {
                     yes,
                 )
             } else {
-                cmd_connect(&target, cmd_key.into(), !no_grab, name, yes, false, None)
+                cmd_connect(&target, cmd_key.into(), !no_grab, name, yes, false, pair_only, None)
             }
         }
         Commands::Unlock {
@@ -499,6 +503,7 @@ fn cmd_unlock(
             name_override,
             auto_yes,
             wait_for_echo_startup,
+            false,
             unlock_hold,
         )
     } else {
@@ -506,6 +511,7 @@ fn cmd_unlock(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_connect(
     target: &str,
     cmd_mode: CmdKeyMode,
@@ -513,6 +519,7 @@ fn cmd_connect(
     name_override: Option<String>,
     auto_yes: bool,
     retry_for_startup: bool,
+    pair_only: bool,
     unlock_hold: Option<(tokio::runtime::Runtime, unlock::UnlockHold)>,
 ) -> Result<()> {
     let viewer_name = name_override.unwrap_or_else(default_viewer_name);
@@ -591,6 +598,12 @@ fn cmd_connect(
         store.remember(mac_name.clone(), stable_addr.clone(), link.peer_key)?;
         Ok::<_, anyhow::Error>((link, mac_name))
     })?;
+
+    if pair_only {
+        link.connection.close(0u32.into(), b"paired");
+        info!("Paired with '{mac_name}'!");
+        return Ok(());
+    }
 
     info!(
         "Admitted to '{mac_name}'! Starting viewer window (Command key = {:?})...",
