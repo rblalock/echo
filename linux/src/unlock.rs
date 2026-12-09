@@ -122,16 +122,34 @@ fn read_password_hidden(prompt: &str) -> Result<String> {
     Ok(line)
 }
 
+/// Keeps the authenticated Apple Screen Sharing TCP session quietly open (0 video bytes/sec)
+/// for the lifetime of the Echo session. macOS `screensharingd` automatically re-locks a Mac
+/// when the VNC session that unlocked it disconnects; holding this guard prevents auto-relock
+/// while you work in Echo, and dropping it on exit lets macOS lock the Mac back up cleanly.
+pub struct UnlockHold {
+    keepalive_task: tokio::task::JoinHandle<()>,
+    drain_task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for UnlockHold {
+    fn drop(&mut self) {
+        self.keepalive_task.abort();
+        self.drain_task.abort();
+    }
+}
+
 /// Connects to Apple Screen Sharing (`host:5900`), authenticates with ARD (security type 30),
 /// initializes the RFB session (SetPixelFormat + SetEncodings + 1x1 FramebufferUpdateRequest),
-/// wakes the screen, types `password` + Return, and waits for unlock.
+/// wakes the screen, types `password` + Return, and returns an `UnlockHold` guard when `hold_open`
+/// is true so macOS doesn't immediately re-lock on VNC disconnect.
 pub async fn unlock_via_ard(
     dial_host: &str,
     username: &str,
     mut password: String,
     signal: Option<UnlockSignal>,
-) -> Result<bool> {
-    let result = unlock_inner(dial_host, username, &password, signal).await;
+    hold_open: bool,
+) -> Result<(bool, Option<UnlockHold>)> {
+    let result = unlock_inner(dial_host, username, &password, signal, hold_open).await;
     // Wipe password bytes from heap memory regardless of outcome.
     unsafe {
         for b in password.as_bytes_mut() {
@@ -147,7 +165,8 @@ async fn unlock_inner(
     username: &str,
     password: &str,
     signal: Option<UnlockSignal>,
-) -> Result<bool> {
+    hold_open: bool,
+) -> Result<(bool, Option<UnlockHold>)> {
     let addr = resolve_vnc_addr(dial_host)?;
     info!("Connecting to Apple Screen Sharing at {addr} to unlock...");
 
@@ -307,9 +326,8 @@ async fn unlock_inner(
     info!("Waiting for display wake & Lock Screen input readiness...");
     if let Some(sig) = &signal {
         if sig.wait_timeout(Duration::from_millis(1800)).await {
-            drain_task.abort();
-            let _ = writer.shutdown().await;
-            return Ok(true);
+            let hold = finish_vnc(writer, drain_task, hold_open).await;
+            return Ok((true, hold));
         }
     } else {
         tokio::time::sleep(Duration::from_millis(1800)).await;
@@ -352,13 +370,41 @@ async fn unlock_inner(
         }
     }
 
-    drain_task.abort();
-    let _ = writer.shutdown().await;
+    let hold = finish_vnc(writer, drain_task, hold_open && unlocked).await;
+    Ok((unlocked, hold))
+}
+
+async fn finish_vnc(
+    mut writer: OwnedWriteHalf,
+    drain_task: tokio::task::JoinHandle<()>,
+    hold_open: bool,
+) -> Option<UnlockHold> {
+    if !hold_open {
+        drain_task.abort();
+        let _ = writer.shutdown().await;
+        info!("Apple Screen Sharing disconnected.");
+        return None;
+    }
+
     info!(
-        "Apple Screen Sharing disconnected (unlocked={}).",
-        unlocked
+        "Holding idle Apple Screen Sharing session (0 video traffic) so macOS stays unlocked until Echo exits."
     );
-    Ok(unlocked)
+    let keepalive_task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(45));
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            // Harmless 8-byte SetEncodings(Raw) keepalive: zero effect on cursor, keys, or clipboard.
+            if send_set_encodings_raw(&mut writer).await.is_err() || writer.flush().await.is_err() {
+                break;
+            }
+        }
+        let _ = writer.shutdown().await;
+    });
+    Some(UnlockHold {
+        keepalive_task,
+        drain_task,
+    })
 }
 
 async fn type_password_and_return(writer: &mut OwnedWriteHalf, password: &str) -> Result<()> {

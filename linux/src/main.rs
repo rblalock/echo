@@ -156,7 +156,7 @@ fn main() -> Result<()> {
                     yes,
                 )
             } else {
-                cmd_connect(&target, cmd_key.into(), !no_grab, name, yes, false)
+                cmd_connect(&target, cmd_key.into(), !no_grab, name, yes, false, None)
             }
         }
         Commands::Unlock {
@@ -330,10 +330,12 @@ fn cmd_unlock(
         }
     }
 
+    let mut unlock_hold: Option<(tokio::runtime::Runtime, unlock::UnlockHold)> = None;
+
     if need_unlock {
         let (username, password) = unlock::prompt_credentials(&stable_addr, user)?;
-        let unlocked = rt.block_on(async {
-            let signal = if let Some(mut link) = watch_link.take() {
+        let (unlocked, hold) = rt.block_on(async {
+            if let Some(mut link) = watch_link.take() {
                 let sig = unlock::UnlockSignal::default();
                 let sig_bg = sig.clone();
                 let conn = link.connection.clone();
@@ -351,20 +353,24 @@ fn cmd_unlock(
                         }
                     }
                 });
-                let res = unlock::unlock_via_ard(&dial_addr, &username, password, Some(sig)).await;
+                let res =
+                    unlock::unlock_via_ard(&dial_addr, &username, password, Some(sig), then_connect)
+                        .await;
                 watcher.abort();
                 conn.close(0u32.into(), b"unlock done");
                 res
             } else {
-                unlock::unlock_via_ard(&dial_addr, &username, password, None).await
-            };
-            signal
+                unlock::unlock_via_ard(&dial_addr, &username, password, None, then_connect).await
+            }
         })?;
 
         if !unlocked {
             warn!(
                 "{stable_addr} still reported Locked after VNC unlock attempt (display may need a click into the password box or a slightly longer wake)."
             );
+        }
+        if let Some(h) = hold {
+            unlock_hold = Some((rt, h));
         }
     }
 
@@ -376,6 +382,7 @@ fn cmd_unlock(
             name_override,
             auto_yes,
             wait_for_echo_startup,
+            unlock_hold,
         )
     } else {
         Ok(())
@@ -389,6 +396,7 @@ fn cmd_connect(
     name_override: Option<String>,
     auto_yes: bool,
     retry_for_startup: bool,
+    unlock_hold: Option<(tokio::runtime::Runtime, unlock::UnlockHold)>,
 ) -> Result<()> {
     let viewer_name = name_override.unwrap_or_else(default_viewer_name);
     let identity = Identity::load_or_create(&viewer_name)?;
@@ -500,6 +508,8 @@ fn cmd_connect(
     };
 
     event_loop.run_app(&mut app)?;
+    // Explicitly drop the VNC unlock hold on exit (letting macOS re-lock if it was locked).
+    drop(unlock_hold);
     Ok(())
 }
 
