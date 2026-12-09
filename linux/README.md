@@ -24,14 +24,14 @@ This builds `echo-linux` in release mode, installs `~/.local/bin/echo-linux`, ex
 
 Press **`SUPER + SPACE`** and launch **Echo** (or run `echo-linux` with no arguments):
 
-- Opens a standalone native Wayland window (no terminal window required) listing every macOS peer on your tailnet with live `Online / Offline`, `Paired / New`, and `Auto-unlock` status.
+- Opens a standalone Wayland window listing every macOS peer on your tailnet with live `Online / Offline`, `Paired / New`, and `Auto-unlock` status.
 - **Navigation:**
   - `↑` / `↓` and `Enter` (or click a row) — connect and transition directly into the live 4:4:4 viewer in the same window
   - `L` (or click the **key icon** on a row) — save, update, or clear that Mac's unlock login in your Linux system keyring
   - `R` (or click **Refresh**) — refresh Tailscale peers
   - `Esc` — back / close
 - **In-window pairing:** First-time pairing displays the 6-digit commit-reveal code right inside the window to match against Echo's macOS approval prompt.
-- **In-window unlock prompt:** Selecting a locked Mac without a saved login opens a masked login sheet (supports `Tab`, `Backspace`, `Ctrl+V` paste, and saving in GNOME Keyring).
+- **In-window unlock prompt:** Selecting a locked Mac without a saved login opens a masked login sheet with an option to save credentials in your system keyring.
 
 ## Top-Edge Hover Bar
 
@@ -104,14 +104,12 @@ echo-linux forget <mac-name>
 echo-linux identity
 ```
 
-## Privacy & Local State
+## Local Files
 
-No personal hostnames, keys, or passwords are stored in this repository. Runtime state lives strictly under standard XDG directories:
-
-- `~/.local/share/echo/identity.p8` (`0600`) — this Linux machine's ECDSA P-256 private key
+- `~/.local/share/echo/identity.p8` (`0600`) — this machine's ECDSA P-256 identity key
 - `~/.local/share/echo/paired.json` (`0600`) — pinned Mac public-key hashes and addresses
 - `~/.local/state/echo/echo.log` — detached launcher logs (when using `--tui`)
-- **Linux System Keyring** (`org.freedesktop.secrets`) — optional encrypted macOS unlock credentials
+- **System Keyring** (`org.freedesktop.secrets`) — optional encrypted macOS unlock credentials
 
 ## Architecture & Testing
 

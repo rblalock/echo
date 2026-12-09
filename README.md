@@ -26,7 +26,7 @@ The pairing code comes from both keys and random values one side commits to befo
 
 ## Linux / Omarchy Viewer (`echo-linux`)
 
-This fork adds a native Linux viewer (`echo-linux`, in [`linux/`](linux/README.md)) speaking EchoWire v3 over QUIC/mTLS so you can view and control Macs running **unmodified stock Echo** from Linux (Wayland / Hyprland / Omarchy) with full 4:4:4 Retina clarity and low latency.
+This fork adds a native Linux viewer ([`linux/`](linux/README.md)) so you can view and control Macs running **stock Echo** from Linux (Wayland / Hyprland / Omarchy) with full 4:4:4 Retina clarity and low latency.
 
 ### Quick Install (Omarchy / Arch Linux)
 
@@ -37,29 +37,17 @@ cd echo
 ./linux/install-omarchy.sh
 ```
 
-`install-omarchy.sh` builds `echo-linux` in release mode, installs `~/.local/bin/echo-linux`, extracts Echo's native icon from `Resources/AppIcon.icns`, and adds **Echo** to your app launcher (`SUPER + SPACE` → **Echo**).
+`install-omarchy.sh` builds `echo-linux`, installs `~/.local/bin/echo-linux`, extracts Echo's app icon, and adds **Echo** to your app launcher (`SUPER + SPACE` → **Echo**).
 
-### How It Works
+### Features
 
-1. **Native Launcher Window (`SUPER + SPACE` → `Echo`):** Opens a standalone Wayland window (no terminal required) listing your Tailscale Macs with live online, paired, and auto-unlock status. Click a Mac or use `↑/↓` + `Enter` to connect; first-time 6-digit pairing and optional unlock login happen right inside the window, then transition seamlessly into the live 4:4:4 viewer.
-2. **Sharp 4:4:4 Video & Low Latency:** Decodes Echo's HEVC Main 4:4:4 stream with zero-frame-delay slice threading (`libavcodec`) and renders BT.709 YCbCr 4:4:4 → RGB directly on the GPU via `wgpu` (Vulkan), sending immediate `FrameAck`s and `ClockProbe` replies so the Mac's adaptive pacer stays responsive.
-3. **Keyboard Shortcut Passthrough (Hyprland / Wayland):** Uses Wayland's `zwp_keyboard_shortcuts_inhibit_v1` protocol while focused so `Super+C`, `Super+V`, `Super+W`, `Super+Space`, `Super+Tab`, etc. go straight to the Mac as `⌘` shortcuts instead of triggering Omarchy/Hyprland bindings. Tap **`Right Ctrl`** (or **`Ctrl+Alt+Shift+G`**) at any time to release shortcuts back to Linux.
-4. **Top-Edge Hover Bar:** Move your cursor to the very top edge (centered) to fade in a compact control pill:
-   - Toggle **Keys → Mac / Linux** (`RCtrl`) and **Cmd: Super / Alt**
-   - Toggle **Fit** vs **1:1** native Retina pixels (with smooth cursor-follow panning)
-   - One-click **Sync Clip** (push/pull Wayland clipboard)
-   - **Display 1/N** switcher on multi-monitor Macs
-   - Live **FPS / RTT / decode** stats (click for detailed view), **Fullscreen**, and **Close**
-5. **Unlocking a Locked Mac & Keyring Persistence:** Echo intentionally blocks input on the macOS lock screen. With **Screen Sharing** enabled on the Mac (*System Settings → General → Sharing*), clicking the key icon (or `L`) saves your macOS unlock login encrypted in your Linux system keyring (`gnome-keyring` via `secret-tool`). Whenever you open a locked Mac, `echo-linux` probes Echo first (skipping VNC if already unlocked), unlocks via Apple Screen Sharing (RFB 3.8 + ARD type 30), holds an idle zero-video-traffic VNC session so macOS doesn't immediately re-lock, and drops the hold when you close Echo so macOS auto-locks the Mac back up.
-6. **Clipboard & Drag-and-Drop:** Pressing `⌘V` automatically pushes your Wayland clipboard to the Mac; unfocusing the window pulls text copied on the Mac into Linux; dropping local files or folders onto the Echo window sends them to the Mac over Echo's file lane.
+- **Native Launcher Window:** Opens a standalone Wayland window listing your Tailscale Macs with live online, paired, and unlock-login status. First-time 6-digit pairing and optional unlock login happen right inside the window before transitioning into the live session.
+- **4:4:4 HEVC & Low Latency:** Zero-frame-delay HEVC 4:4:4 decoding (`libavcodec`) with direct Vulkan BT.709 YCbCr → RGB rendering (`wgpu`).
+- **Keyboard Shortcut Passthrough:** Grabs Wayland/Hyprland shortcuts while focused so `Super+C`, `Super+V`, `Super+W`, `Super+Space`, `Super+Tab`, etc. go straight to the Mac as `⌘` shortcuts. Tap **`Right Ctrl`** (or **`Ctrl+Alt+Shift+G`**) at any time to release shortcuts back to Linux.
+- **Top-Edge Hover Bar:** Move your cursor to the top-center edge to reveal controls for keyboard grab, **Fit / 1:1 Retina** scaling (with cursor-follow panning), clipboard sync, multi-display switching, `Cmd` modifier mapping (`Super` / `Alt`), live FPS/RTT stats, fullscreen, and close.
+- **Unlock Locked Macs:** Echo intentionally blocks input on the macOS lock screen. With **Screen Sharing** enabled on the Mac (*System Settings → General → Sharing*), click the key icon (or press `L`) to save your macOS login in your Linux system keyring and automatically unlock a locked Mac when connecting (re-locking when you close Echo).
+- **Clipboard & Drag-and-Drop:** `⌘V` pushes your Wayland clipboard to the Mac, unfocusing pulls text copied on the Mac back to Linux, and dropping local files or folders onto the window sends them to the Mac.
 
-### Privacy & Local State
-
-No personal hostnames, keys, or credentials are stored in this repository. Runtime state lives strictly in standard XDG user directories:
-- `~/.local/share/echo/identity.p8` (`0600`) — this Linux machine's ECDSA P-256 identity key
-- `~/.local/share/echo/paired.json` (`0600`) — pinned Mac public-key hashes
-- **Linux System Keyring** (`org.freedesktop.secrets`) — optional encrypted macOS unlock credentials (never written to plain-text files)
-
-See [`linux/README.md`](linux/README.md) for the full CLI reference (`list`, `connect`, `unlock`, `auth`, `forget`, `launch --tui`) and architecture details.
+See [`linux/README.md`](linux/README.md) for the full CLI reference and technical details.
 
 
