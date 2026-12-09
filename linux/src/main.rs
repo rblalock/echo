@@ -226,7 +226,7 @@ fn cmd_forget(target: &str) -> Result<()> {
 
 enum LockProbe {
     Unlocked,
-    Locked,
+    Locked(EchoLink),
     Unreachable,
 }
 
@@ -272,10 +272,11 @@ async fn probe_echo_lock_state(
             _ => break,
         }
     }
-    link.connection.close(0u32.into(), b"probe done");
     if locked {
-        LockProbe::Locked
+        // Keep the Echo link open so we receive Notice::Unlocked live the instant macOS unlocks!
+        LockProbe::Locked(link)
     } else {
+        link.connection.close(0u32.into(), b"probe done");
         LockProbe::Unlocked
     }
 }
@@ -307,6 +308,7 @@ fn cmd_unlock(
 
     let mut need_unlock = true;
     let mut wait_for_echo_startup = false;
+    let mut watch_link: Option<EchoLink> = None;
 
     if !force && let Some(key) = pinned_key {
         info!("Checking whether {stable_addr} is locked before touching VNC...");
@@ -315,8 +317,9 @@ fn cmd_unlock(
                 info!("{stable_addr} is already unlocked — skipping VNC unlock.");
                 need_unlock = false;
             }
-            LockProbe::Locked => {
+            LockProbe::Locked(link) => {
                 info!("{stable_addr} is locked — proceeding with Apple Screen Sharing (ARD) unlock.");
+                watch_link = Some(link);
             }
             LockProbe::Unreachable => {
                 info!(
@@ -329,7 +332,40 @@ fn cmd_unlock(
 
     if need_unlock {
         let (username, password) = unlock::prompt_credentials(&stable_addr, user)?;
-        rt.block_on(unlock::unlock_via_ard(&dial_addr, &username, password))?;
+        let unlocked = rt.block_on(async {
+            let signal = if let Some(mut link) = watch_link.take() {
+                let sig = unlock::UnlockSignal::default();
+                let sig_bg = sig.clone();
+                let conn = link.connection.clone();
+                let watcher = tokio::spawn(async move {
+                    while let Ok(msg) = transport::recv_control(
+                        &mut link.control_rx,
+                        wire::Lane::Control.max_body_len(),
+                    )
+                    .await
+                    {
+                        if matches!(msg, wire::ControlMessage::Notice(wire::Notice::Unlocked)) {
+                            info!("Echo confirmed Mac is now UNLOCKED!");
+                            sig_bg.mark_unlocked();
+                            break;
+                        }
+                    }
+                });
+                let res = unlock::unlock_via_ard(&dial_addr, &username, password, Some(sig)).await;
+                watcher.abort();
+                conn.close(0u32.into(), b"unlock done");
+                res
+            } else {
+                unlock::unlock_via_ard(&dial_addr, &username, password, None).await
+            };
+            signal
+        })?;
+
+        if !unlocked {
+            warn!(
+                "{stable_addr} still reported Locked after VNC unlock attempt (display may need a click into the password box or a slightly longer wake)."
+            );
+        }
     }
 
     if then_connect {

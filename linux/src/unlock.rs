@@ -1,8 +1,8 @@
 //! One-shot macOS Lock Screen / LoginWindow unlocker over Apple Screen Sharing (RFB 3.8 + ARD type 30).
 //!
 //! Connects to port 5900 using Apple Remote Desktop Diffie-Hellman + AES-128-ECB authentication,
-//! wakes the lock screen, types the password + Return, and immediately disconnects so Echo can
-//! take over with low-latency HEVC 4:4:4 over QUIC.
+//! completes RFB SetPixelFormat/SetEncodings/FramebufferUpdateRequest so `screensharingd` activates
+//! its input injector, wakes the lock screen, types the password + Return, and disconnects cleanly.
 //!
 //! Passwords are read from the TTY with echo disabled, never logged, never stored on disk, and
 //! wiped from memory before returning.
@@ -17,16 +17,46 @@ use rand::RngCore;
 use std::io::{self, BufRead, Write};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::os::unix::io::AsRawFd;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tracing::info;
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::sync::Notify;
+use tracing::{debug, info};
 
 const VNC_PORT: u16 = 5900;
 const RFB_CLIENT_VERSION: &[u8; 12] = b"RFB 003.008\n";
 const SEC_APPLE_ARD: u8 = 30;
 const KEYSYM_SHIFT_L: u32 = 0xFFE1;
 const KEYSYM_RETURN: u32 = 0xFF0D;
+
+/// Live unlock signal driven by Echo's `Notice::Unlocked` when Echo is already connected.
+#[derive(Clone, Default)]
+pub struct UnlockSignal {
+    unlocked: Arc<AtomicBool>,
+    notify: Arc<Notify>,
+}
+
+impl UnlockSignal {
+    pub fn mark_unlocked(&self) {
+        self.unlocked.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        self.unlocked.load(Ordering::Acquire)
+    }
+
+    pub async fn wait_timeout(&self, dur: Duration) -> bool {
+        if self.is_unlocked() {
+            return true;
+        }
+        let _ = tokio::time::timeout(dur, self.notify.notified()).await;
+        self.is_unlocked()
+    }
+}
 
 /// Prompts for macOS username (defaulting to `$USER` or `default_user`) and password with TTY echo disabled.
 pub fn prompt_credentials(mac_label: &str, default_user: Option<&str>) -> Result<(String, String)> {
@@ -93,9 +123,15 @@ fn read_password_hidden(prompt: &str) -> Result<String> {
 }
 
 /// Connects to Apple Screen Sharing (`host:5900`), authenticates with ARD (security type 30),
-/// wakes the screen, types `password` + Return, waits briefly, and closes the VNC session.
-pub async fn unlock_via_ard(dial_host: &str, username: &str, mut password: String) -> Result<()> {
-    let result = unlock_inner(dial_host, username, &password).await;
+/// initializes the RFB session (SetPixelFormat + SetEncodings + 1x1 FramebufferUpdateRequest),
+/// wakes the screen, types `password` + Return, and waits for unlock.
+pub async fn unlock_via_ard(
+    dial_host: &str,
+    username: &str,
+    mut password: String,
+    signal: Option<UnlockSignal>,
+) -> Result<bool> {
+    let result = unlock_inner(dial_host, username, &password, signal).await;
     // Wipe password bytes from heap memory regardless of outcome.
     unsafe {
         for b in password.as_bytes_mut() {
@@ -106,7 +142,12 @@ pub async fn unlock_via_ard(dial_host: &str, username: &str, mut password: Strin
     result
 }
 
-async fn unlock_inner(dial_host: &str, username: &str, password: &str) -> Result<()> {
+async fn unlock_inner(
+    dial_host: &str,
+    username: &str,
+    password: &str,
+    signal: Option<UnlockSignal>,
+) -> Result<bool> {
     let addr = resolve_vnc_addr(dial_host)?;
     info!("Connecting to Apple Screen Sharing at {addr} to unlock...");
 
@@ -201,7 +242,10 @@ async fn unlock_inner(dial_host: &str, username: &str, password: &str) -> Result
     }
 
     // 5. ClientInit (shared = 1) + ServerInit
-    stream.write_all(&[1u8]).await.context("sending ClientInit")?;
+    stream
+        .write_all(&[1u8])
+        .await
+        .context("sending ClientInit")?;
     let width = stream.read_u16().await.context("reading ServerInit width")?;
     let height = stream
         .read_u16()
@@ -215,45 +259,174 @@ async fn unlock_inner(dial_host: &str, username: &str, password: &str) -> Result
     let _desktop_name = read_rfb_string(&mut stream).await.unwrap_or_default();
 
     info!(
-        "Authenticated to Apple Screen Sharing ({width}x{height}); waking and unlocking lock screen..."
+        "Authenticated to Apple Screen Sharing ({width}x{height}); initializing RFB session and waking lock screen..."
     );
 
-    // 6. Wake display gently with a pointer move + Shift tap (never inserts characters).
-    send_rfb_pointer(&mut stream, width / 2, height / 2).await?;
-    send_rfb_key(&mut stream, KEYSYM_SHIFT_L, true).await?;
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    send_rfb_key(&mut stream, KEYSYM_SHIFT_L, false).await?;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    // Split stream so we continuously drain incoming RFB frames/messages (keeping screensharingd's
+    // state machine moving and preventing TCP backpressure).
+    let (mut reader, mut writer) = stream.into_split();
+    let got_first_fb = Arc::new(Notify::new());
+    let first_fb_flag = Arc::new(AtomicBool::new(false));
+    let fb_notify = got_first_fb.clone();
+    let fb_flag = first_fb_flag.clone();
+    let drain_task = tokio::spawn(async move {
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if !fb_flag.swap(true, Ordering::AcqRel) {
+                        debug!("Received first {n} bytes from Apple Screen Sharing server");
+                        fb_notify.notify_waiters();
+                    }
+                }
+            }
+        }
+    });
 
-    // 7. Type password characters + Return into the Lock Screen / LoginWindow.
+    // 6. Send SetPixelFormat + SetEncodings (Raw) + 1x1 FramebufferUpdateRequest so macOS
+    //    screensharingd completes session init and enables remote HID event injection.
+    send_set_pixel_format(&mut writer, &pixel_format).await?;
+    send_set_encodings_raw(&mut writer).await?;
+    send_fb_update_request(&mut writer, false, 0, 0, 1, 1).await?;
+    writer.flush().await?;
+
+    if !first_fb_flag.load(Ordering::Acquire) {
+        let _ = tokio::time::timeout(Duration::from_secs(2), got_first_fb.notified()).await;
+    }
+
+    // 7. Wake display gently with a pointer move + Shift tap (never inserts characters), then
+    //    wait past screensharingd's ~1.5-2s post-init / display-wake input grace window.
+    send_rfb_pointer(&mut writer, width / 2, height / 2).await?;
+    send_rfb_pointer(&mut writer, (width / 2).saturating_add(4), height / 2).await?;
+    send_rfb_key(&mut writer, KEYSYM_SHIFT_L, true).await?;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    send_rfb_key(&mut writer, KEYSYM_SHIFT_L, false).await?;
+    writer.flush().await?;
+
+    info!("Waiting for display wake & Lock Screen input readiness...");
+    if let Some(sig) = &signal {
+        if sig.wait_timeout(Duration::from_millis(1800)).await {
+            drain_task.abort();
+            let _ = writer.shutdown().await;
+            return Ok(true);
+        }
+    } else {
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+    }
+
+    // 8. Type password + Return (retry once ONLY if Echo's live signal confirms it is still locked).
+    let max_attempts = if signal.is_some() { 2 } else { 1 };
+    let mut unlocked = false;
+
+    for attempt in 1..=max_attempts {
+        if let Some(sig) = &signal
+            && sig.is_unlocked()
+        {
+            unlocked = true;
+            break;
+        }
+
+        if attempt > 1 {
+            info!("Mac still locked after first attempt — nudging wake and retrying unlock...");
+            send_fb_update_request(&mut writer, true, 0, 0, 1, 1).await?;
+            send_rfb_pointer(&mut writer, width / 2, height / 2).await?;
+            send_rfb_key(&mut writer, KEYSYM_SHIFT_L, true).await?;
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            send_rfb_key(&mut writer, KEYSYM_SHIFT_L, false).await?;
+            writer.flush().await?;
+            tokio::time::sleep(Duration::from_millis(900)).await;
+        }
+
+        type_password_and_return(&mut writer, password).await?;
+
+        if let Some(sig) = &signal {
+            if sig.wait_timeout(Duration::from_millis(3200)).await {
+                unlocked = true;
+                break;
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(2000)).await;
+            unlocked = true;
+            break;
+        }
+    }
+
+    drain_task.abort();
+    let _ = writer.shutdown().await;
+    info!(
+        "Apple Screen Sharing disconnected (unlocked={}).",
+        unlocked
+    );
+    Ok(unlocked)
+}
+
+async fn type_password_and_return(writer: &mut OwnedWriteHalf, password: &str) -> Result<()> {
     for ch in password.chars() {
         let keysym = char_to_keysym(ch);
         let needs_shift = needs_shift_for_char(ch);
         if needs_shift {
-            send_rfb_key(&mut stream, KEYSYM_SHIFT_L, true).await?;
-            tokio::time::sleep(Duration::from_millis(8)).await;
+            send_rfb_key(writer, KEYSYM_SHIFT_L, true).await?;
+            tokio::time::sleep(Duration::from_millis(15)).await;
         }
-        send_rfb_key(&mut stream, keysym, true).await?;
-        tokio::time::sleep(Duration::from_millis(12)).await;
-        send_rfb_key(&mut stream, keysym, false).await?;
+        send_rfb_key(writer, keysym, true).await?;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        send_rfb_key(writer, keysym, false).await?;
         if needs_shift {
-            tokio::time::sleep(Duration::from_millis(8)).await;
-            send_rfb_key(&mut stream, KEYSYM_SHIFT_L, false).await?;
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            send_rfb_key(writer, KEYSYM_SHIFT_L, false).await?;
         }
-        tokio::time::sleep(Duration::from_millis(15)).await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    tokio::time::sleep(Duration::from_millis(40)).await;
-    send_rfb_key(&mut stream, KEYSYM_RETURN, true).await?;
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    send_rfb_key(&mut stream, KEYSYM_RETURN, false).await?;
-    stream.flush().await?;
-
-    // Give macOS a moment to unlock before closing VNC.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    let _ = stream.shutdown().await;
-    info!("Unlock sequence sent and Apple Screen Sharing disconnected.");
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    send_rfb_key(writer, KEYSYM_RETURN, true).await?;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    send_rfb_key(writer, KEYSYM_RETURN, false).await?;
+    writer.flush().await?;
     Ok(())
+}
+
+async fn send_set_pixel_format(writer: &mut OwnedWriteHalf, pixel_format: &[u8; 16]) -> Result<()> {
+    let mut msg = [0u8; 20];
+    msg[0] = 0; // SetPixelFormat
+    msg[4..20].copy_from_slice(pixel_format);
+    writer
+        .write_all(&msg)
+        .await
+        .context("sending RFB SetPixelFormat")
+}
+
+async fn send_set_encodings_raw(writer: &mut OwnedWriteHalf) -> Result<()> {
+    let mut msg = [0u8; 8];
+    msg[0] = 2; // SetEncodings
+    msg[2..4].copy_from_slice(&1u16.to_be_bytes());
+    msg[4..8].copy_from_slice(&0i32.to_be_bytes()); // Raw encoding
+    writer
+        .write_all(&msg)
+        .await
+        .context("sending RFB SetEncodings")
+}
+
+async fn send_fb_update_request(
+    writer: &mut OwnedWriteHalf,
+    incremental: bool,
+    x: u16,
+    y: u16,
+    w: u16,
+    h: u16,
+) -> Result<()> {
+    let mut msg = [0u8; 10];
+    msg[0] = 3; // FramebufferUpdateRequest
+    msg[1] = u8::from(incremental);
+    msg[2..4].copy_from_slice(&x.to_be_bytes());
+    msg[4..6].copy_from_slice(&y.to_be_bytes());
+    msg[6..8].copy_from_slice(&w.to_be_bytes());
+    msg[8..10].copy_from_slice(&h.to_be_bytes());
+    writer
+        .write_all(&msg)
+        .await
+        .context("sending RFB FramebufferUpdateRequest")
 }
 
 fn build_ard_response(
@@ -327,24 +500,50 @@ fn char_to_keysym(ch: char) -> u32 {
 }
 
 fn needs_shift_for_char(ch: char) -> bool {
-    ch.is_ascii_uppercase() || matches!(ch, '~' | '!' | '@' | '#' | '$' | '%' | '^' | '&' | '*' | '(' | ')' | '_' | '+' | '{' | '}' | '|' | ':' | '"' | '<' | '>' | '?')
+    ch.is_ascii_uppercase()
+        || matches!(
+            ch,
+            '~' | '!'
+                | '@'
+                | '#'
+                | '$'
+                | '%'
+                | '^'
+                | '&'
+                | '*'
+                | '('
+                | ')'
+                | '_'
+                | '+'
+                | '{'
+                | '}'
+                | '|'
+                | ':'
+                | '"'
+                | '<'
+                | '>'
+                | '?'
+        )
 }
 
-async fn send_rfb_key(stream: &mut TcpStream, keysym: u32, down: bool) -> Result<()> {
+async fn send_rfb_key(writer: &mut OwnedWriteHalf, keysym: u32, down: bool) -> Result<()> {
     let mut msg = [0u8; 8];
     msg[0] = 4; // RFB KeyEvent
     msg[1] = u8::from(down);
     msg[4..8].copy_from_slice(&keysym.to_be_bytes());
-    stream.write_all(&msg).await.context("sending RFB KeyEvent")
+    writer
+        .write_all(&msg)
+        .await
+        .context("sending RFB KeyEvent")
 }
 
-async fn send_rfb_pointer(stream: &mut TcpStream, x: u16, y: u16) -> Result<()> {
+async fn send_rfb_pointer(writer: &mut OwnedWriteHalf, x: u16, y: u16) -> Result<()> {
     let mut msg = [0u8; 6];
     msg[0] = 5; // RFB PointerEvent
     msg[1] = 0; // no buttons
     msg[2..4].copy_from_slice(&x.to_be_bytes());
     msg[4..6].copy_from_slice(&y.to_be_bytes());
-    stream
+    writer
         .write_all(&msg)
         .await
         .context("sending RFB PointerEvent")
@@ -392,7 +591,8 @@ mod tests {
     fn ard_response_produces_128_byte_ciphertext_and_key_len_pub() {
         let prime = vec![0xFF; 128];
         let server_pub = vec![0x02; 128];
-        let (ct, pub_key) = build_ard_response(2, &prime, &server_pub, "alice", "secret").unwrap();
+        let (ct, pub_key) =
+            build_ard_response(2, &prime, &server_pub, "alice", "secret").unwrap();
         assert_eq!(ct.len(), 128);
         assert_eq!(pub_key.len(), 128);
     }
