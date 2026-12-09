@@ -1,0 +1,60 @@
+# Echo Linux Viewer (`echo-linux`)
+
+Native Linux viewer for [Echo](https://echotail.net/) — low-latency HEVC 4:4:4 Mac screen sharing over Tailscale or LAN via QUIC/mTLS.
+
+Works directly with unmodified Echo on macOS 26+ (Apple Silicon).
+
+## Features
+
+- **EchoWire v3** over QUIC (UDP `7678`, ALPN `echo`, mTLS ECDSA P-256)
+- **Commit-reveal 6-digit pairing** compatible with Echo's macOS approval dialog
+- **Zero-frame-delay HEVC 4:4:4 decode** (FFmpeg `libavcodec` slice-threaded low-delay mode)
+- **GPU BT.709 YCbCr 4:4:4 → RGB rendering** via `wgpu` (Vulkan/Wayland) with `Mailbox`/`Immediate` low-latency presentation
+- **Low-latency input** with pointer coalescing, monotonic timestamps, and immediate `FrameAck` / `ClockProbe` pacing
+- **Clipboard sync** (`wl-copy` / `wl-paste` on Wayland): automatically pushes Linux clipboard to the Mac before `⌘V`, and pulls Mac clipboard when window focus leaves
+- **Drag-and-drop files & folders** from Linux onto the Echo window (over Echo's side file lane `5`)
+- **Tailscale discovery** via `tailscale status --json`
+
+## Privacy & Local State
+
+No personal hostnames, keys, or certificates are stored in this repository. Runtime state is stored strictly in `$XDG_DATA_HOME/echo/` (default `~/.local/share/echo/`) with `0600` permissions:
+
+- `identity.p8` — this Linux machine's ECDSA P-256 private key
+- `paired.json` — pinned Mac public key hashes and addresses
+
+## Requirements (Arch / Omarchy)
+
+```sh
+sudo pacman -S --needed ffmpeg wl-clipboard tailscale rust
+```
+
+## Build & Install
+
+```sh
+cd linux
+cargo test
+cargo build --release
+install -Dm755 target/release/echo-linux ~/.local/bin/echo-linux
+```
+
+## Usage
+
+```sh
+# List macOS peers on your tailnet and pairing status
+echo-linux list
+
+# Connect (and pair on first run) using Tailscale short name, DNS name, or IP
+echo-linux connect <mac-name>
+
+# Use Super instead of Alt as macOS Command (default is Alt so Hyprland Super bindings don't collide)
+echo-linux connect <mac-name> --cmd-key super
+
+# Forget a paired Mac locally
+echo-linux forget <mac-name>
+```
+
+### Omarchy / Hyprland Tips
+
+- By default, `--cmd-key alt` maps **Alt → Command (`⌘`)** and **Super → Option (`⌥`)**, so `⌘C`, `⌘V`, `⌘W`, `⌘Space`, and `⌘Tab` go straight to your Mac without triggering Hyprland `Super` shortcuts.
+- Switching focus away from the Echo window releases all held keys/buttons (`LetGo`) and triggers the Mac to send any text you copied there into your Linux clipboard.
+- Dropping a local file or folder onto the Echo window transfers it straight to the Mac at the cursor location.

@@ -3,3 +3,8 @@
 /dist
 .DS_Store
 /internal
+linux/target/
+*.key
+*.pem
+paired.json
+

@@ -1,0 +1,529 @@
+mod clipboard;
+mod decode;
+mod files;
+mod identity;
+mod keymap;
+mod render;
+mod session;
+mod tailscale;
+mod transport;
+mod wire;
+
+use crate::identity::{Identity, PairedStore, default_viewer_name};
+use crate::keymap::{CmdKeyMode, is_cmd_v, to_echo_modifiers, to_macos_keycode};
+use crate::render::Renderer;
+use crate::session::{FrameSlot, SessionCommand, StatusInfo, UiEvent, spawn_session};
+use crate::transport::EchoLink;
+use crate::wire::{InputMessage, ScrollMomentum, ScrollPhase, pointer_buttons};
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand, ValueEnum};
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{ModifiersState, PhysicalKey};
+use winit::window::{Window, WindowAttributes, WindowId};
+
+#[derive(Parser)]
+#[command(
+    name = "echo-linux",
+    about = "Native Linux viewer for Echo — low-latency 4:4:4 Mac screen sharing over Tailscale/QUIC"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum CmdArg {
+    /// Map Alt -> macOS Command (recommended on Hyprland/Omarchy so Cmd shortcuts don't collide with Super)
+    Alt,
+    /// Map Super -> macOS Command (1:1 physical Mac layout)
+    Super,
+}
+
+impl From<CmdArg> for CmdKeyMode {
+    fn from(v: CmdArg) -> Self {
+        match v {
+            CmdArg::Alt => CmdKeyMode::Alt,
+            CmdArg::Super => CmdKeyMode::Super,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// List macOS peers on your tailnet and show which ones are already paired
+    List,
+    /// Connect to a Mac by Tailscale short name, DNS name, or IP (pairs automatically if new)
+    Connect {
+        /// Target Mac name, DNS name, or IP address
+        target: String,
+        /// Which Linux key acts as macOS Command (default: alt on Hyprland/Omarchy)
+        #[arg(long, value_enum, default_value = "alt")]
+        cmd_key: CmdArg,
+        /// Display name shown to the Mac during pairing/session (defaults to system hostname)
+        #[arg(long)]
+        name: Option<String>,
+        /// Auto-confirm pairing code locally (you still must click Allow on the Mac)
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Forget a previously paired Mac locally
+    Forget {
+        /// Mac name, address, or key hash prefix
+        target: String,
+    },
+    /// Show this Linux machine's Echo identity key hash and data directory
+    Identity,
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .init();
+
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::List => cmd_list(),
+        Commands::Identity => cmd_identity(),
+        Commands::Forget { target } => cmd_forget(&target),
+        Commands::Connect {
+            target,
+            cmd_key,
+            name,
+            yes,
+        } => cmd_connect(&target, cmd_key.into(), name, yes),
+    }
+}
+
+fn cmd_identity() -> Result<()> {
+    let viewer_name = default_viewer_name();
+    let id = Identity::load_or_create(&viewer_name)?;
+    let dir = identity::data_dir()?;
+    println!("Viewer name: {viewer_name}");
+    println!("Key hash:    {}", id.key_hash.to_hex());
+    println!("Data dir:    {}", dir.display());
+    Ok(())
+}
+
+fn cmd_list() -> Result<()> {
+    let store = PairedStore::load()?;
+    let macs = tailscale::discover_macs()?;
+    if macs.is_empty() {
+        println!("No macOS peers found in `tailscale status --json`.");
+        return Ok(());
+    }
+    println!("{:<22} {:<8} {:<8} {}", "NAME", "STATUS", "PAIRED", "ADDRESS");
+    for m in macs {
+        let status = if m.online { "online" } else { "offline" };
+        let paired = if store.key_for_address(&m.dns_name).is_some()
+            || m.tailscale_ip
+                .as_deref()
+                .and_then(|ip| store.key_for_address(ip))
+                .is_some()
+        {
+            "yes"
+        } else {
+            "no"
+        };
+        let addr = m.tailscale_ip.as_deref().unwrap_or(&m.dns_name);
+        println!("{:<22} {:<8} {:<8} {}", m.name, status, paired, addr);
+    }
+    Ok(())
+}
+
+fn cmd_forget(target: &str) -> Result<()> {
+    let mut store = PairedStore::load()?;
+    let removed = store.forget(target)?;
+    println!("Forgot {removed} paired Mac(s) matching '{target}'.");
+    Ok(())
+}
+
+fn cmd_connect(
+    target: &str,
+    cmd_mode: CmdKeyMode,
+    name_override: Option<String>,
+    auto_yes: bool,
+) -> Result<()> {
+    let viewer_name = name_override.unwrap_or_else(default_viewer_name);
+    let identity = Identity::load_or_create(&viewer_name)?;
+    let mut store = PairedStore::load()?;
+
+    let (dial_addr, stable_addr) = tailscale::resolve_target(target);
+    let pinned_key = store
+        .key_for_address(&stable_addr)
+        .or_else(|| store.key_for_address(&dial_addr))
+        .or_else(|| store.key_for_address(target));
+
+    info!(
+        "Connecting to {} (dial={}:7678, pinned={})",
+        stable_addr,
+        dial_addr,
+        pinned_key.is_some()
+    );
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("creating tokio runtime")?;
+
+    let (link, mac_name) = rt.block_on(async {
+        let mut link = EchoLink::dial(&dial_addr, &identity, pinned_key, Duration::from_secs(6)).await?;
+        let knows_mac = store.contains_key(link.peer_key);
+
+        let mac_name = link
+            .admit(&viewer_name, knows_mac, |mac_name, code| async move {
+                let grouped = format!("{} {}", &code[..3], &code[3..]);
+                println!("\n=== Pair with {mac_name} ===");
+                println!("Code:  {grouped}");
+                println!("Confirm this code matches on {mac_name} and click Allow there.");
+                if auto_yes {
+                    println!("(--yes set: confirmed locally, waiting for {mac_name}...)");
+                    return true;
+                }
+                tokio::task::spawn_blocking(move || {
+                    print!("Does the code match? [Y/n]: ");
+                    let _ = io::stdout().flush();
+                    let mut line = String::new();
+                    if io::stdin().read_line(&mut line).is_err() {
+                        return false;
+                    }
+                    let trimmed = line.trim().to_ascii_lowercase();
+                    trimmed.is_empty() || trimmed == "y" || trimmed == "yes"
+                })
+                .await
+                .unwrap_or(false)
+            })
+            .await?;
+
+        store.remember(mac_name.clone(), stable_addr.clone(), link.peer_key)?;
+        Ok::<_, anyhow::Error>((link, mac_name))
+    })?;
+
+    info!(
+        "Admitted to '{mac_name}'! Starting viewer window (Command key = {:?})...",
+        cmd_mode
+    );
+
+    let event_loop = EventLoop::<UiEvent>::with_user_event().build()?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+
+    let mut app = ViewerApp {
+        rt_handle: rt.handle().clone(),
+        pending_link: Some(link),
+        mac_name,
+        cmd_mode,
+        frame_slot: Arc::new(FrameSlot::default()),
+        proxy,
+        window: None,
+        renderer: None,
+        cmd_tx: None,
+        modifiers: ModifiersState::empty(),
+        cursor_pos: (0.0, 0.0),
+        buttons_mask: 0,
+        last_click: None,
+        click_count: 1,
+        focused: true,
+        last_title_update: Instant::now() - Duration::from_secs(10),
+    };
+
+    event_loop.run_app(&mut app)?;
+    Ok(())
+}
+
+struct ViewerApp {
+    rt_handle: tokio::runtime::Handle,
+    pending_link: Option<EchoLink>,
+    mac_name: String,
+    cmd_mode: CmdKeyMode,
+    frame_slot: Arc<FrameSlot>,
+    proxy: winit::event_loop::EventLoopProxy<UiEvent>,
+    window: Option<Arc<Window>>,
+    renderer: Option<Renderer>,
+    cmd_tx: Option<mpsc::UnboundedSender<SessionCommand>>,
+    modifiers: ModifiersState,
+    cursor_pos: (f64, f64),
+    buttons_mask: u8,
+    last_click: Option<(Instant, u8, (f64, f64))>,
+    click_count: u8,
+    focused: bool,
+    last_title_update: Instant,
+}
+
+impl ViewerApp {
+    fn normalized_pointer(&self) -> (u16, u16) {
+        let Some(renderer) = &self.renderer else {
+            return (0, 0);
+        };
+        let rect = renderer.picture_rect();
+        if rect.width <= 0.0 || rect.height <= 0.0 {
+            return (0, 0);
+        }
+        let fx = ((self.cursor_pos.0 - rect.x) / rect.width).clamp(0.0, 1.0);
+        let fy = ((self.cursor_pos.1 - rect.y) / rect.height).clamp(0.0, 1.0);
+        ((fx * 65535.0).round() as u16, (fy * 65535.0).round() as u16)
+    }
+
+    fn send_input(&self, msg: InputMessage) {
+        if let Some(tx) = &self.cmd_tx {
+            let _ = tx.send(SessionCommand::Input(msg));
+        }
+    }
+
+    fn update_title(&mut self, info: &StatusInfo) {
+        if self.last_title_update.elapsed() < Duration::from_millis(400) && info.notice.is_none() {
+            return;
+        }
+        self.last_title_update = Instant::now();
+        let Some(win) = &self.window else {
+            return;
+        };
+        let cmd_hint = match self.cmd_mode {
+            CmdKeyMode::Alt => "⌘=Alt",
+            CmdKeyMode::Super => "⌘=Super",
+        };
+        let mut parts = vec![format!("Echo — {}", info.mac_name)];
+        if let Some((w, h)) = info.display_size {
+            parts.push(format!("{w}x{h}"));
+        }
+        if info.fps > 0.0 {
+            parts.push(format!("{:.0} fps", info.fps));
+        }
+        if let Some(rtt) = info.rtt_ms {
+            parts.push(format!("rtt {rtt:.1}ms"));
+        }
+        if let Some(dec) = info.decode_ms {
+            parts.push(format!("dec {dec:.1}ms"));
+        }
+        parts.push(cmd_hint.to_owned());
+        if let Some(notice) = &info.notice {
+            parts.push(format!("[{notice}]"));
+        }
+        win.set_title(&parts.join(" · "));
+    }
+}
+
+impl ApplicationHandler<UiEvent> for ViewerApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = WindowAttributes::default()
+            .with_title(format!("Echo — {} (connecting...)", self.mac_name))
+            .with_inner_size(LogicalSize::new(1440.0, 900.0));
+        let window = match event_loop.create_window(attrs) {
+            Ok(w) => Arc::new(w),
+            Err(e) => {
+                warn!("failed to create window: {e}");
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let renderer = match Renderer::new(window.clone()) {
+            Ok(r) => r,
+            Err(e) => {
+                warn!("failed to initialize GPU renderer: {e:#}");
+                event_loop.exit();
+                return;
+            }
+        };
+
+        let init_size = renderer.surface_size();
+        self.window = Some(window);
+        self.renderer = Some(renderer);
+
+        if let Some(link) = self.pending_link.take() {
+            let tx = spawn_session(
+                link,
+                self.mac_name.clone(),
+                init_size,
+                self.frame_slot.clone(),
+                self.proxy.clone(),
+                &self.rt_handle,
+            );
+            self.cmd_tx = Some(tx);
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UiEvent) {
+        match event {
+            UiEvent::PictureReady => {
+                if let Some(pic) = self.frame_slot.take()
+                    && let Some(renderer) = &mut self.renderer
+                {
+                    renderer.upload_picture(&pic);
+                    if let Err(e) = renderer.draw() {
+                        warn!("render error: {e:#}");
+                    }
+                }
+            }
+            UiEvent::StatusUpdate(info) => {
+                self.update_title(&info);
+            }
+            UiEvent::Disconnected(reason) => {
+                info!("Disconnected: {reason}");
+                event_loop.exit();
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _id: WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::CloseRequested => {
+                if let Some(tx) = &self.cmd_tx {
+                    let _ = tx.send(SessionCommand::Disconnect);
+                }
+                event_loop.exit();
+            }
+            WindowEvent::Resized(new_size) => {
+                if new_size.width > 0 && new_size.height > 0 {
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.resize(new_size.width, new_size.height);
+                        let _ = renderer.draw();
+                    }
+                    if let Some(tx) = &self.cmd_tx {
+                        let _ = tx.send(SessionCommand::Resize {
+                            width: new_size.width,
+                            height: new_size.height,
+                        });
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Some(renderer) = &mut self.renderer {
+                    let _ = renderer.draw();
+                }
+            }
+            WindowEvent::Focused(focused) => {
+                self.focused = focused;
+                if !focused {
+                    // Release all held keys/buttons on Mac AND trigger Mac clipboard sync back to Linux!
+                    self.buttons_mask = 0;
+                    self.send_input(InputMessage::LetGo);
+                }
+            }
+            WindowEvent::ModifiersChanged(mods) => {
+                self.modifiers = mods.state();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_pos = (position.x, position.y);
+                let (x, y) = self.normalized_pointer();
+                self.send_input(InputMessage::Pointer {
+                    x,
+                    y,
+                    buttons: self.buttons_mask,
+                    sent: 0,
+                });
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let (btn_num, mask) = match button {
+                    MouseButton::Left => (0u8, pointer_buttons::LEFT),
+                    MouseButton::Right => (1u8, pointer_buttons::RIGHT),
+                    MouseButton::Middle => (2u8, pointer_buttons::OTHER),
+                    MouseButton::Back => (3u8, pointer_buttons::OTHER),
+                    MouseButton::Forward => (4u8, pointer_buttons::OTHER),
+                    MouseButton::Other(n) => ((n as u8).min(31), pointer_buttons::OTHER),
+                };
+                let down = state == ElementState::Pressed;
+                if down {
+                    self.buttons_mask |= mask;
+                    let now = Instant::now();
+                    if let Some((prev_t, prev_btn, (px, py))) = self.last_click
+                        && prev_btn == btn_num
+                        && now.duration_since(prev_t) < Duration::from_millis(400)
+                        && (self.cursor_pos.0 - px).hypot(self.cursor_pos.1 - py) < 8.0
+                    {
+                        self.click_count = self.click_count.saturating_add(1).min(3);
+                    } else {
+                        self.click_count = 1;
+                    }
+                    self.last_click = Some((now, btn_num, self.cursor_pos));
+                } else {
+                    self.buttons_mask &= !mask;
+                }
+                let (x, y) = self.normalized_pointer();
+                self.send_input(InputMessage::Click {
+                    button: btn_num,
+                    down,
+                    count: self.click_count.max(1),
+                    x,
+                    y,
+                    sent: 0,
+                });
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (dx, dy, lines) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        ((x * 100.0).round() as i32, (y * 100.0).round() as i32, true)
+                    }
+                    MouseScrollDelta::PixelDelta(p) => (
+                        (p.x * 100.0).round() as i32,
+                        (p.y * 100.0).round() as i32,
+                        false,
+                    ),
+                };
+                self.send_input(InputMessage::Scroll {
+                    dx,
+                    dy,
+                    lines,
+                    phase: ScrollPhase::None,
+                    momentum: ScrollMomentum::None,
+                    sent: 0,
+                });
+            }
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(code),
+                        state,
+                        ..
+                    },
+                ..
+            } => {
+                let down = state == ElementState::Pressed;
+                if let Some(mac_code) = to_macos_keycode(code, self.cmd_mode) {
+                    let echo_mods = to_echo_modifiers(self.modifiers, self.cmd_mode);
+
+                    // Push local Linux Wayland clipboard to Mac right before ⌘V so paste is seamless!
+                    if down
+                        && is_cmd_v(mac_code, echo_mods)
+                        && let Some(text) = clipboard::read_text()
+                    {
+                        self.send_input(InputMessage::Clipboard(text));
+                    }
+
+                    self.send_input(InputMessage::Key {
+                        code: mac_code,
+                        down,
+                        modifiers: echo_mods,
+                        sent: 0,
+                    });
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                let (x, y) = self.normalized_pointer();
+                if let Some(tx) = &self.cmd_tx {
+                    let _ = tx.send(SessionCommand::DropFile { path, x, y });
+                }
+            }
+            _ => {}
+        }
+    }
+}
