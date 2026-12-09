@@ -4,6 +4,8 @@ mod files;
 mod identity;
 mod inhibit;
 mod keymap;
+mod keyring;
+mod launcher;
 mod render;
 mod session;
 mod tailscale;
@@ -30,6 +32,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{ModifiersState, PhysicalKey};
+use winit::platform::wayland::WindowAttributesExtWayland;
 use winit::window::{Window, WindowAttributes, WindowId};
 
 #[derive(Parser)]
@@ -39,7 +42,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 )]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -61,7 +64,9 @@ impl From<CmdArg> for CmdKeyMode {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// List macOS peers on your tailnet and show which ones are already paired
+    /// Interactive Omarchy/TUI picker for your Tailscale Macs (default when run with no args)
+    Launch,
+    /// List macOS peers on your tailnet and show pairing + saved keyring unlock status
     List,
     /// Connect to a Mac by Tailscale short name, DNS name, or IP (pairs automatically if new)
     Connect {
@@ -76,9 +81,12 @@ enum Commands {
         /// If the Mac is locked (or at LoginWindow), unlock it over Apple Screen Sharing (VNC/ARD) first
         #[arg(long)]
         unlock: bool,
-        /// macOS username for --unlock (defaults to $USER or interactive prompt)
+        /// macOS username for --unlock (defaults to saved keyring user, $USER, or interactive prompt)
         #[arg(long)]
         user: Option<String>,
+        /// Ignore saved keyring credentials and prompt interactively
+        #[arg(long)]
+        no_keyring: bool,
         /// Display name shown to the Mac during pairing/session (defaults to system hostname)
         #[arg(long)]
         name: Option<String>,
@@ -90,9 +98,12 @@ enum Commands {
     Unlock {
         /// Target Mac name, DNS name, or IP address
         target: String,
-        /// macOS username (defaults to interactive prompt with $USER)
+        /// macOS username (defaults to saved keyring user, $USER, or interactive prompt)
         #[arg(long)]
         user: Option<String>,
+        /// Ignore saved keyring credentials and prompt interactively
+        #[arg(long)]
+        no_keyring: bool,
         /// Only unlock the Mac; do not open the Echo viewer window afterward
         #[arg(long)]
         no_connect: bool,
@@ -112,6 +123,11 @@ enum Commands {
         #[arg(long)]
         yes: bool,
     },
+    /// Manage saved macOS unlock credentials in the Linux system keyring (GNOME Keyring / Secret Service)
+    Auth {
+        #[command(subcommand)]
+        action: AuthCommands,
+    },
     /// Forget a previously paired Mac locally
     Forget {
         /// Mac name, address, or key hash prefix
@@ -119,6 +135,23 @@ enum Commands {
     },
     /// Show this Linux machine's Echo identity key hash and data directory
     Identity,
+}
+
+#[derive(Subcommand)]
+enum AuthCommands {
+    /// Save macOS unlock username + password in your system keyring for a Mac
+    Set {
+        /// Target Mac name, DNS name, or IP address
+        target: String,
+        /// macOS username (defaults to interactive prompt with $USER)
+        #[arg(long)]
+        user: Option<String>,
+    },
+    /// Remove saved unlock credentials from your system keyring for a Mac
+    Clear {
+        /// Target Mac name, DNS name, or IP address
+        target: String,
+    },
 }
 
 fn main() -> Result<()> {
@@ -131,16 +164,19 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    match cli.command {
+    match cli.command.unwrap_or(Commands::Launch) {
+        Commands::Launch => launcher::run_launcher(),
         Commands::List => cmd_list(),
         Commands::Identity => cmd_identity(),
         Commands::Forget { target } => cmd_forget(&target),
+        Commands::Auth { action } => cmd_auth(action),
         Commands::Connect {
             target,
             cmd_key,
             no_grab,
             unlock,
             user,
+            no_keyring,
             name,
             yes,
         } => {
@@ -148,6 +184,7 @@ fn main() -> Result<()> {
                 cmd_unlock(
                     &target,
                     user.as_deref(),
+                    !no_keyring,
                     true,
                     false,
                     cmd_key.into(),
@@ -162,6 +199,7 @@ fn main() -> Result<()> {
         Commands::Unlock {
             target,
             user,
+            no_keyring,
             no_connect,
             force,
             cmd_key,
@@ -171,6 +209,7 @@ fn main() -> Result<()> {
         } => cmd_unlock(
             &target,
             user.as_deref(),
+            !no_keyring,
             !no_connect,
             force,
             cmd_key.into(),
@@ -191,6 +230,33 @@ fn cmd_identity() -> Result<()> {
     Ok(())
 }
 
+fn cmd_auth(action: AuthCommands) -> Result<()> {
+    match action {
+        AuthCommands::Set { target, user } => {
+            let (_dial, stable) = tailscale::resolve_target(&target);
+            let existing = user
+                .or_else(|| keyring::saved_username(&stable));
+            let (username, mut password) = unlock::prompt_credentials(&stable, existing.as_deref())?;
+            let res = keyring::store(&stable, &username, &password);
+            unsafe {
+                for b in password.as_bytes_mut() {
+                    std::ptr::write_volatile(b, 0);
+                }
+            }
+            password.clear();
+            res?;
+            println!("Saved unlock login for {stable} ({username}) in system keyring.");
+            Ok(())
+        }
+        AuthCommands::Clear { target } => {
+            let (_dial, stable) = tailscale::resolve_target(&target);
+            keyring::clear(&stable)?;
+            println!("Cleared saved unlock login for {stable} from system keyring.");
+            Ok(())
+        }
+    }
+}
+
 fn cmd_list() -> Result<()> {
     let store = PairedStore::load()?;
     let macs = tailscale::discover_macs()?;
@@ -198,7 +264,10 @@ fn cmd_list() -> Result<()> {
         println!("No macOS peers found in `tailscale status --json`.");
         return Ok(());
     }
-    println!("{:<22} {:<8} {:<8} {}", "NAME", "STATUS", "PAIRED", "ADDRESS");
+    println!(
+        "{:<22} {:<8} {:<8} {:<16} {}",
+        "NAME", "STATUS", "PAIRED", "UNLOCK LOGIN", "ADDRESS"
+    );
     for m in macs {
         let status = if m.online { "online" } else { "offline" };
         let paired = if store.key_for_address(&m.dns_name).is_some()
@@ -211,8 +280,14 @@ fn cmd_list() -> Result<()> {
         } else {
             "no"
         };
+        let login = keyring::saved_username(&m.dns_name)
+            .map(|u| format!("saved ({u})"))
+            .unwrap_or_else(|| "—".to_owned());
         let addr = m.tailscale_ip.as_deref().unwrap_or(&m.dns_name);
-        println!("{:<22} {:<8} {:<8} {}", m.name, status, paired, addr);
+        println!(
+            "{:<22} {:<8} {:<8} {:<16} {}",
+            m.name, status, paired, login, addr
+        );
     }
     Ok(())
 }
@@ -224,13 +299,13 @@ fn cmd_forget(target: &str) -> Result<()> {
     Ok(())
 }
 
-enum LockProbe {
+pub(crate) enum LockProbe {
     Unlocked,
     Locked(EchoLink),
     Unreachable,
 }
 
-async fn probe_echo_lock_state(
+pub(crate) async fn probe_echo_lock_state(
     dial_addr: &str,
     identity: &Identity,
     pinned_key: crate::identity::KeyHash,
@@ -285,6 +360,7 @@ async fn probe_echo_lock_state(
 fn cmd_unlock(
     target: &str,
     user: Option<&str>,
+    use_keyring: bool,
     then_connect: bool,
     force: bool,
     cmd_mode: CmdKeyMode,
@@ -333,7 +409,25 @@ fn cmd_unlock(
     let mut unlock_hold: Option<(tokio::runtime::Runtime, unlock::UnlockHold)> = None;
 
     if need_unlock {
-        let (username, password) = unlock::prompt_credentials(&stable_addr, user)?;
+        let mut from_keyring = false;
+        let (username, password) = if use_keyring
+            && let Some((saved_user, saved_pass)) = keyring::lookup(&stable_addr)
+        {
+            info!("Using saved unlock login for {stable_addr} ({saved_user}) from system keyring.");
+            from_keyring = true;
+            let chosen_user = user.map(ToOwned::to_owned).unwrap_or(saved_user);
+            (chosen_user, saved_pass)
+        } else {
+            unlock::prompt_credentials(&stable_addr, user)?
+        };
+
+        // Keep a copy only if we may offer to save interactively right after a successful unlock.
+        let save_candidate = if !from_keyring && use_keyring && keyring::is_available() {
+            Some((username.clone(), password.clone()))
+        } else {
+            None
+        };
+
         let (unlocked, hold) = rt.block_on(async {
             if let Some(mut link) = watch_link.take() {
                 let sig = unlock::UnlockSignal::default();
@@ -363,6 +457,27 @@ fn cmd_unlock(
                 unlock::unlock_via_ard(&dial_addr, &username, password, None, then_connect).await
             }
         })?;
+
+        if let Some((u, mut p)) = save_candidate {
+            if unlocked
+                && launcher::prompt_yes_no(
+                    &format!("Save unlock login for {stable_addr} in system keyring? [Y/n]: "),
+                    true,
+                )
+            {
+                if let Err(e) = keyring::store(&stable_addr, &u, &p) {
+                    warn!("Could not save unlock login to keyring: {e:#}");
+                } else {
+                    info!("Saved unlock login for {stable_addr} in system keyring.");
+                }
+            }
+            unsafe {
+                for b in p.as_bytes_mut() {
+                    std::ptr::write_volatile(b, 0);
+                }
+            }
+            p.clear();
+        }
 
         if !unlocked {
             warn!(
@@ -625,7 +740,8 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         }
         let attrs = WindowAttributes::default()
             .with_title(format!("Echo — {} (connecting...)", self.mac_name))
-            .with_inner_size(LogicalSize::new(1440.0, 900.0));
+            .with_inner_size(LogicalSize::new(1440.0, 900.0))
+            .with_name("echo-linux", "echo-linux");
         let window = match event_loop.create_window(attrs) {
             Ok(w) => Arc::new(w),
             Err(e) => {

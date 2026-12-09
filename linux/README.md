@@ -25,32 +25,36 @@ No personal hostnames, keys, or certificates are stored in this repository. Runt
 ## Requirements (Arch / Omarchy)
 
 ```sh
-sudo pacman -S --needed ffmpeg wl-clipboard tailscale rust
+sudo pacman -S --needed ffmpeg wl-clipboard libsecret gum tailscale rust
 ```
 
-## Build & Install
+## Build & Install (Omarchy)
 
 ```sh
-cd linux
-cargo test
-cargo build --release
-install -Dm755 target/release/echo-linux ~/.local/bin/echo-linux
+./linux/install-omarchy.sh
 ```
+
+This builds `echo-linux` in release mode, installs `~/.local/bin/echo-linux`, extracts Echo's native icon from `Resources/AppIcon.icns`, and adds **Echo** to your Omarchy app launcher (`SUPER + SPACE`).
 
 ## Usage
 
 ```sh
-# List macOS peers on your tailnet and pairing status
+# Open the interactive Omarchy Mac picker (also launched from SUPER + SPACE -> Echo)
+echo-linux
+
+# List macOS peers on your tailnet with pairing & saved keyring login status
 echo-linux list
 
-# Connect (and pair on first run) using Tailscale short name, DNS name, or IP
-echo-linux connect <mac-name>
+# Save your macOS unlock login once into the Linux system keyring (GNOME Keyring / Secret Service)
+echo-linux auth set <mac-name>
 
-# Unlock a locked Mac via Apple Screen Sharing (VNC/ARD port 5900), then open Echo
-# (Automatically checks Echo first and skips VNC if the Mac is already unlocked!)
-echo-linux unlock <mac-name>
-# or
+# Clear saved unlock login from keyring
+echo-linux auth clear <mac-name>
+
+# Connect (auto-unlocks via Apple Screen Sharing using keyring if locked, and auto-relocks on exit)
 echo-linux connect <mac-name> --unlock
+# or
+echo-linux unlock <mac-name>
 
 # Start without grabbing Wayland/Hyprland shortcuts (optional: map Alt -> Command instead)
 echo-linux connect <mac-name> --no-grab --cmd-key alt
@@ -59,12 +63,13 @@ echo-linux connect <mac-name> --no-grab --cmd-key alt
 echo-linux forget <mac-name>
 ```
 
-### Unlocking a Locked Mac (`unlock`)
+### Unlocking a Locked Mac & Keyring Persistence
 
-Echo intentionally blocks remote input on the macOS lock screen. `echo-linux unlock <mac>` solves this cleanly:
-1. First probes Echo over QUIC — if the Mac is already unlocked, it **skips VNC completely** (never prompts for your password and never risks typing it into an open app).
-2. If the Mac is locked (or at the LoginWindow after a reboot), it prompts for your macOS username and password (TTY echo disabled, never stored or logged, wiped from memory), authenticates over Apple Screen Sharing (**RFB 3.8 + ARD type 30**, port `5900`), unlocks the screen, disconnects VNC, and drops straight into your low-latency 4:4:4 Echo session.
-3. Requires **Screen Sharing** (or **Remote Management**) enabled in macOS *System Settings → General → Sharing*.
+Echo intentionally blocks remote input on the macOS lock screen. `echo-linux unlock <mac>` (and the Omarchy launcher) solves this cleanly:
+1. Probes Echo over QUIC first — if the Mac is already unlocked, it **skips VNC completely** (never prompts for your password and never risks typing it into an open app).
+2. If the Mac is locked (or at the LoginWindow after a reboot), it looks up your macOS unlock login in your Linux system keyring (`secret-tool` / GNOME Keyring) — or prompts once with hidden TTY input and offers to save it in the keyring.
+3. Authenticates over Apple Screen Sharing (**RFB 3.8 + ARD type 30**, port `5900`), wakes and unlocks the screen, and holds an idle **zero-video-traffic** VNC guard for the lifetime of the Echo session so macOS doesn't immediately re-lock. When you close Echo, the hold drops and macOS automatically locks the Mac back up.
+4. Requires **Screen Sharing** (or **Remote Management**) enabled in macOS *System Settings → General → Sharing*.
 
 ### Omarchy / Hyprland Tips
 
