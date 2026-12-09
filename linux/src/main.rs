@@ -2,6 +2,7 @@ mod clipboard;
 mod decode;
 mod files;
 mod identity;
+mod inhibit;
 mod keymap;
 mod render;
 mod session;
@@ -10,7 +11,8 @@ mod transport;
 mod wire;
 
 use crate::identity::{Identity, PairedStore, default_viewer_name};
-use crate::keymap::{CmdKeyMode, is_cmd_v, to_echo_modifiers, to_macos_keycode};
+use crate::inhibit::ShortcutInhibitor;
+use crate::keymap::{CmdKeyMode, is_cmd_v, modifier_bit_for_key, to_echo_modifiers, to_macos_keycode};
 use crate::render::Renderer;
 use crate::session::{FrameSlot, SessionCommand, StatusInfo, UiEvent, spawn_session};
 use crate::transport::EchoLink;
@@ -64,9 +66,12 @@ enum Commands {
     Connect {
         /// Target Mac name, DNS name, or IP address
         target: String,
-        /// Which Linux key acts as macOS Command (default: alt on Hyprland/Omarchy)
-        #[arg(long, value_enum, default_value = "alt")]
+        /// Which Linux key acts as macOS Command (default: super when Wayland shortcut grab is on)
+        #[arg(long, value_enum, default_value = "super")]
         cmd_key: CmdArg,
+        /// Start without grabbing Wayland/Hyprland compositor shortcuts
+        #[arg(long)]
+        no_grab: bool,
         /// Display name shown to the Mac during pairing/session (defaults to system hostname)
         #[arg(long)]
         name: Option<String>,
@@ -100,9 +105,10 @@ fn main() -> Result<()> {
         Commands::Connect {
             target,
             cmd_key,
+            no_grab,
             name,
             yes,
-        } => cmd_connect(&target, cmd_key.into(), name, yes),
+        } => cmd_connect(&target, cmd_key.into(), !no_grab, name, yes),
     }
 }
 
@@ -152,6 +158,7 @@ fn cmd_forget(target: &str) -> Result<()> {
 fn cmd_connect(
     target: &str,
     cmd_mode: CmdKeyMode,
+    grab_shortcuts: bool,
     name_override: Option<String>,
     auto_yes: bool,
 ) -> Result<()> {
@@ -224,6 +231,9 @@ fn cmd_connect(
         pending_link: Some(link),
         mac_name,
         cmd_mode,
+        grab_enabled: grab_shortcuts,
+        inhibitor: None,
+        rctrl_tap_candidate: false,
         frame_slot: Arc::new(FrameSlot::default()),
         proxy,
         window: None,
@@ -235,6 +245,7 @@ fn cmd_connect(
         last_click: None,
         click_count: 1,
         focused: true,
+        last_status: None,
         last_title_update: Instant::now() - Duration::from_secs(10),
     };
 
@@ -247,6 +258,9 @@ struct ViewerApp {
     pending_link: Option<EchoLink>,
     mac_name: String,
     cmd_mode: CmdKeyMode,
+    grab_enabled: bool,
+    inhibitor: Option<ShortcutInhibitor>,
+    rctrl_tap_candidate: bool,
     frame_slot: Arc<FrameSlot>,
     proxy: winit::event_loop::EventLoopProxy<UiEvent>,
     window: Option<Arc<Window>>,
@@ -258,10 +272,33 @@ struct ViewerApp {
     last_click: Option<(Instant, u8, (f64, f64))>,
     click_count: u8,
     focused: bool,
+    last_status: Option<StatusInfo>,
     last_title_update: Instant,
 }
 
 impl ViewerApp {
+    fn sync_inhibitor(&mut self) {
+        let want = self.grab_enabled && self.focused;
+        if let Some(inh) = &mut self.inhibitor {
+            inh.set_active(want);
+        }
+    }
+
+    fn toggle_grab(&mut self) {
+        self.grab_enabled = !self.grab_enabled;
+        self.sync_inhibitor();
+        if !self.grab_enabled {
+            self.send_input(InputMessage::LetGo);
+        }
+        info!(
+            "Wayland shortcut grab: {}",
+            if self.grab_enabled { "ON (shortcuts -> Mac)" } else { "OFF (shortcuts -> Linux)" }
+        );
+        self.last_title_update = Instant::now() - Duration::from_secs(10);
+        if let Some(status) = self.last_status.clone() {
+            self.update_title(&status);
+        }
+    }
     fn normalized_pointer(&self) -> (u16, u16) {
         let Some(renderer) = &self.renderer else {
             return (0, 0);
@@ -307,6 +344,13 @@ impl ViewerApp {
             parts.push(format!("dec {dec:.1}ms"));
         }
         parts.push(cmd_hint.to_owned());
+        if let Some(inh) = &self.inhibitor {
+            if inh.is_active() {
+                parts.push("Keys→Mac (RightCtrl to release)".to_owned());
+            } else {
+                parts.push("Keys→Linux (RightCtrl to grab)".to_owned());
+            }
+        }
         if let Some(notice) = &info.notice {
             parts.push(format!("[{notice}]"));
         }
@@ -341,6 +385,14 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
         };
 
         let init_size = renderer.surface_size();
+        self.inhibitor = ShortcutInhibitor::for_window(&window);
+        if self.inhibitor.is_some() {
+            self.sync_inhibitor();
+            info!(
+                "Wayland keyboard shortcut inhibitor ready (grab={}; tap Right Ctrl or Ctrl+Alt+Shift+G to toggle)",
+                self.grab_enabled
+            );
+        }
         self.window = Some(window);
         self.renderer = Some(renderer);
 
@@ -370,6 +422,7 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                 }
             }
             UiEvent::StatusUpdate(info) => {
+                self.last_status = Some(info.clone());
                 self.update_title(&info);
             }
             UiEvent::Disconnected(reason) => {
@@ -413,10 +466,16 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
             }
             WindowEvent::Focused(focused) => {
                 self.focused = focused;
+                self.rctrl_tap_candidate = false;
+                self.sync_inhibitor();
                 if !focused {
                     // Release all held keys/buttons on Mac AND trigger Mac clipboard sync back to Linux!
                     self.buttons_mask = 0;
                     self.send_input(InputMessage::LetGo);
+                }
+                self.last_title_update = Instant::now() - Duration::from_secs(10);
+                if let Some(status) = self.last_status.clone() {
+                    self.update_title(&status);
                 }
             }
             WindowEvent::ModifiersChanged(mods) => {
@@ -493,13 +552,50 @@ impl ApplicationHandler<UiEvent> for ViewerApp {
                     KeyEvent {
                         physical_key: PhysicalKey::Code(code),
                         state,
+                        repeat,
                         ..
                     },
                 ..
             } => {
+                use winit::keyboard::KeyCode;
                 let down = state == ElementState::Pressed;
+
+                // Instant grab toggle #1: tapping Right Ctrl alone (never sends stray Ctrl to Mac).
+                if code == KeyCode::ControlRight {
+                    if down {
+                        if !repeat {
+                            self.rctrl_tap_candidate = true;
+                        }
+                    } else if self.rctrl_tap_candidate {
+                        self.rctrl_tap_candidate = false;
+                        self.toggle_grab();
+                    }
+                    return;
+                } else if down {
+                    self.rctrl_tap_candidate = false;
+                }
+
+                // Instant grab toggle #2: Ctrl + Alt + Shift + G (for keyboards without Right Ctrl).
+                if down
+                    && !repeat
+                    && code == KeyCode::KeyG
+                    && self.modifiers.control_key()
+                    && self.modifiers.alt_key()
+                    && self.modifiers.shift_key()
+                {
+                    self.toggle_grab();
+                    return;
+                }
+
                 if let Some(mac_code) = to_macos_keycode(code, self.cmd_mode) {
-                    let echo_mods = to_echo_modifiers(self.modifiers, self.cmd_mode);
+                    let mut echo_mods = to_echo_modifiers(self.modifiers, self.cmd_mode);
+                    if let Some(bit) = modifier_bit_for_key(code, self.cmd_mode) {
+                        if down {
+                            echo_mods |= bit;
+                        } else {
+                            echo_mods &= !bit;
+                        }
+                    }
 
                     // Push local Linux Wayland clipboard to Mac right before ⌘V so paste is seamless!
                     if down

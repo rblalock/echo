@@ -190,3 +190,23 @@ pub fn to_echo_modifiers(state: ModifiersState, cmd_mode: CmdKeyMode) -> u8 {
 pub fn is_cmd_v(mac_code: u16, echo_mods: u8) -> bool {
     mac_code == 0x09 && (echo_mods & modifiers::COMMAND != 0)
 }
+
+/// Returns the Echo modifier bit corresponding to a physical modifier key, so modifier key
+/// press/release events carry exact flags even before `winit`'s `ModifiersChanged` fires.
+pub fn modifier_bit_for_key(code: KeyCode, cmd_mode: CmdKeyMode) -> Option<u8> {
+    match code {
+        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some(modifiers::SHIFT),
+        KeyCode::ControlLeft | KeyCode::ControlRight => Some(modifiers::CONTROL),
+        KeyCode::CapsLock => Some(modifiers::CAPS_LOCK),
+        KeyCode::Fn => Some(modifiers::FUNCTION),
+        KeyCode::AltLeft | KeyCode::AltRight => Some(match cmd_mode {
+            CmdKeyMode::Alt => modifiers::COMMAND,
+            CmdKeyMode::Super => modifiers::OPTION,
+        }),
+        KeyCode::SuperLeft | KeyCode::SuperRight => Some(match cmd_mode {
+            CmdKeyMode::Alt => modifiers::OPTION,
+            CmdKeyMode::Super => modifiers::COMMAND,
+        }),
+        _ => None,
+    }
+}

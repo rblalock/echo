@@ -46,8 +46,8 @@ echo-linux list
 # Connect (and pair on first run) using Tailscale short name, DNS name, or IP
 echo-linux connect <mac-name>
 
-# Use Super instead of Alt as macOS Command (default is Alt so Hyprland Super bindings don't collide)
-echo-linux connect <mac-name> --cmd-key super
+# Start without grabbing Wayland/Hyprland shortcuts (optional: map Alt -> Command instead)
+echo-linux connect <mac-name> --no-grab --cmd-key alt
 
 # Forget a paired Mac locally
 echo-linux forget <mac-name>
@@ -55,6 +55,7 @@ echo-linux forget <mac-name>
 
 ### Omarchy / Hyprland Tips
 
-- By default, `--cmd-key alt` maps **Alt → Command (`⌘`)** and **Super → Option (`⌥`)**, so `⌘C`, `⌘V`, `⌘W`, `⌘Space`, and `⌘Tab` go straight to your Mac without triggering Hyprland `Super` shortcuts.
+- **Wayland Shortcut Grab (`zwp_keyboard_shortcuts_inhibit_v1`)** is enabled automatically while the Echo window is focused, so **`Super+C`, `Super+V`, `Super+W`, `Super+Space`, `Super+Tab`, `Super+Q`**, etc. go straight to your Mac as macOS `⌘` shortcuts instead of triggering Hyprland/Omarchy bindings.
+- **Tap `Right Ctrl`** (or press **`Ctrl + Alt + Shift + G`**) at any time to release shortcut grab back to Hyprland/Omarchy (tap again to re-grab). Moving focus out of the window also releases grab automatically.
 - Switching focus away from the Echo window releases all held keys/buttons (`LetGo`) and triggers the Mac to send any text you copied there into your Linux clipboard.
 - Dropping a local file or folder onto the Echo window transfers it straight to the Mac at the cursor location.
